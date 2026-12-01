@@ -20,6 +20,7 @@ import orm.PackingOrm;
 import orm.PackingOrm.CheckInput;
 import orm.PackingOrm.EventList;
 import orm.PackingOrm.InventoryData;
+import orm.PackingOrm.OfferInput;
 import orm.PackingOrm.TemplateData;
 
 @Path("/packing")
@@ -118,6 +119,24 @@ public class PackingResource {
     @Path("/events/{eventId}/items/{itemId}")
     public EventList setCheck(@PathParam("eventId") Long eventId, @PathParam("itemId") Long itemId, CheckInput input) {
         return packing.saveCheck(eventId, itemId, teamUser(), input);
+    }
+
+    @POST
+    @Path("/events/{eventId}/offers")
+    public EventList createOffer(@PathParam("eventId") Long eventId, OfferInput input) {
+        return packing.saveOffer(eventId, null, teamUser(), input);
+    }
+
+    @PUT
+    @Path("/events/{eventId}/offers/{offerId}")
+    public EventList updateOffer(@PathParam("eventId") Long eventId, @PathParam("offerId") Long offerId, OfferInput input) {
+        return packing.saveOffer(eventId, offerId, teamUser(), input);
+    }
+
+    @DELETE
+    @Path("/events/{eventId}/offers/{offerId}")
+    public EventList deleteOffer(@PathParam("eventId") Long eventId, @PathParam("offerId") Long offerId) {
+        return packing.deleteOffer(eventId, offerId, teamUser());
     }
 
     private static Response privateResponse(Object body) {

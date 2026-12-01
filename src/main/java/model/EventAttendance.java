@@ -14,8 +14,10 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 
 @Entity
 // "Events attended" statistics count YES answers per user.
-@Table(name = "EVENT_ATTENDANCES", indexes = @jakarta.persistence.Index(
-        name = "IDX_EVENT_ATTENDANCES_USER_STATUS", columnList = "user_id, status"))
+@Table(name = "EVENT_ATTENDANCES", indexes = {
+        @jakarta.persistence.Index(name = "IDX_EVENT_ATTENDANCES_USER_STATUS", columnList = "user_id, status"),
+        @jakarta.persistence.Index(name = "IDX_EVENT_ATTENDANCES_EVENT_STATUS", columnList = "event_id, status")
+})
 public class EventAttendance {
 
     @Id

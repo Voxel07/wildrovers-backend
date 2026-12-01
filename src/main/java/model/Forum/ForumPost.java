@@ -25,6 +25,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 // Topic pages list posts newest first and the forum overview needs the newest post per topic;
 // profile statistics count and date posts per author.
 @Table(name = "FORUM_POSTS", indexes = {
+        @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_TITLE", columnList = "title"),
         @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_TOPIC_CREATED", columnList = "topic_id, creationDate, id"),
         @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_USER_CREATED", columnList = "user_id, creationDate") })
 public class ForumPost {

@@ -23,6 +23,7 @@ import java.util.ArrayList;
 @Entity
 @Table(name = "EVENT", indexes = {
         @jakarta.persistence.Index(name = "IDX_EVENT_FORUM_POST", columnList = "forum_post_id"),
+        @jakarta.persistence.Index(name = "IDX_EVENT_CALENDAR_SYNC", columnList = "calendar_sync_requested"),
         // Year, range and upcoming lists filter and sort by date.
         @jakarta.persistence.Index(name = "IDX_EVENT_DATE", columnList = "event_date") })
 public class Event {

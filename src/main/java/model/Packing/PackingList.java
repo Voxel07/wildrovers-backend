@@ -19,7 +19,7 @@ import org.hibernate.annotations.OnDeleteAction;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A template has no event. Attaching it copies its entries into an event's own list. */
+/** A template has no event and supplies standard items to events with the same title. */
 @Entity
 @Table(name = "PACKING_LIST")
 public class PackingList {

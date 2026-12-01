@@ -180,17 +180,16 @@ public class AuthResource {
     @Path("/session")
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
-    public Response session() {
-        if (identity.isAnonymous()) {
-            return Response.ok(anonymous()).build();
-        }
-        User user = userPrincipalResolver.resolveUser();
+    public Response session(@CookieParam(AuthCookies.REFRESH_COOKIE) String refreshToken) {
+        User user = identity.isAnonymous() ? null : userPrincipalResolver.resolveUser();
         if (user == null) {
-            return Response.ok(anonymous()).build();
+            return Response.ok(Json.createObjectBuilder().add("authenticated", false)
+                    .add("canRefresh", !isBlank(refreshToken)).build())
+                    .header("Cache-Control", "private, no-store").build();
         }
         Long expiresAt = identity.getPrincipal() instanceof org.eclipse.microprofile.jwt.JsonWebToken jwt
                 ? jwt.getExpirationTime() * 1000L : null;
-        return Response.ok(sessionJson(user, expiresAt)).build();
+        return Response.ok(sessionJson(user, expiresAt)).header("Cache-Control", "private, no-store").build();
     }
 
     /**

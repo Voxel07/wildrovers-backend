@@ -10,6 +10,8 @@ import java.time.ZoneId;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import model.Event;
 import model.User;
 import model.Forum.ForumPost;
@@ -74,7 +76,7 @@ public class EventOrm {
      *
      * @param condition JPQL condition on {@code e} starting with " WHERE", or ""
      */
-    private List<Event> loadEventList(String condition, java.util.Map<String, Object> params) {
+    private List<Event> loadEventList(String condition, Map<String, Object> params, boolean withAttendance) {
         TypedQuery<Object[]> eventQuery = em.createQuery(
                 "SELECT e.id, e.title, e.description, e.eventDate, e.eventEndDate, e.location, "
                         + "e.googleCalendarEventId, e.forumPostUrl, e.forumPostId, c.id, c.userName, e.reusesForumPost "
@@ -99,8 +101,8 @@ public class EventOrm {
             event.setAttendances(new java.util.ArrayList<>());
             byId.put(event.getId(), event);
         }
-        if (byId.isEmpty()) {
-            return new java.util.ArrayList<>();
+        if (byId.isEmpty() || !withAttendance) {
+            return new java.util.ArrayList<>(byId.values());
         }
 
         List<Object[]> attendanceRows = em.createQuery(
@@ -128,15 +130,16 @@ public class EventOrm {
     }
 
     @WithSpan
-    public List<Event> getAllEvents() {
-        return loadEventList("", java.util.Map.of());
+    public List<Event> getAllEvents(boolean withAttendance) {
+        return loadEventList("", Map.of(), withAttendance);
     }
 
     /** Events starting in [from, to). */
     @WithSpan
-    public List<Event> getEventsBetween(LocalDateTime from, LocalDateTime to) {
+    public List<Event> getEventsBetween(LocalDateTime from, LocalDateTime to, boolean withAttendance) {
         Telemetry.attrs("event.range.from", from, "event.range.to", to);
-        return loadEventList(" WHERE e.eventDate >= :from AND e.eventDate < :to", java.util.Map.of("from", from, "to", to));
+        return loadEventList(" WHERE e.eventDate >= :from AND e.eventDate < :to", Map.of("from", from, "to", to),
+                withAttendance);
     }
 
     /** Years that have at least one event, ascending. */
@@ -152,7 +155,7 @@ public class EventOrm {
     }
 
     @WithSpan
-    public List<Event> getUpcomingEvents(int limit) {
+    public List<Event> getUpcomingEvents(int limit, boolean withAttendance) {
         Telemetry.attr("event.limit", limit);
         LocalDateTime now = LocalDateTime.now(timeZone);
         // Limit on ids first: a row limit on a collection fetch would page in memory.
@@ -163,7 +166,29 @@ public class EventOrm {
         if (ids.isEmpty()) {
             return new java.util.ArrayList<>();
         }
-        return loadEventList(" WHERE e.id IN :ids", java.util.Map.of("ids", ids));
+        return loadEventList(" WHERE e.id IN :ids", Map.of("ids", ids), withAttendance);
+    }
+
+    public Map<Long, Map<String, Long>> attendanceCounts(List<Long> eventIds) {
+        Map<Long, Map<String, Long>> counts = new HashMap<>();
+        for (Object[] row : em.createQuery(
+                "SELECT a.event.id, a.status, COUNT(a) FROM EventAttendance a "
+                        + "WHERE a.event.id IN :ids AND a.status IN ('YES', 'NO', 'MAYBE') GROUP BY a.event.id, a.status",
+                Object[].class).setParameter("ids", eventIds).getResultList()) {
+            counts.computeIfAbsent((Long) row[0], id -> new HashMap<>()).put((String) row[1], (Long) row[2]);
+        }
+        return counts;
+    }
+
+    public Map<Long, String> attendanceForViewer(List<Long> eventIds, Long viewerId) {
+        Map<Long, String> statuses = new HashMap<>();
+        for (Object[] row : em.createQuery(
+                "SELECT a.event.id, a.status FROM EventAttendance a WHERE a.event.id IN :ids AND a.user.id = :user "
+                        + "ORDER BY a.id", Object[].class)
+                .setParameter("ids", eventIds).setParameter("user", viewerId).getResultList()) {
+            statuses.putIfAbsent((Long) row[0], (String) row[1]);
+        }
+        return statuses;
     }
 
     @WithSpan

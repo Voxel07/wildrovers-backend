@@ -56,6 +56,23 @@ class UserResourceTest {
     @Test @TestSecurity(user="testFrischling",roles={"Frischling"}) void getAllUsers_frischling() { given().get("/user").then().statusCode(403); }
     @Test @TestSecurity(user="testMitglied",roles={"Mitglied"}) void getAllUsers_member() { given().get("/user").then().statusCode(403); }
 
+    @Test @TestSecurity(user = "testAdmin", roles = "Admin")
+    void adminUsersArePagedAndForumActivityRemainsAvailableSeparately() {
+        given().queryParam("page", 1).queryParam("size", 2).get("/user/page").then().statusCode(200)
+                .body("total", is(6)).body("items.size()", is(2)).body("items[0].id", is(102));
+        given().queryParam("page", 5).queryParam("size", 2).get("/user/page").then().statusCode(200)
+                .body("page", is(2)).body("items[0].id", is(104));
+        given().get("/user/forum-activity").then().statusCode(200)
+                .body("find { it.id == 104 }.forumPostCount", is(1))
+                .body("find { it.id == 104 }.email", nullValue());
+    }
+
+    @Test @TestSecurity(user = "testMitglied", roles = "Mitglied")
+    void adminPagesRequireAnAdministrativeRole() {
+        given().get("/user/page").then().statusCode(403);
+        given().get("/user/forum-activity").then().statusCode(403);
+    }
+
     // Search users
     @Test @TestSecurity(user="testAdmin",roles={"Admin"}) void getUserById() { given().queryParam("userId",104).get("/user").then().statusCode(200); }
     @Test @TestSecurity(user="testAdmin",roles={"Admin"}) void getUserByUsername() { given().queryParam("username","testVorstand").get("/user").then().statusCode(200); }

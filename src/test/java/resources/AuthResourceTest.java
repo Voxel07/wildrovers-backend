@@ -111,8 +111,19 @@ class AuthResourceTest {
 
     @Test
     void anonymousVisitorsHaveNoSessionWithoutErrors() {
-        given().get("/auth/session").then().statusCode(200).body("authenticated", is(false));
+        given().get("/auth/session").then().statusCode(200)
+                .header("Cache-Control", equalTo("private, no-store"))
+                .body("authenticated", is(false)).body("canRefresh", is(false));
         given().header(CSRF, "test").post("/auth/refresh").then().statusCode(200).body("authenticated", is(false));
+    }
+
+    @Test
+    void expiredAccessCanStillRefreshWhenTheRefreshCookieIsPresent() {
+        String refresh = login("authMember").getCookie("wr_rt");
+        given().cookie("wr_rt", refresh).get("/auth/session").then().statusCode(200)
+                .body("authenticated", is(false)).body("canRefresh", is(true));
+        given().header(CSRF, "test").cookie("wr_rt", refresh).post("/auth/refresh").then().statusCode(200)
+                .body("authenticated", is(true));
     }
 
     @Test

@@ -12,6 +12,7 @@ import model.Packing.InventoryItem;
 import model.Packing.PackingCheck;
 import model.Packing.PackingEntry;
 import model.Packing.PackingList;
+import model.Packing.PackingOffer;
 import model.Packing.PackingProgress;
 import model.User;
 import model.Users.Roles;
@@ -21,8 +22,10 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @ApplicationScoped
 public class PackingOrm {
@@ -33,7 +36,7 @@ public class PackingOrm {
 
     public record InventoryData(Long id, String name, int quantity, String storageLocation, LocalDate purchaseDate,
                                 String purchaseLocation, BigDecimal purchasePrice) {}
-    /** {@code id} names an existing entry of an event's list; it is ignored for templates. */
+    /** {@code id} identifies an entry to keep when editing a list. */
     public record EntryData(Long id, String name, int quantity, boolean shared, Long inventoryId) {}
     public record TemplateData(Long id, String name, List<EntryData> items) {}
     public record CheckInput(int quantity, int packedQuantity, boolean fromInventory) {}
@@ -41,7 +44,10 @@ public class PackingOrm {
     public record EventEntry(Long id, String name, int quantity, boolean shared, Long inventoryId, String storageLocation,
                              Integer inventoryQuantity, boolean checked, List<Contribution> contributions) {}
     /** {@code canAttach}: no list yet and the viewer may attach one; {@code canManage}: the viewer may edit or remove it. */
-    public record EventList(String eventTitle, boolean canAttach, boolean canManage, String name, List<EventEntry> items) {}
+    public record EventList(String eventTitle, boolean canAttach, boolean canManage, String name, List<EventEntry> items,
+                            String standardName, List<EventEntry> standardItems, List<OfferData> offers) {}
+    public record OfferInput(String name, String details) {}
+    public record OfferData(Long id, String name, String details, String member, boolean mine) {}
 
     public List<InventoryData> inventory() {
         return em.createQuery("FROM InventoryItem i ORDER BY LOWER(i.name), i.id", InventoryItem.class)
@@ -96,11 +102,15 @@ public class PackingOrm {
     public TemplateData saveTemplate(Long id, TemplateData input) {
         String name = validateList(input, "Vorlagenname");
         PackingList list = id == null ? new PackingList() : lockTemplate(id);
-        list.name = name;
-        list.entries.clear();
-        for (EntryData item : input.items()) {
-            addEntry(list, requiredText(item.name(), 150, "Bezeichnung"), item.quantity(), item.shared(), inventoryOf(item));
+        Map<Long, PackingEntry> existing = id == null ? Map.of() : lockEntries(id);
+        if ((id == null || !list.name.equalsIgnoreCase(name))
+                && em.createQuery("SELECT COUNT(l) FROM PackingList l WHERE l.event IS NULL"
+                        + " AND LOWER(TRIM(l.name)) = LOWER(TRIM(:name)) AND l.id <> :id", Long.class)
+                .setParameter("name", name).setParameter("id", id == null ? 0L : id).getSingleResult() > 0) {
+            throw error(409, "Für diesen Eventnamen gibt es bereits eine Vorlage.");
         }
+        list.name = name;
+        replaceEntries(list, existing, input.items());
         if (id == null) em.persist(list);
         em.flush();
         return templateData(list);
@@ -108,7 +118,9 @@ public class PackingOrm {
 
     @Transactional
     public void deleteTemplate(Long id) {
-        em.remove(lockTemplate(id));
+        PackingList list = lockTemplate(id);
+        lockEntries(id);
+        em.remove(list);
     }
 
     /** Checks name, size and every item of a template or event list; returns the stripped name. */
@@ -168,6 +180,10 @@ public class PackingOrm {
         }
         if (listForEvent(eventId) != null) throw error(409, "Für dieses Event gibt es bereits eine Packliste.");
         PackingList template = lockTemplate(templateId);
+        PackingList standard = standardList(event.getTitle());
+        if (standard != null && standard.id.equals(templateId)) {
+            throw error(409, "Diese Vorlage gilt bereits automatisch für das Event.");
+        }
         PackingList list = new PackingList();
         list.event = event;
         list.name = template.name;
@@ -191,24 +207,36 @@ public class PackingOrm {
             throw error(403, "Nur der Event-Ersteller oder ein Moderator darf die Packliste bearbeiten.");
         }
         String name = validateList(input, "Name der Packliste");
-        // Lock the entries before the first snapshot read (see saveCheck), so concurrent pledges
-        // are either counted below or wait until this change is committed.
-        Map<Long, PackingEntry> existing = new HashMap<>();
-        em.createQuery("FROM PackingEntry i WHERE i.list.event.id = :event", PackingEntry.class)
-                .setParameter("event", eventId).setLockMode(LockModeType.PESSIMISTIC_WRITE)
-                .getResultList().forEach(entry -> existing.put(entry.id, entry));
-        PackingList list = listForEvent(eventId);
+        PackingList list = em.createQuery("FROM PackingList l WHERE l.event.id = :event", PackingList.class)
+                .setParameter("event", eventId).setLockMode(LockModeType.PESSIMISTIC_WRITE).getSingleResultOrNull();
         if (list == null) throw error(404, "Für dieses Event gibt es keine Packliste.");
+        replaceEntries(list, lockEntries(list.id), input.items());
+        list.name = name;
+        em.flush();
+        return eventList(event, user);
+    }
+
+    private Map<Long, PackingEntry> lockEntries(Long listId) {
+        Map<Long, PackingEntry> entries = new HashMap<>();
+        em.createQuery("FROM PackingEntry i WHERE i.list.id = :list ORDER BY i.id", PackingEntry.class)
+                .setParameter("list", listId).setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList().forEach(entry -> entries.put(entry.id, entry));
+        return entries;
+    }
+
+    private void replaceEntries(PackingList list, Map<Long, PackingEntry> existing, List<EntryData> items) {
         Map<Long, Long> reserved = new HashMap<>();
-        for (Object[] row : em.createQuery("SELECT c.entry.id, SUM(c.quantity) FROM PackingCheck c"
-                        + " WHERE c.entry.list.id = :list GROUP BY c.entry.id", Object[].class)
-                .setParameter("list", list.id).getResultList()) {
-            reserved.put((Long) row[0], (Long) row[1]);
+        if (!existing.isEmpty()) {
+            for (Object[] row : em.createQuery("SELECT c.entry.id, SUM(c.quantity) FROM PackingCheck c"
+                            + " WHERE c.entry.list.id = :list GROUP BY c.entry.id, c.event.id", Object[].class)
+                    .setParameter("list", list.id).getResultList()) {
+                reserved.merge((Long) row[0], (Long) row[1], Math::max);
+            }
         }
 
-        java.util.Set<Long> kept = new java.util.HashSet<>();
+        Set<Long> kept = new HashSet<>();
         List<EntryData> added = new ArrayList<>();
-        for (EntryData item : input.items()) {
+        for (EntryData item : items) {
             if (item.id() == null) {
                 added.add(item);
                 continue;
@@ -236,13 +264,10 @@ public class PackingOrm {
             entry.shared = item.shared();
             entry.inventory = inventoryOf(item);
         }
-        list.name = name;
         list.entries.removeIf(entry -> !kept.contains(entry.id));
         for (EntryData item : added) {
             addEntry(list, requiredText(item.name(), 150, "Bezeichnung"), item.quantity(), item.shared(), inventoryOf(item));
         }
-        em.flush();
-        return eventList(event, user);
     }
 
     /** Removes the event's list with all pledges and ticks; a template can be attached again afterwards. */
@@ -271,6 +296,14 @@ public class PackingOrm {
                 .setParameter("event", eventId).getSingleResultOrNull();
     }
 
+    private PackingList standardList(String eventTitle) {
+        // Existing databases may have several old templates of the same name.
+        return em.createQuery("SELECT l FROM PackingList l LEFT JOIN FETCH l.entries i LEFT JOIN FETCH i.inventory"
+                        + " WHERE l.id = (SELECT MIN(t.id) FROM PackingList t WHERE t.event IS NULL"
+                        + " AND LOWER(TRIM(t.name)) = LOWER(TRIM(:title)))", PackingList.class)
+                .setParameter("title", eventTitle).getSingleResultOrNull();
+    }
+
     private static boolean canManage(Event event, User user) {
         return Roles.isModerator(user.getRole())
                 || (event.getCreator() != null && user.getId().equals(event.getCreator().getId()));
@@ -278,34 +311,80 @@ public class PackingOrm {
 
     private EventList eventList(Event event, User viewer) {
         PackingList list = listForEvent(event.getId());
+        PackingList standard = standardList(event.getTitle());
         boolean canManage = canManage(event, viewer);
-        if (list == null) return new EventList(event.getTitle(), canManage, canManage, null, List.of());
-
         Map<Long, List<Contribution>> shared = new HashMap<>();
-        java.util.Set<Long> checked = new java.util.HashSet<>();
-        List<Object[]> rows = em.createQuery(
-                        "SELECT c.entry.id, c.entry.shared, u.id, u.userName, c.quantity, c.packedQuantity, c.fromInventory"
-                                + " FROM PackingCheck c JOIN c.user u WHERE c.entry.list.id = :list"
-                                + " AND (c.entry.shared = true OR u.id = :viewer) ORDER BY u.userName, c.fromInventory",
-                        Object[].class)
-                .setParameter("list", list.id).setParameter("viewer", viewer.getId()).getResultList();
-        for (Object[] row : rows) {
-            Long entryId = (Long) row[0];
-            if ((Boolean) row[1]) {
-                shared.computeIfAbsent(entryId, ignored -> new ArrayList<>()).add(new Contribution(
-                        (String) row[3], viewer.getId().equals(row[2]), (Integer) row[4], (Integer) row[5], (Boolean) row[6]));
-            } else {
-                checked.add(entryId);
+        Set<Long> checked = new HashSet<>();
+        if (list != null || standard != null) {
+            List<Object[]> rows = em.createQuery(
+                            "SELECT c.entry.id, c.entry.shared, u.id, u.userName, c.quantity, c.packedQuantity, c.fromInventory"
+                                    + " FROM PackingCheck c JOIN c.user u WHERE c.event.id = :event"
+                                    + " AND (c.entry.shared = true OR u.id = :viewer) ORDER BY u.userName, c.fromInventory",
+                            Object[].class)
+                    .setParameter("event", event.getId()).setParameter("viewer", viewer.getId()).getResultList();
+            for (Object[] row : rows) {
+                Long entryId = (Long) row[0];
+                if ((Boolean) row[1]) {
+                    shared.computeIfAbsent(entryId, ignored -> new ArrayList<>()).add(new Contribution(
+                            (String) row[3], viewer.getId().equals(row[2]), (Integer) row[4], (Integer) row[5], (Boolean) row[6]));
+                } else {
+                    checked.add(entryId);
+                }
             }
         }
-        List<EventEntry> items = list.entries.stream()
+        List<OfferData> offers = em.createQuery("SELECT o.id, o.name, o.details, u.id, u.userName"
+                        + " FROM PackingOffer o JOIN o.user u WHERE o.event.id = :event ORDER BY o.id", Object[].class)
+                .setParameter("event", event.getId()).getResultList().stream()
+                .map(row -> new OfferData((Long) row[0], (String) row[1], (String) row[2],
+                        (String) row[4], viewer.getId().equals(row[3]))).toList();
+        return new EventList(event.getTitle(), list == null && canManage, canManage, list == null ? null : list.name,
+                eventEntries(list, shared, checked), standard == null ? null : standard.name,
+                eventEntries(standard, shared, checked), offers);
+    }
+
+    private static List<EventEntry> eventEntries(PackingList list, Map<Long, List<Contribution>> shared, Set<Long> checked) {
+        return list == null ? List.of() : list.entries.stream()
                 .map(entry -> new EventEntry(entry.id, entry.name, entry.quantity, entry.shared,
                         entry.inventory == null ? null : entry.inventory.id,
                         entry.inventory == null ? null : entry.inventory.storageLocation,
                         entry.inventory == null ? null : entry.inventory.quantity,
                         checked.contains(entry.id), shared.getOrDefault(entry.id, List.of())))
                 .toList();
-        return new EventList(event.getTitle(), false, canManage, list.name, items);
+    }
+
+    @Transactional
+    public EventList saveOffer(Long eventId, Long offerId, User user, OfferInput input) {
+        if (input == null) throw error(400, "Mitbringsel fehlt.");
+        String name = requiredText(input.name(), 150, "Bezeichnung");
+        String details = optionalText(input.details(), 200, "Menge oder Details");
+        Event event = findEvent(eventId, LockModeType.PESSIMISTIC_READ);
+        PackingOffer offer = offerId == null ? new PackingOffer() : ownOffer(eventId, offerId, user);
+        offer.name = name;
+        offer.details = details;
+        if (offerId == null) {
+            offer.event = event;
+            offer.user = em.getReference(User.class, user.getId());
+            em.persist(offer);
+        }
+        em.flush();
+        return eventList(event, user);
+    }
+
+    @Transactional
+    public EventList deleteOffer(Long eventId, Long offerId, User user) {
+        Event event = findEvent(eventId, LockModeType.PESSIMISTIC_READ);
+        em.remove(ownOffer(eventId, offerId, user));
+        em.flush();
+        return eventList(event, user);
+    }
+
+    private PackingOffer ownOffer(Long eventId, Long offerId, User user) {
+        PackingOffer offer = em.createQuery("FROM PackingOffer o WHERE o.id = :id AND o.event.id = :event"
+                        + " AND o.user.id = :user", PackingOffer.class)
+                .setParameter("id", offerId).setParameter("event", eventId).setParameter("user", user.getId())
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE).getSingleResultOrNull();
+        if (offer == null) throw error(404, "Eigenes Mitbringsel für dieses Event nicht gefunden.");
+        return offer;
     }
 
     @Transactional
@@ -316,20 +395,22 @@ public class PackingOrm {
         }
         // Take the entry lock before the first snapshot read so concurrent reservations see
         // the last committed quantities, including under MariaDB's repeatable-read isolation.
-        PackingEntry entry = em.createQuery("FROM PackingEntry i WHERE i.id = :id AND i.list.event.id = :event",
-                        PackingEntry.class)
-                .setParameter("id", entryId).setParameter("event", eventId)
-                .setLockMode(LockModeType.PESSIMISTIC_WRITE).getSingleResultOrNull();
-        if (entry == null) throw error(404, "Gegenstand auf der Packliste nicht gefunden.");
-        Event event = findEvent(eventId, LockModeType.NONE);
+        Event event = findEvent(eventId, LockModeType.PESSIMISTIC_READ);
+        PackingEntry entry = em.find(PackingEntry.class, entryId, LockModeType.PESSIMISTIC_WRITE);
+        PackingList list = listForEvent(eventId);
+        PackingList standard = standardList(event.getTitle());
+        if (entry == null || !((list != null && list.entries.contains(entry))
+                || (standard != null && standard.entries.contains(entry)))) {
+            throw error(404, "Gegenstand auf der Packliste nicht gefunden.");
+        }
         if (!entry.shared && (input.fromInventory() || input.packedQuantity() != input.quantity()
                 || (input.quantity() != 0 && input.quantity() != entry.quantity))) {
             throw error(400, "Persönliche Gegenstände können abgehakt oder wieder geöffnet werden.");
         }
 
         List<PackingCheck> checks = em.createQuery("FROM PackingCheck c WHERE c.entry.id = :entry"
-                        + " AND (c.entry.shared = true OR c.user.id = :user)", PackingCheck.class)
-                .setParameter("entry", entryId).setParameter("user", user.getId()).getResultList();
+                        + " AND c.event.id = :event AND (c.entry.shared = true OR c.user.id = :user)", PackingCheck.class)
+                .setParameter("entry", entryId).setParameter("event", eventId).setParameter("user", user.getId()).getResultList();
         PackingCheck current = checks.stream().filter(check -> user.getId().equals(check.user.getId())
                 && check.fromInventory == input.fromInventory()).findFirst().orElse(null);
         if (input.fromInventory() && entry.inventory == null && current == null) {
@@ -347,6 +428,7 @@ public class PackingOrm {
         } else {
             PackingCheck check = current == null ? new PackingCheck() : current;
             check.entry = entry;
+            check.event = event;
             check.user = em.getReference(User.class, user.getId());
             check.fromInventory = input.fromInventory();
             check.quantity = input.quantity();
@@ -359,12 +441,26 @@ public class PackingOrm {
 
     public Map<Long, PackingProgress> progress(Collection<Long> eventIds) {
         if (eventIds.isEmpty()) return Map.of();
-        List<Object[]> rows = em.createQuery("SELECT l.event.id, l.name, i.quantity, SUM(c.packedQuantity)"
-                        + " FROM PackingList l LEFT JOIN l.entries i ON i.shared = true"
-                        + " LEFT JOIN PackingCheck c ON c.entry = i WHERE l.event.id IN :events"
-                        + " GROUP BY l.event.id, l.name, i.id, i.quantity", Object[].class)
-                .setParameter("events", eventIds).getResultList();
         Map<Long, PackingProgress> progress = new HashMap<>();
+        addProgress(progress, em.createQuery("SELECT e.id, l.name, i.quantity, SUM(c.packedQuantity)"
+                        + " FROM Event e JOIN PackingList l ON l.event IS NULL"
+                        + " AND LOWER(TRIM(l.name)) = LOWER(TRIM(e.title))"
+                        + " LEFT JOIN l.entries i ON i.shared = true"
+                        + " LEFT JOIN PackingCheck c ON c.entry = i AND c.event.id = e.id WHERE e.id IN :events"
+                        + " AND l.id = (SELECT MIN(t.id) FROM PackingList t WHERE t.event IS NULL"
+                        + " AND LOWER(TRIM(t.name)) = LOWER(TRIM(e.title)))"
+                        + " GROUP BY e.id, l.name, i.id, i.quantity", Object[].class)
+                .setParameter("events", eventIds).getResultList());
+        addProgress(progress, em.createQuery("SELECT l.event.id, l.name, i.quantity, SUM(c.packedQuantity)"
+                        + " FROM PackingList l LEFT JOIN l.entries i ON i.shared = true"
+                        + " LEFT JOIN PackingCheck c ON c.entry = i AND c.event.id = l.event.id"
+                        + " WHERE l.event.id IN :events"
+                        + " GROUP BY l.event.id, l.name, i.id, i.quantity", Object[].class)
+                .setParameter("events", eventIds).getResultList());
+        return progress;
+    }
+
+    private static void addProgress(Map<Long, PackingProgress> progress, List<Object[]> rows) {
         for (Object[] row : rows) {
             int required = row[2] == null ? 0 : (Integer) row[2];
             long packed = row[3] == null ? 0 : (Long) row[3];
@@ -372,7 +468,6 @@ public class PackingOrm {
                     (a, b) -> new PackingProgress(a.name(), a.sharedRequired() + b.sharedRequired(),
                             a.sharedPacked() + b.sharedPacked()));
         }
-        return progress;
     }
 
     private static String requiredText(String value, int limit, String field) {

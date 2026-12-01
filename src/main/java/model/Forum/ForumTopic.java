@@ -25,7 +25,9 @@ import model.User;
 @org.hibernate.annotations.DynamicUpdate
 // Topic names are unique per category, not across the whole forum.
 @Table(name = "FORUM_TOPIC", uniqueConstraints = @jakarta.persistence.UniqueConstraint(
-        name = "UK_FORUM_TOPIC_CATEGORY_TOPIC", columnNames = { "category_id", "topic" }))
+        name = "UK_FORUM_TOPIC_CATEGORY_TOPIC", columnNames = { "category_id", "topic" }),
+        indexes = @jakarta.persistence.Index(name = "IDX_FORUM_TOPIC_CATEGORY_CREATED",
+                columnList = "category_id, creationDate, id"))
 public class ForumTopic {
 
     @Id

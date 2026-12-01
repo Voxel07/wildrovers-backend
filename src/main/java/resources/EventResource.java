@@ -34,6 +34,9 @@ import java.time.format.DateTimeFormatter;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import model.Packing.PackingProgress;
 import tools.Telemetry;
 
 @Path("/event")
@@ -82,24 +85,25 @@ public class EventResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response getAllEvents(@QueryParam("year") Integer year,
                                  @QueryParam("from") String from,
-                                 @QueryParam("to") String to) {
+                                 @QueryParam("to") String to,
+                                 @QueryParam("summary") boolean summary) {
         List<Event> list;
         try {
             if (year != null) {
                 if (year < 1900 || year > 9999) return Response.status(400).entity("Ungültiges Jahr").build();
                 LocalDateTime start = LocalDate.of(year, 1, 1).atStartOfDay();
-                list = eventOrm.getEventsBetween(start, start.plusYears(1));
+                list = eventOrm.getEventsBetween(start, start.plusYears(1), !summary);
             } else if (from != null || to != null) {
                 LocalDateTime start = from != null ? LocalDate.parse(from).atStartOfDay() : LocalDateTime.of(1900, 1, 1, 0, 0);
                 LocalDateTime end = to != null ? LocalDate.parse(to).atStartOfDay() : LocalDateTime.of(9999, 1, 1, 0, 0);
-                list = eventOrm.getEventsBetween(start, end);
+                list = eventOrm.getEventsBetween(start, end, !summary);
             } else {
-                list = eventOrm.getAllEvents();
+                list = eventOrm.getAllEvents(!summary);
             }
         } catch (java.time.format.DateTimeParseException e) {
             return Response.status(400).entity("Datum muss im Format JJJJ-MM-TT angegeben werden").build();
         }
-        return privateResponse(forReader(list));
+        return privateResponse(summary ? summariesForReader(list) : forReader(list));
     }
 
     @GET
@@ -114,9 +118,19 @@ public class EventResource {
     @Path("/upcoming")
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
-    public Response getUpcomingEvents() {
-        List<Event> list = eventOrm.getUpcomingEvents(3);
-        return privateResponse(forReader(list));
+    public Response getUpcomingEvents(@QueryParam("summary") boolean summary) {
+        List<Event> list = eventOrm.getUpcomingEvents(3, !summary);
+        return privateResponse(summary ? summariesForReader(list) : forReader(list));
+    }
+
+    @GET
+    @Path("/{id}")
+    @RolesAllowed({ Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getEventDetails(@PathParam("id") Long id) {
+        Event event = eventOrm.getEventById(id);
+        if (event == null) return Response.status(404).entity("Event nicht gefunden").build();
+        return privateResponse(forReader(event));
     }
 
     /**
@@ -421,6 +435,42 @@ public class EventResource {
         return eventOrm.getEventsByForumPostId(postId, viewer == null ? Roles.VSISITOR : viewer.getRole());
     }
 
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record EventSummary(Long id, String title, String description, LocalDateTime eventDate,
+            LocalDateTime eventEndDate, String location, String creatorName, Long forumPostId,
+            String forumPostUrl, boolean reusesForumPost, Map<String, Long> attendanceCounts,
+            String myAttendanceStatus, PackingProgress packingProgress) {}
+
+    private List<EventSummary> summariesForReader(List<Event> events) {
+        if (events.isEmpty()) return List.of();
+        User viewer = userPrincipalResolver.resolveUser();
+        String role = viewer == null ? Roles.VSISITOR : viewer.getRole();
+        List<Long> ids = events.stream().map(Event::getId).toList();
+        var counts = eventOrm.attendanceCounts(ids);
+        Map<Long, String> statuses = viewer == null ? Map.of() : eventOrm.attendanceForViewer(ids, viewer.getId());
+        Map<Long, PackingProgress> progress = Roles.hasRequiredRole(role, Roles.FRESHMAN)
+                ? packingOrm.progress(ids) : Map.of();
+        var visiblePosts = visibleReusedPosts(events, role);
+        return events.stream().map(event -> {
+            boolean showPost = showForumPost(event, visiblePosts);
+            return new EventSummary(event.getId(), event.getTitle(), event.getDescription(), event.getEventDate(),
+                    event.getEventEndDate(), event.getLocation(), event.getCreatorName(),
+                    showPost ? event.getForumPostId() : null, showPost ? event.getForumPostUrl() : null,
+                    event.isReusesForumPost(), counts.getOrDefault(event.getId(), Map.of()),
+                    statuses.get(event.getId()), progress.get(event.getId()));
+        }).toList();
+    }
+
+    private Set<Long> visibleReusedPosts(List<Event> events, String viewerRole) {
+        return eventOrm.visibleForumPosts(events.stream().filter(Event::isReusesForumPost)
+                .map(Event::getForumPostId).filter(java.util.Objects::nonNull).distinct().toList(), viewerRole);
+    }
+
+    private static boolean showForumPost(Event event, Set<Long> visibleReusedPosts) {
+        return !event.isReusesForumPost()
+                || (event.getForumPostId() != null && visibleReusedPosts.contains(event.getForumPostId()));
+    }
+
     /**
      * Returns per-request copies of the given events with the non-respondent list for the current
      * reader. Events come from shared caches, so they must never be modified here.
@@ -435,8 +485,7 @@ public class EventResource {
         List<User> team = isTeam ? userOrm.getTeamMembers() : null;
         var progress = isTeam ? packingOrm.progress(events.stream().map(Event::getId).toList())
                 : java.util.Map.<Long, model.Packing.PackingProgress>of();
-        var visiblePosts = eventOrm.visibleForumPosts(events.stream().filter(Event::isReusesForumPost)
-                .map(Event::getForumPostId).filter(java.util.Objects::nonNull).distinct().toList(), viewerRole);
+        var visiblePosts = visibleReusedPosts(events, viewerRole);
 
         List<Event> result = new java.util.ArrayList<>(events.size());
         for (Event e : events) {
@@ -458,7 +507,7 @@ public class EventResource {
             }
             Event copy = e.copyWithNonRespondents(nonResps);
             copy.setPackingProgress(progress.get(e.getId()));
-            if (e.isReusesForumPost() && (e.getForumPostId() == null || !visiblePosts.contains(e.getForumPostId()))) {
+            if (!showForumPost(e, visiblePosts)) {
                 copy.setForumPostId(null);
                 copy.setForumPostUrl(null);
             }

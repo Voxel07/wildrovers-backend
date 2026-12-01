@@ -69,8 +69,13 @@ class PackingResourceTest {
 
     @Transactional
     Long event() {
+        return event("Sommerlager");
+    }
+
+    @Transactional
+    Long event(String title) {
         Event event = new Event();
-        event.setTitle("Sommerlager");
+        event.setTitle(title);
         event.setLocation("Zeltplatz");
         event.setEventDate(LocalDateTime.of(EVENT_YEAR, 6, 1, 10, 0));
         event.setCreator(em.find(User.class, OWNER));
@@ -84,7 +89,7 @@ class PackingResourceTest {
     Long eventWithList() {
         Long id = event();
         TemplateData template = packing.saveTemplate(null,
-                new TemplateData(null, "Privater Packplan", List.of(new EntryData(null, "Zelt", 1, true, null))));
+                new TemplateData(null, "Privater Packplan " + id, List.of(new EntryData(null, "Zelt", 1, true, null))));
         packing.attach(id, template.id(), em.find(User.class, OWNER));
         return id;
     }
@@ -154,6 +159,71 @@ class PackingResourceTest {
     @Transactional
     User teammate() {
         return em.find(User.class, TEAMMATE);
+    }
+
+    @Test
+    @TestSecurity(user = "packingOwner", roles = "Frischling")
+    void namedEventsShareStandardItemsButKeepTheirChecksAndOffersSeparate() {
+        Long first = event("Dark Emergency");
+        Long second = event("dark emergency");
+        Long different = event("Veckring");
+        String firstPath = "/packing/events/" + first;
+        String secondPath = "/packing/events/" + second;
+        String otherPath = "/packing/events/" + different;
+        TemplateData template = packing.saveTemplate(null, new TemplateData(null, " Dark Emergency ", List.of(
+                new EntryData(null, "Pavillon", 2, true, null), new EntryData(null, "Schlafsack", 1, false, null))));
+        Long pavilion = template.items().getFirst().id();
+        Long sleepingBag = template.items().get(1).id();
+        User teammate = teammate();
+
+        given().get(firstPath).then().statusCode(200).body("standardItems.size()", is(2));
+        given().get(secondPath).then().statusCode(200).body("standardItems.size()", is(2));
+        given().get(otherPath).then().statusCode(200).body("standardItems.size()", is(0));
+        given().contentType(ContentType.JSON).body(Map.of("templateId", template.id()))
+                .post(firstPath).then().statusCode(409);
+        packing.saveCheck(first, pavilion, teammate, new CheckInput(2, 1, false));
+        packing.saveCheck(second, pavilion, teammate, new CheckInput(2, 0, false));
+        packing.saveCheck(first, sleepingBag, teammate, new CheckInput(1, 1, false));
+        given().contentType(ContentType.JSON).body(Map.of("quantity", 1, "packedQuantity", 1))
+                .put(otherPath + "/items/" + pavilion).then().statusCode(404);
+
+        packing.saveTemplate(template.id(), new TemplateData(template.id(), template.name(), List.of(
+                new EntryData(pavilion, "Team-Pavillon", 2, true, null), template.items().get(1))));
+        given().get(firstPath).then().statusCode(200)
+                .body("standardItems[0].name", is("Team-Pavillon"))
+                .body("standardItems[0].contributions[0].packedQuantity", is(1))
+                .body("standardItems[1].checked", is(false));
+        given().get(secondPath).then().statusCode(200)
+                .body("standardItems[0].name", is("Team-Pavillon"))
+                .body("standardItems[0].contributions[0].packedQuantity", is(0));
+        assertEquals(true, packing.eventList(first, teammate).standardItems().get(1).checked());
+        assertEquals(false, packing.eventList(second, teammate).standardItems().get(1).checked());
+        given().queryParam("year", EVENT_YEAR).get("/event").then().statusCode(200)
+                .body("find { it.id == " + first + " }.packingProgress.sharedPacked", is(1))
+                .body("find { it.id == " + second + " }.packingProgress.sharedPacked", is(0));
+
+        Number beer = given().contentType(ContentType.JSON).body(Map.of("name", "Bier", "details", "2 Kisten"))
+                .post(firstPath + "/offers").then().statusCode(200)
+                .body("offers[0].mine", is(true)).extract().path("offers[0].id");
+        var offers = packing.eventList(first, teammate).offers();
+        assertEquals(1, offers.size());
+        assertEquals("packingOwner", offers.getFirst().member());
+        assertEquals(false, offers.getFirst().mine());
+        assertEquals(404, assertThrows(jakarta.ws.rs.WebApplicationException.class,
+                () -> packing.deleteOffer(first, beer.longValue(), teammate)).getResponse().getStatus());
+        given().delete(secondPath + "/offers/" + beer).then().statusCode(404);
+        given().get(secondPath).then().statusCode(200).body("offers.size()", is(0));
+        given().contentType(ContentType.JSON).body(Map.of("name", "Bier und Essen"))
+                .put(firstPath + "/offers/" + beer).then().statusCode(200).body("offers[0].name", is("Bier und Essen"));
+        given().delete(firstPath + "/offers/" + beer).then().statusCode(200).body("offers.size()", is(0));
+
+        given().contentType(ContentType.JSON).body(Map.of("name", "Brot"))
+                .post(otherPath + "/offers").then().statusCode(200)
+                .body("standardItems.size()", is(0)).body("offers.size()", is(1));
+        given().delete("/event/" + first).then().statusCode(200);
+        given().delete("/event/" + second).then().statusCode(200);
+        given().delete("/event/" + different).then().statusCode(200);
+        packing.deleteTemplate(template.id());
     }
 
     @Test
@@ -245,6 +315,8 @@ class PackingResourceTest {
         given().contentType(ContentType.JSON).body(Map.of("name", "X", "items", List.of()))
                 .put("/packing/events/" + event).then().statusCode(403);
         given().delete("/packing/events/" + event).then().statusCode(403);
+        given().contentType(ContentType.JSON).body(Map.of("name", "Bier"))
+                .post("/packing/events/" + event + "/offers").then().statusCode(403);
         given().queryParam("year", EVENT_YEAR).get("/event").then().statusCode(200)
                 .body("find { it.id == " + event + " }.packingProgress", nullValue());
         given().get("/event/for-post/620").then().statusCode(200)

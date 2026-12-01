@@ -5,12 +5,14 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
 @Entity
 @Table(name = "NOTIFICATION_ITEM", uniqueConstraints = @UniqueConstraint(
-        name = "uq_notification_item_key", columnNames = "idempotency_key"))
+        name = "uq_notification_item_key", columnNames = "idempotency_key"),
+        indexes = @Index(name = "IDX_NOTIFICATION_ITEM_FANOUT", columnList = "email_fanout_at"))
 public class NotificationItem {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

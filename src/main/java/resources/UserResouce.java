@@ -125,6 +125,29 @@ public class UserResouce {
         }
     }
 
+    @GET
+    @Path("/page")
+    @RolesAllowed({ Roles.ADMIN, Roles.ALDERMEN })
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getAdminUserPage(@QueryParam("page") @DefaultValue("0") int page,
+            @QueryParam("size") @DefaultValue("25") int size, @QueryParam("year") Integer year) {
+        int eventYear = year == null ? java.time.LocalDate.now().getYear() : year;
+        if (page < 0 || size < 1 || size > 100 || page > Integer.MAX_VALUE / size
+                || eventYear < 1900 || eventYear > 9999) {
+            return Response.status(400).entity("Ungültige Seite, Seitengröße oder Jahr.").build();
+        }
+        return Response.ok(userOrm.getAdminUserPage(page, size, eventYear))
+                .header("Cache-Control", "private, no-store").build();
+    }
+
+    @GET
+    @Path("/forum-activity")
+    @RolesAllowed({ Roles.ADMIN, Roles.ALDERMEN })
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getAdminForumActivity() {
+        return Response.ok(userOrm.getAdminForumActivity()).header("Cache-Control", "private, no-store").build();
+    }
+
     @POST
     @RolesAllowed({ "Admin", "Vorstand" })
     @Produces(MediaType.APPLICATION_JSON)

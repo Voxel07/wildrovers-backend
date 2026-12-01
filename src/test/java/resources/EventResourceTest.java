@@ -112,6 +112,11 @@ class EventResourceTest {
                 .body("attendances.size()", is(1)).body("attendances[0].status", is("YES"))
                 .body("attendances[0].userName", is("Anonym"))
                 .body("attendances[0].userId", nullValue()).body("nonRespondents.size()", is(0));
+        String item = "find { it.id == " + eventId + " }";
+        given().queryParam("year", 2035).queryParam("summary", true).get("/event").then().statusCode(200)
+                .body(item + ".attendanceCounts.YES", is(1)).body(item + ".myAttendanceStatus", is("YES"))
+                .body(item + ".attendances", nullValue()).body(item + ".nonRespondents", nullValue());
+        given().get("/event/" + eventId).then().statusCode(403);
         given().contentType(ContentType.JSON).body("{}")
                 .post("/event/" + eventId + "/attendance").then().statusCode(400);
     }

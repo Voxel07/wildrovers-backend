@@ -1,6 +1,10 @@
 package orm;
 
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.ArrayList;
+import java.time.LocalDate;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -183,33 +187,40 @@ public class UserOrm {
         if (users == null || users.isEmpty()) return;
         List<Long> userIds = users.stream().map(User::getId).toList();
 
-        // Forum posts (not deleted)
+        Map<Long, Long> lastActivity = new HashMap<>();
+
         try {
-            List<Object[]> counts = em.createQuery(
-                    "SELECT fp.creator.id, COUNT(fp) FROM ForumPost fp WHERE fp.creator.id IN :userIds GROUP BY fp.creator.id",
-                    Object[].class)
-                    .setParameter("userIds", userIds)
-                    .getResultList();
-            java.util.Map<Long, Long> map = new java.util.HashMap<>();
-            for (Object[] row : counts) map.put((Long) row[0], (Long) row[1]);
-            for (User u : users) u.setForumPostCount(map.getOrDefault(u.getId(), 0L));
+            List<Object[]> rows = em.createQuery(
+                    "SELECT fp.creator.id, COUNT(fp), MAX(fp.creationDate) FROM ForumPost fp "
+                            + "WHERE fp.creator.id IN :userIds GROUP BY fp.creator.id", Object[].class)
+                    .setParameter("userIds", userIds).getResultList();
+            Map<Long, Long> counts = new HashMap<>();
+            for (Object[] row : rows) {
+                Long id = (Long) row[0];
+                counts.put(id, (Long) row[1]);
+                if (row[2] != null) lastActivity.put(id, (Long) row[2]);
+            }
+            for (User u : users) u.setForumPostCount(counts.getOrDefault(u.getId(), 0L));
         } catch (Exception e) {
-            Telemetry.warn("Failed to populate forum post counts", e);
+            Telemetry.warn("Failed to populate forum post activity", e);
         }
 
-        // Forum answers (not deleted)
         try {
-            List<Object[]> counts = em.createQuery(
-                    "SELECT fa.creator.id, COUNT(fa) FROM ForumAnswer fa WHERE fa.creator.id IN :userIds GROUP BY fa.creator.id",
-                    Object[].class)
-                    .setParameter("userIds", userIds)
-                    .getResultList();
-            java.util.Map<Long, Long> map = new java.util.HashMap<>();
-            for (Object[] row : counts) map.put((Long) row[0], (Long) row[1]);
-            for (User u : users) u.setForumAnswerCount(map.getOrDefault(u.getId(), 0L));
+            List<Object[]> rows = em.createQuery(
+                    "SELECT fa.creator.id, COUNT(fa), MAX(fa.creationDate) FROM ForumAnswer fa "
+                            + "WHERE fa.creator.id IN :userIds GROUP BY fa.creator.id", Object[].class)
+                    .setParameter("userIds", userIds).getResultList();
+            Map<Long, Long> counts = new HashMap<>();
+            for (Object[] row : rows) {
+                Long id = (Long) row[0];
+                counts.put(id, (Long) row[1]);
+                if (row[2] != null) lastActivity.merge(id, (Long) row[2], Math::max);
+            }
+            for (User u : users) u.setForumAnswerCount(counts.getOrDefault(u.getId(), 0L));
         } catch (Exception e) {
-            Telemetry.warn("Failed to populate forum answer counts", e);
+            Telemetry.warn("Failed to populate forum answer activity", e);
         }
+        for (User u : users) u.setLastForumActivity(lastActivity.get(u.getId()));
 
         // Forum topics (not deleted)
         try {
@@ -237,30 +248,6 @@ public class UserOrm {
             for (User u : users) u.setForumCategoryCount(map.getOrDefault(u.getId(), 0L));
         } catch (Exception e) {
             Telemetry.warn("Failed to populate forum category counts", e);
-        }
-
-        // Last forum activity (most recent post or answer creationDate)
-        try {
-            java.util.Map<Long, Long> lastActivity = new java.util.HashMap<>();
-            List<Object[]> postMax = em.createQuery(
-                    "SELECT fp.creator.id, MAX(fp.creationDate) FROM ForumPost fp WHERE fp.creator.id IN :userIds GROUP BY fp.creator.id",
-                    Object[].class).setParameter("userIds", userIds).getResultList();
-            for (Object[] row : postMax) {
-                Long uid = (Long) row[0];
-                Long ts = (Long) row[1];
-                lastActivity.merge(uid, ts, Math::max);
-            }
-            List<Object[]> answerMax = em.createQuery(
-                    "SELECT fa.creator.id, MAX(fa.creationDate) FROM ForumAnswer fa WHERE fa.creator.id IN :userIds GROUP BY fa.creator.id",
-                    Object[].class).setParameter("userIds", userIds).getResultList();
-            for (Object[] row : answerMax) {
-                Long uid = (Long) row[0];
-                Long ts = (Long) row[1];
-                lastActivity.merge(uid, ts, Math::max);
-            }
-            for (User u : users) u.setLastForumActivity(lastActivity.get(u.getId()));
-        } catch (Exception e) {
-            Telemetry.warn("Failed to populate last forum activity", e);
         }
     }
 
@@ -335,6 +322,49 @@ public class UserOrm {
         populateYearlyFees(users);
         populateForumActivity(users);
         return users;
+    }
+
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record AdminUserPage(List<User> items, long total, int page, Map<Long, List<String>> attendedEventTitles) {}
+
+    @Transactional
+    public AdminUserPage getAdminUserPage(int requestedPage, int size, int year) {
+        long total = em.createQuery("SELECT COUNT(u) FROM User u", Long.class).getSingleResult();
+        int page = (int) Math.min(requestedPage, Math.max(0, total - 1) / size);
+        List<User> users = em.createQuery("SELECT u FROM User u ORDER BY u.id", User.class)
+                .setFirstResult(page * size).setMaxResults(size).getResultList();
+        if (users.isEmpty()) return new AdminUserPage(users, total, page, Map.of());
+
+        populateYearlyFees(users);
+        Map<Long, List<String>> eventTitles = new HashMap<>();
+        var start = LocalDate.of(year, 1, 1).atStartOfDay();
+        for (Object[] row : em.createQuery(
+                "SELECT a.user.id, e.title FROM EventAttendance a JOIN a.event e "
+                        + "WHERE a.user.id IN :users AND a.status = 'YES' AND e.eventDate >= :from AND e.eventDate < :to "
+                        + "GROUP BY a.user.id, e.id, e.eventDate, e.title ORDER BY e.eventDate, e.id", Object[].class)
+                .setParameter("users", users.stream().map(User::getId).toList())
+                .setParameter("from", start).setParameter("to", start.plusYears(1)).getResultList()) {
+            eventTitles.computeIfAbsent((Long) row[0], id -> new ArrayList<>()).add((String) row[1]);
+        }
+        return new AdminUserPage(users, total, page, eventTitles);
+    }
+
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record UserForumActivity(Long id, String userName, Long forumPostCount, Long forumAnswerCount,
+            Long forumTopicCount, Long forumCategoryCount, Long lastForumActivity) {}
+
+    public List<UserForumActivity> getAdminForumActivity() {
+        List<User> users = em.createQuery("SELECT u.id, u.userName FROM User u ORDER BY u.id", Object[].class)
+                .getResultList().stream().map(row -> {
+                    User user = new User();
+                    user.setId((Long) row[0]);
+                    user.setUserName((String) row[1]);
+                    return user;
+                }).toList();
+        populateForumActivity(users);
+        return users.stream().map(u -> new UserForumActivity(u.getId(), u.getUserName(), u.getForumPostCount(),
+                u.getForumAnswerCount(), u.getForumTopicCount(), u.getForumCategoryCount(),
+                u.getLastForumActivity())).toList();
     }
 
     @WithSpan
