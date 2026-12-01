@@ -19,7 +19,7 @@ import org.hibernate.annotations.OnDeleteAction;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A template has no event and supplies standard items to events with the same title. */
+/** Templates and assemblies have no event. Only templates supply automatic standard items. */
 @Entity
 @Table(name = "PACKING_LIST")
 public class PackingList {
@@ -29,6 +29,12 @@ public class PackingList {
 
     @Column(nullable = false, length = 150)
     public String name;
+
+    @Column(length = 100)
+    public String category;
+
+    @Column(name = "is_assembly", nullable = false)
+    public boolean assembly;
 
     @OneToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "event_id", unique = true)

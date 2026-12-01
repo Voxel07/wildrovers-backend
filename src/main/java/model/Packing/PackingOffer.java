@@ -34,6 +34,9 @@ public class PackingOffer {
     @Column(nullable = false, length = 150)
     public String name;
 
+    @Column(length = 100)
+    public String category;
+
     @Column(length = 200)
     public String details;
 }

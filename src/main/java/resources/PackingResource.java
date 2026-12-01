@@ -65,7 +65,7 @@ public class PackingResource {
     @Path("/templates")
     public Response templates() {
         teamUser();
-        return privateResponse(packing.templates());
+        return privateResponse(packing.templates(false));
     }
 
     @POST
@@ -87,6 +87,34 @@ public class PackingResource {
     public void deleteTemplate(@PathParam("id") Long id) {
         teamUser();
         packing.deleteTemplate(id);
+    }
+
+    @GET
+    @Path("/assemblies")
+    public Response assemblies() {
+        teamUser();
+        return privateResponse(packing.templates(true));
+    }
+
+    @POST
+    @Path("/assemblies")
+    public TemplateData createAssembly(TemplateData input) {
+        teamUser();
+        return packing.saveTemplate(null, input, true);
+    }
+
+    @PUT
+    @Path("/assemblies/{id}")
+    public TemplateData updateAssembly(@PathParam("id") Long id, TemplateData input) {
+        teamUser();
+        return packing.saveTemplate(id, input, true);
+    }
+
+    @DELETE
+    @Path("/assemblies/{id}")
+    public void deleteAssembly(@PathParam("id") Long id) {
+        teamUser();
+        packing.deleteTemplate(id, true);
     }
 
     @GET

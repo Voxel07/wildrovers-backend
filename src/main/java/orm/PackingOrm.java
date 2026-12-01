@@ -18,6 +18,7 @@ import model.User;
 import model.Users.Roles;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -31,23 +32,28 @@ import java.util.Set;
 public class PackingOrm {
     private static final int MAX_QUANTITY = 9999;
     private static final int MAX_ENTRIES = 100;
+    private static final BigDecimal MAX_LEGACY_PRICE = new BigDecimal("9999999999.99");
+    private static final BigDecimal MAX_UNIT_PRICE = new BigDecimal("9999999999.999999");
 
     @Inject EntityManager em;
 
     public record InventoryData(Long id, String name, int quantity, String storageLocation, LocalDate purchaseDate,
-                                String purchaseLocation, BigDecimal purchasePrice) {}
+                                String purchaseLocation, BigDecimal purchasePrice, String category,
+                                BigDecimal unitPrice, BigDecimal totalPrice) {}
     /** {@code id} identifies an entry to keep when editing a list. */
-    public record EntryData(Long id, String name, int quantity, boolean shared, Long inventoryId) {}
-    public record TemplateData(Long id, String name, List<EntryData> items) {}
+    public record EntryData(Long id, String name, int quantity, boolean shared, Long inventoryId,
+                            String category, BigDecimal unitPrice) {}
+    public record TemplateData(Long id, String name, List<EntryData> items, String category) {}
     public record CheckInput(int quantity, int packedQuantity, boolean fromInventory) {}
     public record Contribution(String member, boolean mine, int quantity, int packedQuantity, boolean fromInventory) {}
     public record EventEntry(Long id, String name, int quantity, boolean shared, Long inventoryId, String storageLocation,
-                             Integer inventoryQuantity, boolean checked, List<Contribution> contributions) {}
+                             Integer inventoryQuantity, boolean checked, List<Contribution> contributions,
+                             String category, BigDecimal unitPrice, String inventoryCategory, BigDecimal inventoryUnitPrice) {}
     /** {@code canAttach}: no list yet and the viewer may attach one; {@code canManage}: the viewer may edit or remove it. */
     public record EventList(String eventTitle, boolean canAttach, boolean canManage, String name, List<EventEntry> items,
-                            String standardName, List<EventEntry> standardItems, List<OfferData> offers) {}
-    public record OfferInput(String name, String details) {}
-    public record OfferData(Long id, String name, String details, String member, boolean mine) {}
+                            String standardName, List<EventEntry> standardItems, List<OfferData> offers, String category) {}
+    public record OfferInput(String name, String details, String category) {}
+    public record OfferData(Long id, String name, String details, String member, boolean mine, String category) {}
 
     public List<InventoryData> inventory() {
         return em.createQuery("FROM InventoryItem i ORDER BY LOWER(i.name), i.id", InventoryItem.class)
@@ -61,16 +67,16 @@ public class PackingOrm {
         }
         InventoryItem item = id == null ? new InventoryItem() : findInventory(id);
         item.name = requiredText(input.name(), 150, "Bezeichnung");
+        item.category = optionalText(input.category(), 100, "Kategorie");
         item.storageLocation = requiredText(input.storageLocation(), 200, "Lagerort");
         item.purchaseLocation = optionalText(input.purchaseLocation(), 200, "Kaufort");
         item.quantity = input.quantity();
         item.purchaseDate = input.purchaseDate();
-        BigDecimal price = input.purchasePrice();
-        if (price != null && (price.signum() < 0 || price.stripTrailingZeros().scale() > 2
-                || price.compareTo(new BigDecimal("9999999999.99")) > 0)) {
-            throw error(400, "Ungültiger Kaufpreis.");
+        item.purchasePrice = checkedPrice(input.purchasePrice(), MAX_LEGACY_PRICE, 2);
+        item.unitPrice = checkedPrice(input.unitPrice(), MAX_UNIT_PRICE, 6);
+        if (item.unitPrice == null && item.purchasePrice != null && item.quantity > 0) {
+            item.unitPrice = item.purchasePrice.divide(BigDecimal.valueOf(item.quantity), 6, RoundingMode.HALF_UP);
         }
-        item.purchasePrice = price;
         if (id == null) em.persist(item);
         return inventoryData(item);
     }
@@ -87,29 +93,40 @@ public class PackingOrm {
     }
 
     private static InventoryData inventoryData(InventoryItem item) {
+        BigDecimal total = item.unitPrice == null ? null
+                : item.unitPrice.multiply(BigDecimal.valueOf(item.quantity)).setScale(2, RoundingMode.HALF_UP);
         return new InventoryData(item.id, item.name, item.quantity, item.storageLocation, item.purchaseDate,
-                item.purchaseLocation, item.purchasePrice);
+                item.purchaseLocation, item.purchasePrice, item.category, item.unitPrice, total);
     }
 
     @Transactional
-    public List<TemplateData> templates() {
+    public List<TemplateData> templates(boolean assembly) {
         return em.createQuery("SELECT l FROM PackingList l LEFT JOIN FETCH l.entries i LEFT JOIN FETCH i.inventory"
-                        + " WHERE l.event IS NULL ORDER BY LOWER(l.name), l.id", PackingList.class)
-                .getResultList().stream().map(PackingOrm::templateData).toList();
+                        + " WHERE l.event IS NULL AND l.assembly = :assembly ORDER BY LOWER(l.name), l.id", PackingList.class)
+                .setParameter("assembly", assembly).getResultList().stream().map(PackingOrm::templateData).toList();
     }
 
     @Transactional
     public TemplateData saveTemplate(Long id, TemplateData input) {
-        String name = validateList(input, "Vorlagenname");
-        PackingList list = id == null ? new PackingList() : lockTemplate(id);
+        return saveTemplate(id, input, false);
+    }
+
+    @Transactional
+    public TemplateData saveTemplate(Long id, TemplateData input, boolean assembly) {
+        String name = validateList(input, assembly ? "Setname" : "Vorlagenname");
+        PackingList list = id == null ? new PackingList() : lockTemplate(id, assembly);
         Map<Long, PackingEntry> existing = id == null ? Map.of() : lockEntries(id);
         if ((id == null || !list.name.equalsIgnoreCase(name))
-                && em.createQuery("SELECT COUNT(l) FROM PackingList l WHERE l.event IS NULL"
+                && em.createQuery("SELECT COUNT(l) FROM PackingList l WHERE l.event IS NULL AND l.assembly = :assembly"
                         + " AND LOWER(TRIM(l.name)) = LOWER(TRIM(:name)) AND l.id <> :id", Long.class)
-                .setParameter("name", name).setParameter("id", id == null ? 0L : id).getSingleResult() > 0) {
-            throw error(409, "Für diesen Eventnamen gibt es bereits eine Vorlage.");
+                .setParameter("name", name).setParameter("id", id == null ? 0L : id)
+                .setParameter("assembly", assembly).getSingleResult() > 0) {
+            throw error(409, assembly ? "Es gibt bereits ein Set mit diesem Namen."
+                    : "Für diesen Eventnamen gibt es bereits eine Vorlage.");
         }
         list.name = name;
+        list.category = optionalText(input.category(), 100, "Kategorie");
+        list.assembly = assembly;
         replaceEntries(list, existing, input.items());
         if (id == null) em.persist(list);
         em.flush();
@@ -118,7 +135,12 @@ public class PackingOrm {
 
     @Transactional
     public void deleteTemplate(Long id) {
-        PackingList list = lockTemplate(id);
+        deleteTemplate(id, false);
+    }
+
+    @Transactional
+    public void deleteTemplate(Long id, boolean assembly) {
+        PackingList list = lockTemplate(id, assembly);
         lockEntries(id);
         em.remove(list);
     }
@@ -144,26 +166,37 @@ public class PackingOrm {
         return item.inventoryId() == null ? null : findInventory(item.inventoryId());
     }
 
-    private PackingList lockTemplate(Long id) {
+    private PackingList lockTemplate(Long id, boolean assembly) {
         PackingList list = em.find(PackingList.class, id, LockModeType.PESSIMISTIC_WRITE);
-        if (list == null || list.event != null) throw error(404, "Packlistenvorlage nicht gefunden.");
+        if (list == null || list.event != null || list.assembly != assembly) {
+            throw error(404, assembly ? "Materialset nicht gefunden." : "Packlistenvorlage nicht gefunden.");
+        }
         return list;
     }
 
     private static TemplateData templateData(PackingList list) {
-        return new TemplateData(list.id, list.name, list.entries.stream()
-                .map(item -> new EntryData(item.id, item.name, item.quantity, item.shared,
-                        item.inventory == null ? null : item.inventory.id)).toList());
+        return new TemplateData(list.id, list.name, list.entries.stream().map(PackingOrm::entryData).toList(), list.category);
     }
 
-    private static void addEntry(PackingList list, String name, int quantity, boolean shared, InventoryItem inventory) {
+    private static EntryData entryData(PackingEntry item) {
+        return new EntryData(item.id, item.name, item.quantity, item.shared,
+                item.inventory == null ? null : item.inventory.id, item.category, item.unitPrice);
+    }
+
+    private static void addEntry(PackingList list, EntryData item, InventoryItem inventory) {
         PackingEntry entry = new PackingEntry();
         entry.list = list;
-        entry.name = name;
-        entry.quantity = quantity;
-        entry.shared = shared;
-        entry.inventory = inventory;
+        applyEntry(entry, item, inventory);
         list.entries.add(entry);
+    }
+
+    private static void applyEntry(PackingEntry entry, EntryData input, InventoryItem inventory) {
+        entry.name = requiredText(input.name(), 150, "Bezeichnung");
+        entry.quantity = input.quantity();
+        entry.shared = input.shared();
+        entry.inventory = inventory;
+        entry.category = optionalText(input.category(), 100, "Kategorie");
+        entry.unitPrice = checkedPrice(input.unitPrice(), MAX_UNIT_PRICE, 6);
     }
 
     @Transactional
@@ -179,7 +212,7 @@ public class PackingOrm {
             throw error(403, "Nur der Event-Ersteller oder ein Moderator darf eine Packliste anhängen.");
         }
         if (listForEvent(eventId) != null) throw error(409, "Für dieses Event gibt es bereits eine Packliste.");
-        PackingList template = lockTemplate(templateId);
+        PackingList template = lockTemplate(templateId, false);
         PackingList standard = standardList(event.getTitle());
         if (standard != null && standard.id.equals(templateId)) {
             throw error(409, "Diese Vorlage gilt bereits automatisch für das Event.");
@@ -187,8 +220,9 @@ public class PackingOrm {
         PackingList list = new PackingList();
         list.event = event;
         list.name = template.name;
+        list.category = template.category;
         for (PackingEntry entry : template.entries) {
-            addEntry(list, entry.name, entry.quantity, entry.shared, entry.inventory);
+            addEntry(list, entryData(entry), entry.inventory);
         }
         em.persist(list);
         em.flush();
@@ -212,6 +246,7 @@ public class PackingOrm {
         if (list == null) throw error(404, "Für dieses Event gibt es keine Packliste.");
         replaceEntries(list, lockEntries(list.id), input.items());
         list.name = name;
+        list.category = optionalText(input.category(), 100, "Kategorie");
         em.flush();
         return eventList(event, user);
     }
@@ -259,14 +294,11 @@ public class PackingOrm {
                                 + " WHERE c.entry = :entry")
                         .setParameter("quantity", item.quantity()).setParameter("entry", entry).executeUpdate();
             }
-            entry.name = requiredText(item.name(), 150, "Bezeichnung");
-            entry.quantity = item.quantity();
-            entry.shared = item.shared();
-            entry.inventory = inventoryOf(item);
+            applyEntry(entry, item, inventoryOf(item));
         }
         list.entries.removeIf(entry -> !kept.contains(entry.id));
         for (EntryData item : added) {
-            addEntry(list, requiredText(item.name(), 150, "Bezeichnung"), item.quantity(), item.shared(), inventoryOf(item));
+            addEntry(list, item, inventoryOf(item));
         }
     }
 
@@ -299,7 +331,7 @@ public class PackingOrm {
     private PackingList standardList(String eventTitle) {
         // Existing databases may have several old templates of the same name.
         return em.createQuery("SELECT l FROM PackingList l LEFT JOIN FETCH l.entries i LEFT JOIN FETCH i.inventory"
-                        + " WHERE l.id = (SELECT MIN(t.id) FROM PackingList t WHERE t.event IS NULL"
+                        + " WHERE l.id = (SELECT MIN(t.id) FROM PackingList t WHERE t.event IS NULL AND t.assembly = false"
                         + " AND LOWER(TRIM(t.name)) = LOWER(TRIM(:title)))", PackingList.class)
                 .setParameter("title", eventTitle).getSingleResultOrNull();
     }
@@ -332,14 +364,14 @@ public class PackingOrm {
                 }
             }
         }
-        List<OfferData> offers = em.createQuery("SELECT o.id, o.name, o.details, u.id, u.userName"
+        List<OfferData> offers = em.createQuery("SELECT o.id, o.name, o.details, u.id, u.userName, o.category"
                         + " FROM PackingOffer o JOIN o.user u WHERE o.event.id = :event ORDER BY o.id", Object[].class)
                 .setParameter("event", event.getId()).getResultList().stream()
                 .map(row -> new OfferData((Long) row[0], (String) row[1], (String) row[2],
-                        (String) row[4], viewer.getId().equals(row[3]))).toList();
+                        (String) row[4], viewer.getId().equals(row[3]), (String) row[5])).toList();
         return new EventList(event.getTitle(), list == null && canManage, canManage, list == null ? null : list.name,
                 eventEntries(list, shared, checked), standard == null ? null : standard.name,
-                eventEntries(standard, shared, checked), offers);
+                eventEntries(standard, shared, checked), offers, list == null ? null : list.category);
     }
 
     private static List<EventEntry> eventEntries(PackingList list, Map<Long, List<Contribution>> shared, Set<Long> checked) {
@@ -348,7 +380,9 @@ public class PackingOrm {
                         entry.inventory == null ? null : entry.inventory.id,
                         entry.inventory == null ? null : entry.inventory.storageLocation,
                         entry.inventory == null ? null : entry.inventory.quantity,
-                        checked.contains(entry.id), shared.getOrDefault(entry.id, List.of())))
+                        checked.contains(entry.id), shared.getOrDefault(entry.id, List.of()), entry.category, entry.unitPrice,
+                        entry.inventory == null ? null : entry.inventory.category,
+                        entry.inventory == null ? null : entry.inventory.unitPrice))
                 .toList();
     }
 
@@ -361,6 +395,7 @@ public class PackingOrm {
         PackingOffer offer = offerId == null ? new PackingOffer() : ownOffer(eventId, offerId, user);
         offer.name = name;
         offer.details = details;
+        offer.category = optionalText(input.category(), 100, "Kategorie");
         if (offerId == null) {
             offer.event = event;
             offer.user = em.getReference(User.class, user.getId());
@@ -443,11 +478,11 @@ public class PackingOrm {
         if (eventIds.isEmpty()) return Map.of();
         Map<Long, PackingProgress> progress = new HashMap<>();
         addProgress(progress, em.createQuery("SELECT e.id, l.name, i.quantity, SUM(c.packedQuantity)"
-                        + " FROM Event e JOIN PackingList l ON l.event IS NULL"
+                        + " FROM Event e JOIN PackingList l ON l.event IS NULL AND l.assembly = false"
                         + " AND LOWER(TRIM(l.name)) = LOWER(TRIM(e.title))"
                         + " LEFT JOIN l.entries i ON i.shared = true"
                         + " LEFT JOIN PackingCheck c ON c.entry = i AND c.event.id = e.id WHERE e.id IN :events"
-                        + " AND l.id = (SELECT MIN(t.id) FROM PackingList t WHERE t.event IS NULL"
+                        + " AND l.id = (SELECT MIN(t.id) FROM PackingList t WHERE t.event IS NULL AND t.assembly = false"
                         + " AND LOWER(TRIM(t.name)) = LOWER(TRIM(e.title)))"
                         + " GROUP BY e.id, l.name, i.id, i.quantity", Object[].class)
                 .setParameter("events", eventIds).getResultList());
@@ -468,6 +503,14 @@ public class PackingOrm {
                     (a, b) -> new PackingProgress(a.name(), a.sharedRequired() + b.sharedRequired(),
                             a.sharedPacked() + b.sharedPacked()));
         }
+    }
+
+    private static BigDecimal checkedPrice(BigDecimal price, BigDecimal max, int scale) {
+        if (price != null && (price.signum() < 0 || price.stripTrailingZeros().scale() > scale
+                || price.compareTo(max) > 0)) {
+            throw error(400, "Ungültiger Preis.");
+        }
+        return price;
     }
 
     private static String requiredText(String value, int limit, String field) {

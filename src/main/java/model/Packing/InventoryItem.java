@@ -20,6 +20,9 @@ public class InventoryItem {
     @Column(nullable = false, length = 150)
     public String name;
 
+    @Column(length = 100)
+    public String category;
+
     @Column(nullable = false)
     public int quantity;
 
@@ -34,4 +37,7 @@ public class InventoryItem {
 
     @Column(name = "purchase_price", precision = 12, scale = 2)
     public BigDecimal purchasePrice;
+
+    @Column(name = "unit_price", precision = 16, scale = 6)
+    public BigDecimal unitPrice;
 }

@@ -89,7 +89,8 @@ class PackingResourceTest {
     Long eventWithList() {
         Long id = event();
         TemplateData template = packing.saveTemplate(null,
-                new TemplateData(null, "Privater Packplan " + id, List.of(new EntryData(null, "Zelt", 1, true, null))));
+                new TemplateData(null, "Privater Packplan " + id,
+                        List.of(new EntryData(null, "Zelt", 1, true, null, null, null)), null));
         packing.attach(id, template.id(), em.find(User.class, OWNER));
         return id;
     }
@@ -163,6 +164,48 @@ class PackingResourceTest {
 
     @Test
     @TestSecurity(user = "packingOwner", roles = "Frischling")
+    void catalogStoresCategoriesAndPricesAndKeepsAssembliesSeparateFromEventTemplates() {
+        Number inventory = given().contentType(ContentType.JSON)
+                .body(Map.of("name", "Topf", "category", "Kochen", "quantity", 4,
+                        "storageLocation", "Halle", "unitPrice", 8.75))
+                .post("/packing/inventory").then().statusCode(200)
+                .body("category", is("Kochen")).body("totalPrice", is(35.0f)).extract().path("id");
+        var items = List.of(
+                Map.of("name", "Topf", "quantity", 2, "shared", true, "inventoryId", inventory),
+                Map.of("name", "Verlängerungskabel", "category", "Strom", "quantity", 1, "shared", true,
+                        "unitPrice", 12.5));
+        var input = Map.of("name", "Kochset", "category", "Verpflegung", "items", items);
+        Number assembly = given().contentType(ContentType.JSON).body(input)
+                .post("/packing/assemblies").then().statusCode(200)
+                .body("category", is("Verpflegung")).body("items[1].category", is("Strom")).extract().path("id");
+        given().get("/packing/assemblies").then().statusCode(200)
+                .body("find { it.id == " + assembly + " }.items[0].inventoryId", is(inventory.intValue()));
+        given().contentType(ContentType.JSON).body(input)
+                .put("/packing/templates/" + assembly).then().statusCode(404);
+
+        Long event = event("Kochset");
+        String path = "/packing/events/" + event;
+        given().get(path).then().statusCode(200).body("standardItems.size()", is(0));
+        given().contentType(ContentType.JSON).body(Map.of("templateId", assembly))
+                .post(path).then().statusCode(404);
+        Number template = given().contentType(ContentType.JSON).body(input)
+                .post("/packing/templates").then().statusCode(200).extract().path("id");
+        given().delete("/packing/assemblies/" + assembly).then().statusCode(204);
+        given().get(path).then().statusCode(200)
+                .body("standardItems.size()", is(2))
+                .body("standardItems[0].inventoryCategory", is("Kochen"))
+                .body("standardItems[0].inventoryUnitPrice", is(8.75f))
+                .body("standardItems[1].category", is("Strom"))
+                .body("standardItems[1].unitPrice", is(12.5f));
+        given().contentType(ContentType.JSON).body(Map.of("name", "Brot", "category", "Verpflegung"))
+                .post(path + "/offers").then().statusCode(200).body("offers[0].category", is("Verpflegung"));
+        given().delete("/event/" + event).then().statusCode(200);
+        given().delete("/packing/templates/" + template).then().statusCode(204);
+        given().delete("/packing/inventory/" + inventory).then().statusCode(204);
+    }
+
+    @Test
+    @TestSecurity(user = "packingOwner", roles = "Frischling")
     void namedEventsShareStandardItemsButKeepTheirChecksAndOffersSeparate() {
         Long first = event("Dark Emergency");
         Long second = event("dark emergency");
@@ -171,7 +214,8 @@ class PackingResourceTest {
         String secondPath = "/packing/events/" + second;
         String otherPath = "/packing/events/" + different;
         TemplateData template = packing.saveTemplate(null, new TemplateData(null, " Dark Emergency ", List.of(
-                new EntryData(null, "Pavillon", 2, true, null), new EntryData(null, "Schlafsack", 1, false, null))));
+                new EntryData(null, "Pavillon", 2, true, null, null, null),
+                new EntryData(null, "Schlafsack", 1, false, null, null, null)), null));
         Long pavilion = template.items().getFirst().id();
         Long sleepingBag = template.items().get(1).id();
         User teammate = teammate();
@@ -188,7 +232,7 @@ class PackingResourceTest {
                 .put(otherPath + "/items/" + pavilion).then().statusCode(404);
 
         packing.saveTemplate(template.id(), new TemplateData(template.id(), template.name(), List.of(
-                new EntryData(pavilion, "Team-Pavillon", 2, true, null), template.items().get(1))));
+                new EntryData(pavilion, "Team-Pavillon", 2, true, null, null, null), template.items().get(1)), null));
         given().get(firstPath).then().statusCode(200)
                 .body("standardItems[0].name", is("Team-Pavillon"))
                 .body("standardItems[0].contributions[0].packedQuantity", is(1))
@@ -249,7 +293,8 @@ class PackingResourceTest {
         packing.saveCheck(event, tarp, teammate, new CheckInput(1, 1, false));
 
         // Members other than the creator or a moderator may not change the list.
-        TemplateData unchanged = new TemplateData(null, "Wochenende", List.of(new EntryData(pot, "Topf", 3, true, null)));
+        TemplateData unchanged = new TemplateData(null, "Wochenende",
+                List.of(new EntryData(pot, "Topf", 3, true, null, null, null)), null);
         assertEquals(403, assertThrows(jakarta.ws.rs.WebApplicationException.class,
                 () -> packing.updateEventList(event, unchanged, teammate)).getResponse().getStatus());
         assertEquals(403, assertThrows(jakarta.ws.rs.WebApplicationException.class,
