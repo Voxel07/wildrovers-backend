@@ -72,6 +72,10 @@ public class Event {
     @Column(name = "forum_post_id")
     private Long forumPostId;
 
+    @Column(name = "reuses_forum_post", nullable = false)
+    @org.hibernate.annotations.ColumnDefault("false")
+    private boolean reusesForumPost;
+
     /**
      * Set (epoch millis) when the Google Calendar entry must be created or updated, null once it
      * is in sync. Calendar calls run after the database commit and are retried by a scheduler.
@@ -86,6 +90,17 @@ public class Event {
 
     @jakarta.persistence.Transient
     private List<String> nonRespondents = new java.util.ArrayList<>();
+
+    @jakarta.persistence.Transient
+    private model.Packing.PackingProgress packingProgress;
+
+    public model.Packing.PackingProgress getPackingProgress() {
+        return packingProgress;
+    }
+
+    public void setPackingProgress(model.Packing.PackingProgress packingProgress) {
+        this.packingProgress = packingProgress;
+    }
 
     public Event() {
     }
@@ -106,6 +121,7 @@ public class Event {
         copy.creator = creator;
         copy.forumPostUrl = forumPostUrl;
         copy.forumPostId = forumPostId;
+        copy.reusesForumPost = reusesForumPost;
         copy.attendances = attendances == null ? new ArrayList<>() : new ArrayList<>(attendances);
         copy.nonRespondents = nonRespondents == null ? new ArrayList<>() : nonRespondents;
         return copy;
@@ -198,6 +214,14 @@ public class Event {
 
     public void setForumPostId(Long forumPostId) {
         this.forumPostId = forumPostId;
+    }
+
+    public boolean isReusesForumPost() {
+        return reusesForumPost;
+    }
+
+    public void setReusesForumPost(boolean reusesForumPost) {
+        this.reusesForumPost = reusesForumPost;
     }
 
     @JsonIgnore

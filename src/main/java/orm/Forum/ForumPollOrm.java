@@ -10,6 +10,7 @@ import model.Forum.Polls.Polls;
 import model.Forum.Polls.PollOptions;
 import model.User;
 import java.util.List;
+import java.util.Objects;
 import io.quarkus.cache.CacheResult;
 import io.quarkus.cache.CacheInvalidateAll;
 import tools.Telemetry;
@@ -77,8 +78,13 @@ public class ForumPollOrm {
         if (optionError != null) {
             return Response.status(Response.Status.BAD_REQUEST).entity(optionError).build();
         }
+        if (poll.getClosingDate() != null && poll.getClosingDate().isBefore(Polls.today())) {
+            return Response.status(400).entity("Das Abstimmungsende liegt in der Vergangenheit.").build();
+        }
 
         poll.setPost(post);
+        poll.setCreatorId(userId);
+        poll.setClosedAt(null);
         for (PollOptions option : poll.getOptions()) {
             option.setPoll(poll);
             option.setVotes(0L);
@@ -116,6 +122,10 @@ public class ForumPollOrm {
                 poll.getPost().getTopic().getCategory().getVisibility())) {
             return Response.status(Response.Status.FORBIDDEN).entity("Du hast keine Berechtigung für diese Kategorie.")
                     .build();
+        }
+
+        if (poll.isClosed()) {
+            return Response.status(409).entity("Diese Umfrage ist beendet.").build();
         }
 
         if (optionIds == null || optionIds.isEmpty()) {
@@ -247,6 +257,26 @@ public class ForumPollOrm {
         return model.Users.Roles.hasRequiredRole(viewerRole, visibility);
     }
 
+    private static boolean isCreator(Polls poll, Long userId) {
+        if (poll.getCreatorId() != null) return poll.getCreatorId().equals(userId);
+        User postCreator = poll.getPost().getCreatorObj();
+        return postCreator != null && userId.equals(postCreator.getId());
+    }
+
+    @Transactional
+    public Response closePoll(Long pollId, User user) {
+        Polls poll = pollId == null ? null : em.find(Polls.class, pollId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (poll == null || !canView(poll, user.getRole())) {
+            return Response.status(404).entity("Umfrage nicht gefunden").build();
+        }
+        if (!isCreator(poll, user.getId())) {
+            return Response.status(403).entity("Nur der Ersteller darf die Umfrage beenden.").build();
+        }
+        if (!poll.isClosed()) poll.setClosedAt(System.currentTimeMillis());
+        org.hibernate.Hibernate.initialize(poll.getOptions());
+        return Response.ok(poll).build();
+    }
+
     /**
      * Updates an existing poll: question, allowMultiple, anonymous, and options.
      * Options with an ID are updated (text change, votes preserved).
@@ -261,7 +291,7 @@ public class ForumPollOrm {
     @WithSpan
     public Response updatePoll(Long pollId, Polls updatedPoll, Long userId) {
         Telemetry.attrs("poll.id", pollId, "user.id", userId);
-        Polls poll = em.find(Polls.class, pollId);
+        Polls poll = em.find(Polls.class, pollId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if (poll == null) {
             return Response.status(Response.Status.NOT_FOUND).entity("Umfrage nicht gefunden").build();
         }
@@ -277,8 +307,22 @@ public class ForumPollOrm {
         }
 
         // Only post creator or admin can edit
-        if (!post.getCreatorObj().getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) {
+        if (!canView(poll, user.getRole())
+                || (!isCreator(poll, userId)
+                && (post.getCreatorObj() == null || !post.getCreatorObj().getId().equals(userId))
+                && !model.Users.Roles.isModerator(user.getRole()))) {
             return Response.status(Response.Status.FORBIDDEN).entity("Nicht berechtigt").build();
+        }
+        if (poll.isClosed()) {
+            return Response.status(409).entity("Diese Umfrage ist beendet.").build();
+        }
+        if (updatedPoll.closingDateProvided() && !Objects.equals(updatedPoll.getClosingDate(), poll.getClosingDate())) {
+            if (!isCreator(poll, userId)) {
+                return Response.status(403).entity("Nur der Ersteller darf das Abstimmungsende ändern.").build();
+            }
+            if (updatedPoll.getClosingDate() != null && updatedPoll.getClosingDate().isBefore(Polls.today())) {
+                return Response.status(400).entity("Das Abstimmungsende liegt in der Vergangenheit.").build();
+            }
         }
 
         // Validate before changing anything: returning an error does not roll back earlier changes.
@@ -293,6 +337,7 @@ public class ForumPollOrm {
         }
         poll.setAllowMultiple(updatedPoll.getAllowMultiple());
         poll.setAnonymous(updatedPoll.getAnonymous());
+        if (updatedPoll.closingDateProvided()) poll.setClosingDate(updatedPoll.getClosingDate());
 
         // Collect IDs of options that should remain
         java.util.Set<Long> keptOptionIds = new java.util.HashSet<>();

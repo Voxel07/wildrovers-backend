@@ -19,7 +19,9 @@ import jakarta.validation.Valid;
 
 import model.Event;
 import model.User;
+import model.Users.Roles;
 import orm.EventOrm;
+import orm.PackingOrm;
 import orm.UserOrm;
 import tools.HtmlSanitizer;
 import model.Forum.ForumPost;
@@ -43,6 +45,9 @@ public class EventResource {
 
     @Inject
     EventOrm eventOrm;
+
+    @Inject
+    PackingOrm packingOrm;
 
     @Inject
     UserOrm userOrm;
@@ -94,7 +99,7 @@ public class EventResource {
         } catch (java.time.format.DateTimeParseException e) {
             return Response.status(400).entity("Datum muss im Format JJJJ-MM-TT angegeben werden").build();
         }
-        return Response.ok(forReader(list)).build();
+        return privateResponse(forReader(list));
     }
 
     @GET
@@ -111,7 +116,7 @@ public class EventResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response getUpcomingEvents() {
         List<Event> list = eventOrm.getUpcomingEvents(3);
-        return Response.ok(forReader(list)).build();
+        return privateResponse(forReader(list));
     }
 
     /**
@@ -272,7 +277,7 @@ public class EventResource {
         return Response.ok(forReader(eventOrm.getEventById(updated.getId()))).build();
     }
 
-    /** Deletes the event with its forum post; the calendar entry is removed after the commit. */
+    /** Deletes the event and any generated announcement; the calendar entry is removed after the commit. */
     @DELETE
     @Path("/{id}")
     @RolesAllowed({ "Frischling", "Mitglied", "Vorstand", "Admin" })
@@ -391,13 +396,29 @@ public class EventResource {
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
     public Response getEventByPost(@PathParam("postId") Long postId) {
-        Telemetry.attr("forum.post.id", postId);
-        Event event = eventOrm.getEventByForumPostId(postId);
-        if (event == null) {
+        List<Event> events = eventsForPost(postId);
+        if (events.isEmpty()) {
             // Most forum posts are not event announcements, so this is optional.
             return Response.noContent().build();
         }
-        return Response.ok(forReader(event)).build();
+        return privateResponse(forReader(events.get(0)));
+    }
+
+    @GET
+    @Path("/for-post/{postId}")
+    @PermitAll
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getEventsByPost(@PathParam("postId") Long postId) {
+        return privateResponse(forReader(eventsForPost(postId)));
+    }
+
+    private static Response privateResponse(Object body) {
+        return Response.ok(body).header("Cache-Control", "private, no-store").build();
+    }
+
+    private List<Event> eventsForPost(Long postId) {
+        User viewer = userPrincipalResolver.resolveUser();
+        return eventOrm.getEventsByForumPostId(postId, viewer == null ? Roles.VSISITOR : viewer.getRole());
     }
 
     /**
@@ -409,8 +430,13 @@ public class EventResource {
             return events;
         }
         User currentUser = userPrincipalResolver.resolveUser();
-        boolean isTeam = currentUser != null && model.Users.Roles.hasRequiredRole(currentUser.getRole(), model.Users.Roles.FRESHMAN);
+        String viewerRole = currentUser == null ? Roles.VSISITOR : currentUser.getRole();
+        boolean isTeam = Roles.hasRequiredRole(viewerRole, Roles.FRESHMAN);
         List<User> team = isTeam ? userOrm.getTeamMembers() : null;
+        var progress = isTeam ? packingOrm.progress(events.stream().map(Event::getId).toList())
+                : java.util.Map.<Long, model.Packing.PackingProgress>of();
+        var visiblePosts = eventOrm.visibleForumPosts(events.stream().filter(Event::isReusesForumPost)
+                .map(Event::getForumPostId).filter(java.util.Objects::nonNull).distinct().toList(), viewerRole);
 
         List<Event> result = new java.util.ArrayList<>(events.size());
         for (Event e : events) {
@@ -430,7 +456,13 @@ public class EventResource {
                     }
                 }
             }
-            result.add(e.copyWithNonRespondents(nonResps));
+            Event copy = e.copyWithNonRespondents(nonResps);
+            copy.setPackingProgress(progress.get(e.getId()));
+            if (e.isReusesForumPost() && (e.getForumPostId() == null || !visiblePosts.contains(e.getForumPostId()))) {
+                copy.setForumPostId(null);
+                copy.setForumPostUrl(null);
+            }
+            result.add(copy);
         }
         return result;
     }

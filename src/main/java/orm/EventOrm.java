@@ -13,6 +13,7 @@ import java.util.List;
 import model.Event;
 import model.User;
 import model.Forum.ForumPost;
+import model.Users.Roles;
 import orm.Forum.ForumPostOrm;
 import io.quarkus.cache.CacheResult;
 import io.quarkus.cache.CacheInvalidateAll;
@@ -76,7 +77,7 @@ public class EventOrm {
     private List<Event> loadEventList(String condition, java.util.Map<String, Object> params) {
         TypedQuery<Object[]> eventQuery = em.createQuery(
                 "SELECT e.id, e.title, e.description, e.eventDate, e.eventEndDate, e.location, "
-                        + "e.googleCalendarEventId, e.forumPostUrl, e.forumPostId, c.id, c.userName "
+                        + "e.googleCalendarEventId, e.forumPostUrl, e.forumPostId, c.id, c.userName, e.reusesForumPost "
                         + "FROM Event e LEFT JOIN e.creator c" + condition + " ORDER BY e.eventDate ASC, e.id ASC",
                 Object[].class);
         params.forEach(eventQuery::setParameter);
@@ -94,6 +95,7 @@ public class EventOrm {
             event.setForumPostUrl((String) row[7]);
             event.setForumPostId((Long) row[8]);
             event.setCreator(userStub((Long) row[9], (String) row[10]));
+            event.setReusesForumPost((Boolean) row[11]);
             event.setAttendances(new java.util.ArrayList<>());
             byId.put(event.getId(), event);
         }
@@ -181,10 +183,8 @@ public class EventOrm {
     }
 
     /**
-     * Creates the discussion post and the event in one transaction: if the post cannot be
-     * written (missing topic, no permission, duplicate title) nothing is saved. With a poll
-     * option id the option is linked to the new event in the same transaction; only the creator
-     * of the poll's post or a moderator may do this, and each option can become one event only.
+     * Creates an event and its announcement in one transaction. When created from an option,
+     * the event uses the poll's discussion and the option links back to the event.
      */
     @Transactional
     @CacheInvalidateAll.List({
@@ -204,12 +204,18 @@ public class EventOrm {
             Telemetry.warn("User not found", "user.id", userId);
             throw new IllegalArgumentException("Benutzer nicht gefunden.");
         }
-        // Checked first so that a rejected link creates no forum post.
         model.Forum.Polls.PollOptions pollOption = pollOptionId != null ? lockLinkableOption(pollOptionId, user) : null;
-        Response postResponse = forumPostOrm.addPost(post, topicId, userId);
-        if (postResponse.getStatus() != 201 || !(postResponse.getEntity() instanceof Long postId)) {
-            throw new ForumPostFailedException(postResponse.getStatus(),
-                    "Der Forenbeitrag zum Event konnte nicht erstellt werden: " + postResponse.getEntity());
+        Long postId;
+        if (pollOption != null) {
+            postId = pollOption.getPoll().getPost().getId();
+            event.setReusesForumPost(true);
+        } else {
+            Response postResponse = forumPostOrm.addPost(post, topicId, userId);
+            if (postResponse.getStatus() != 201 || !(postResponse.getEntity() instanceof Long createdPostId)) {
+                throw new ForumPostFailedException(postResponse.getStatus(),
+                        "Der Forenbeitrag zum Event konnte nicht erstellt werden: " + postResponse.getEntity());
+            }
+            postId = createdPostId;
         }
         event.setForumPostId(postId);
         event.setForumPostUrl(frontendUrl + "/Forum/Post/" + postId);
@@ -277,7 +283,7 @@ public class EventOrm {
         event.setEventEndDate(changes.getEventEndDate());
         event.setDescription(changes.getDescription());
         event.setCalendarSyncRequested(System.currentTimeMillis());
-        if (event.getForumPostId() != null) {
+        if (event.getForumPostId() != null && !event.isReusesForumPost()) {
             forumPostOrm.updateGeneratedPost(event.getForumPostId(), postTitle, postContent, editorId);
         }
         em.flush();
@@ -285,7 +291,7 @@ public class EventOrm {
     }
 
     /**
-     * Deletes the event and its discussion post.
+     * Deletes the event and any announcement generated specifically for it.
      *
      * @return the Google Calendar id of the deleted event (null if none or not found)
      */
@@ -301,7 +307,7 @@ public class EventOrm {
     @WithSpan
     public String deleteEvent(Long eventId) {
         Telemetry.attr("event.id", eventId);
-        Event event = em.find(Event.class, eventId);
+        Event event = em.find(Event.class, eventId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if (event == null) return null;
         String googleCalendarEventId = event.getGoogleCalendarEventId();
         Long postId = event.getForumPostId();
@@ -310,20 +316,34 @@ public class EventOrm {
                 .setParameter("id", eventId).executeUpdate();
         em.remove(event);
         em.flush();
-        if (postId != null) {
+        if (postId != null && !event.isReusesForumPost()) {
             forumPostOrm.deletePostById(postId);
         }
         return googleCalendarEventId;
     }
 
     @WithSpan
-    public Event getEventByForumPostId(Long postId) {
+    public List<Event> getEventsByForumPostId(Long postId, String viewerRole) {
         Telemetry.attr("forum.post.id", postId);
-        TypedQuery<Event> query = em.createQuery(
-                WITH_ATTENDANCES + " WHERE e.forumPostId = :postId", Event.class);
-        query.setParameter("postId", postId);
-        List<Event> results = query.getResultList();
-        return results.isEmpty() ? null : results.get(0);
+        // Keep the visibility rules of the post for the lookup and support several events per discussion.
+        List<Event> events = em.createQuery(WITH_ATTENDANCES
+                        + " WHERE e.forumPostId = :postId ORDER BY e.eventDate, e.id", Event.class)
+                .setParameter("postId", postId).getResultList();
+        return events.isEmpty() || visibleForumPosts(List.of(postId), viewerRole).isEmpty() ? List.of() : events;
+    }
+
+    public java.util.Set<Long> visibleForumPosts(java.util.Collection<Long> postIds, String viewerRole) {
+        if (postIds.isEmpty()) return java.util.Set.of();
+        java.util.Set<Long> visible = new java.util.HashSet<>();
+        for (Object[] row : em.createQuery("SELECT p.id, c.visibility FROM ForumPost p"
+                + " LEFT JOIN p.topic t LEFT JOIN t.category c WHERE p.id IN :ids", Object[].class)
+                .setParameter("ids", postIds).getResultList()) {
+            String visibility = (String) row[1];
+            if (Roles.hasRequiredRole(viewerRole, visibility == null || visibility.isBlank() ? Roles.VSISITOR : visibility)) {
+                visible.add((Long) row[0]);
+            }
+        }
+        return visible;
     }
 
     /** Events whose calendar entry has been waiting for a sync since before {@code requestedBefore}. */

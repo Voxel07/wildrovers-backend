@@ -18,10 +18,13 @@ import jakarta.persistence.ManyToMany;
 import jakarta.persistence.JoinTable;
 import java.util.List;
 import java.util.ArrayList;
+import java.time.LocalDate;
+import java.time.ZoneId;
 
 @Entity
 @Table(name = "FORUM_POLLS")
 public class Polls {
+    private static final ZoneId POLL_TIME_ZONE = ZoneId.of("Europe/Berlin");
     @Id
     @SequenceGenerator(name = "forumPollSeq", sequenceName = "ZSEQ_fPoll_ID", allocationSize = 1, initialValue = 1)
     @GeneratedValue(generator = "forumPollSeq")
@@ -50,6 +53,55 @@ public class Polls {
 
     @Column(name = "anonymous", columnDefinition = "boolean default false")
     private Boolean anonymous = false;
+
+    @Column(name = "creator_id")
+    private Long creatorId;
+
+    @Column(name = "closing_date")
+    private LocalDate closingDate;
+
+    @Column(name = "closed_at")
+    private Long closedAt;
+
+    @jakarta.persistence.Transient
+    private boolean closingDateProvided;
+
+    public Long getCreatorId() {
+        return creatorId;
+    }
+
+    public void setCreatorId(Long creatorId) {
+        this.creatorId = creatorId;
+    }
+
+    public LocalDate getClosingDate() {
+        return closingDate;
+    }
+
+    public void setClosingDate(LocalDate closingDate) {
+        this.closingDate = closingDate;
+        this.closingDateProvided = true;
+    }
+
+    public boolean closingDateProvided() {
+        return closingDateProvided;
+    }
+
+    public Long getClosedAt() {
+        return closedAt;
+    }
+
+    public void setClosedAt(Long closedAt) {
+        this.closedAt = closedAt;
+    }
+
+    public boolean isClosed() {
+        return closedAt != null || (closingDate != null && closingDate.isBefore(today()));
+    }
+
+    public static LocalDate today() {
+        return LocalDate.now(POLL_TIME_ZONE);
+    }
 
     public Polls() {
     }

@@ -112,6 +112,17 @@ public class ForumPollResource {
     }
 
     @POST
+    @Path("/close")
+    @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
+    public Response closePoll(@QueryParam("poll") Long pollId) {
+        model.User user = userPrincipalResolver.resolveUser();
+        if (user == null) {
+            return Response.status(Response.Status.UNAUTHORIZED).entity("Nicht angemeldet").build();
+        }
+        return forumPollOrm.closePoll(pollId, user);
+    }
+
+    @POST
     @Path("/update")
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     @Consumes(MediaType.APPLICATION_JSON)

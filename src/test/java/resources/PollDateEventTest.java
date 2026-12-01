@@ -210,10 +210,12 @@ class PollDateEventTest {
 
     @Test @TestSecurity(user = "pollOwner", roles = {"Mitglied"})
     void ownerCreatesEventOnceAndDeletingItFreesTheOption() {
-        Long optionId = createWeekendPoll().get(0);
+        List<Long> options = createWeekendPoll();
+        Long optionId = options.get(0);
 
         Number eventId = given().contentType(ContentType.JSON).queryParam("pollOption", optionId)
                 .body(eventBody("Ausflug")).post("/event").then().statusCode(201)
+                .body("forumPostId", is((int) POST_ID))
                 .extract().path("id");
         assertEquals(eventId.longValue(), eventIdOf(optionId));
 
@@ -222,8 +224,76 @@ class PollDateEventTest {
                 .body(eventBody("Nochmal")).post("/event").then().statusCode(409);
         assertEquals(before, eventCount(), "a rejected link must not leave an event behind");
 
+        given().contentType(ContentType.JSON).body(Map.of("id", eventId, "title", "Ausflug aktualisiert",
+                        "eventDate", "2031-11-08T10:00:00", "location", "Platz"))
+                .put("/event").then().statusCode(200).body("forumPostId", is((int) POST_ID));
+        given().get("/event/for-post/" + POST_ID).then().statusCode(200)
+                .body("find { it.id == " + eventId + " }.title", is("Ausflug aktualisiert"));
+        Number secondId = given().contentType(ContentType.JSON).queryParam("pollOption", options.get(1))
+                .body(eventBody("Zweiter Ausflug")).post("/event").then().statusCode(201)
+                .body("forumPostId", is((int) POST_ID)).extract().path("id");
+        given().get("/event/for-post/" + POST_ID).then().statusCode(200)
+                .body("find { it.id == " + secondId + " }.forumPostId", is((int) POST_ID));
         given().delete("/event/" + eventId).then().statusCode(200);
         assertNull(eventIdOf(optionId));
+        given().get("/event/for-post/" + POST_ID).then().statusCode(200)
+                .body("find { it.id == " + secondId + " }.id", is(secondId.intValue()));
+        given().delete("/event/" + secondId).then().statusCode(200);
+        given().queryParam("post", POST_ID).get("/forum/post").then().statusCode(200)
+                .body("[0].title", is("Welches Wochenende?")).body("[0].content", is("<p>C</p>"));
+    }
+
+    @Test @TestSecurity(user = "pollOwner", roles = {"Mitglied"})
+    void creatorsCanScheduleAndClearTheDeadlineOnAnOpenPoll() {
+        String closingDate = Polls.today().plusDays(1).toString();
+        var created = given().contentType(ContentType.JSON).queryParam("post", POST_ID)
+                .body(Map.of("question", "Bis morgen?", "closingDate", closingDate,
+                        "options", List.of(Map.of("optionText", "Ja"), Map.of("optionText", "Nein"))))
+                .post("/forum/poll/create").then().statusCode(201)
+                .body("closingDate", is(closingDate)).body("closed", is(false)).extract();
+        Number pollId = created.path("id");
+        Number optionId = created.path("options[0].id");
+        Number otherId = created.path("options[1].id");
+        String update = """
+                {"closingDate":null,"options":[{"id":%d,"optionText":"Ja"},{"id":%d,"optionText":"Nein"}]}
+                """.formatted(optionId.longValue(), otherId.longValue());
+        given().contentType(ContentType.JSON).queryParam("poll", pollId).body(update)
+                .post("/forum/poll/update").then().statusCode(200)
+                .body("closingDate", nullValue()).body("closed", is(false));
+    }
+
+    @Test @TestSecurity(user = "pollMod", roles = {"Vorstand"})
+    void moderatorWhoCreatesPollOnAnotherMembersPostCanCloseIt() {
+        List<Map<String, String>> options = List.of(Map.of("optionText", "A"), Map.of("optionText", "B"));
+        var created = given().contentType(ContentType.JSON).queryParam("post", POST_ID)
+                .body(Map.of("question", "Schließen?", "options", options))
+                .post("/forum/poll/create").then().statusCode(201)
+                .body("creatorId", is(603)).body("closed", is(false)).extract();
+        Number pollId = created.path("id");
+        Number optionId = created.path("options[0].id");
+        given().queryParam("poll", pollId).queryParam("option", optionId)
+                .post("/forum/poll/vote").then().statusCode(200);
+        given().queryParam("poll", pollId).post("/forum/poll/close").then().statusCode(200)
+                .body("closed", is(true)).body("options[0].votes", is(1));
+        given().queryParam("poll", pollId).queryParam("option", optionId)
+                .post("/forum/poll/vote").then().statusCode(409);
+    }
+
+    @Test @TestSecurity(user = "pollOther", roles = {"Mitglied"})
+    void anExpiredDeadlineBlocksVotingAndANonCreatorCannotCloseAPoll() {
+        List<Long> options = createWeekendPoll();
+        Long pollId = pollIdOf(options.get(0));
+        given().queryParam("poll", pollId).post("/forum/poll/close").then().statusCode(403);
+        setDeadline(pollId, Polls.today().minusDays(1));
+        given().queryParam("post", POST_ID).get("/forum/post").then().statusCode(200)
+                .body("[0].polls.find { it.id == " + pollId + " }.closed", is(true));
+        given().queryParam("poll", pollId).queryParam("option", options.get(0))
+                .post("/forum/poll/vote").then().statusCode(409);
+    }
+
+    @Transactional
+    void setDeadline(Long pollId, LocalDate deadline) {
+        em.find(Polls.class, pollId).setClosingDate(deadline);
     }
 
     @Test @TestSecurity(user = "pollOther", roles = {"Mitglied"})
