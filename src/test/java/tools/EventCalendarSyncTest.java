@@ -38,6 +38,8 @@ class EventCalendarSyncTest {
     @Test
     void retriesAnUnconfirmedCreateWithTheSamePayloadAndRetriesDeletion() {
         Event initial = event("Winter &amp; summer");
+        String notes = "Training & planning. ".repeat(35).strip();
+        initial.setDescription("<p>" + notes.replace("&", "&amp;") + "</p>");
         long id = QuarkusTransaction.requiringNew().call(() -> {
             initial.setGoogleCalendarEventId("legacy-google-id");
             em.persist(initial);
@@ -66,7 +68,7 @@ class EventCalendarSyncTest {
         try (var json = Json.createReader(new StringReader(requests.getFirst().body()))) {
             var payload = json.readObject();
             assertEquals("Winter & summer", payload.getString("title"));
-            assertEquals("Training & planning", payload.getString("description"));
+            assertEquals(notes, payload.getString("description"));
             assertEquals("2040-01-10T12:00:00+01:00", payload.getString("starts_at"));
             assertEquals("2040-01-10T14:00:00+01:00", payload.getString("ends_at"));
         }

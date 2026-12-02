@@ -3,8 +3,10 @@ package model;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
-import jakarta.persistence.Lob;
 import jakarta.persistence.Table;
+import org.hibernate.Length;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.util.UUID;
 
@@ -23,8 +25,8 @@ public class EventCalendarEntry {
     @org.hibernate.annotations.ColumnDefault("'shared'")
     private String calendarId;
 
-    @Lob
-    @Column(name = "create_payload")
+    @JdbcTypeCode(SqlTypes.LONG32VARCHAR)
+    @Column(name = "create_payload", length = Length.LONG32)
     private String createPayload;
 
     @Column(name = "calendar_event_id", length = 36)
