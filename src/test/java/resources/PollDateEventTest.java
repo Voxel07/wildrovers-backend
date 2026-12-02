@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** Date options of polls and events created from a poll option. */
 @QuarkusTest
-// Same profile as EventResourceTest: no Google Calendar calls, events topic 250, no restart.
+// Same profile as EventResourceTest: events topic 250, no restart.
 @TestProfile(EventResourceTest.Profile.class)
 class PollDateEventTest {
 

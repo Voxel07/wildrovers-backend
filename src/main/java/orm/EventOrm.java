@@ -3,6 +3,7 @@ package orm;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.core.Response;
@@ -12,7 +13,10 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Objects;
+import java.util.function.Function;
 import model.Event;
+import model.EventCalendarEntry;
 import model.User;
 import model.Forum.ForumPost;
 import model.Users.Roles;
@@ -200,13 +204,6 @@ public class EventOrm {
         return results.isEmpty() ? null : results.get(0);
     }
 
-    /** Loads an event bypassing the caches, in its own short transaction so the data is fresh. */
-    @Transactional
-    @WithSpan
-    public Event findUncached(Long id) {
-        return id == null ? null : em.find(Event.class, id);
-    }
-
     /**
      * Creates an event and its announcement in one transaction. When created from an option,
      * the event uses the poll's discussion and the option links back to the event.
@@ -300,14 +297,16 @@ public class EventOrm {
     @WithSpan
     public Event updateEvent(Long eventId, Event changes, String postTitle, String postContent, Long editorId) {
         Telemetry.attrs("event.id", eventId, "user.id", editorId);
-        Event event = em.find(Event.class, eventId);
+        Event event = em.find(Event.class, eventId, LockModeType.PESSIMISTIC_WRITE);
         if (event == null) return null;
         event.setTitle(changes.getTitle());
         event.setLocation(changes.getLocation());
         event.setEventDate(changes.getEventDate());
         event.setEventEndDate(changes.getEventEndDate());
         event.setDescription(changes.getDescription());
-        event.setCalendarSyncRequested(System.currentTimeMillis());
+        Long previousRequest = event.getCalendarSyncRequested();
+        long now = System.currentTimeMillis();
+        event.setCalendarSyncRequested(previousRequest == null ? now : Math.max(now, previousRequest + 1));
         if (event.getForumPostId() != null && !event.isReusesForumPost()) {
             forumPostOrm.updateGeneratedPost(event.getForumPostId(), postTitle, postContent, editorId);
         }
@@ -316,9 +315,7 @@ public class EventOrm {
     }
 
     /**
-     * Deletes the event and any announcement generated specifically for it.
-     *
-     * @return the Google Calendar id of the deleted event (null if none or not found)
+     * Deletes the event and its announcement, and records any pending calendar deletion.
      */
     @Transactional
     @CacheInvalidateAll.List({
@@ -330,11 +327,14 @@ public class EventOrm {
         @CacheInvalidateAll(cacheName = "events-by-post-id")
     })
     @WithSpan
-    public String deleteEvent(Long eventId) {
+    public void deleteEvent(Long eventId) {
         Telemetry.attr("event.id", eventId);
-        Event event = em.find(Event.class, eventId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        if (event == null) return null;
-        String googleCalendarEventId = event.getGoogleCalendarEventId();
+        Event event = em.find(Event.class, eventId, LockModeType.PESSIMISTIC_WRITE);
+        if (event == null) return;
+        EventCalendarEntry calendarEntry = em.find(EventCalendarEntry.class, eventId);
+        if (calendarEntry != null) {
+            calendarEntry.markDeleted();
+        }
         Long postId = event.getForumPostId();
         // The poll option may become an event again.
         em.createQuery("UPDATE PollOptions o SET o.eventId = NULL WHERE o.eventId = :id")
@@ -344,7 +344,6 @@ public class EventOrm {
         if (postId != null && !event.isReusesForumPost()) {
             forumPostOrm.deletePostById(postId);
         }
-        return googleCalendarEventId;
     }
 
     @WithSpan
@@ -371,35 +370,70 @@ public class EventOrm {
         return visible;
     }
 
-    /** Events whose calendar entry has been waiting for a sync since before {@code requestedBefore}. */
+    /** Pending edits and future events that have yet to be linked to the custom calendar. */
     @WithSpan
     public List<Long> getPendingCalendarSyncIds(long requestedBefore) {
-        return em.createQuery("SELECT e.id FROM Event e WHERE e.calendarSyncRequested IS NOT NULL "
-                        + "AND e.calendarSyncRequested < :before ORDER BY e.id", Long.class)
+        return em.createQuery("SELECT e.id FROM Event e WHERE e.calendarSyncRequested < :before "
+                        + "OR (e.calendarSyncRequested IS NULL AND COALESCE(e.eventEndDate, e.eventDate) >= :now "
+                        + "AND NOT EXISTS (SELECT c.eventId FROM EventCalendarEntry c WHERE c.eventId = e.id)) "
+                        + "ORDER BY e.id", Long.class)
                 .setParameter("before", requestedBefore)
+                .setParameter("now", LocalDateTime.now(timeZone))
                 .getResultList();
     }
 
-    /**
-     * Stores the calendar id after a successful sync. The pending marker is only cleared if the
-     * event was not changed again while the sync was running.
-     */
+    /** Saves the exact create request before any network call, so it can be replayed after a failure. */
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "events"),
-        @CacheInvalidateAll(cacheName = "events-in-range"),
-        @CacheInvalidateAll(cacheName = "upcoming-events"),
-        @CacheInvalidateAll(cacheName = "events-by-id"),
-        @CacheInvalidateAll(cacheName = "events-by-post-id")
-    })
-    @WithSpan
-    public void markCalendarSynced(Long eventId, String googleCalendarEventId, Long syncedRequest) {
-        em.createQuery("UPDATE Event e SET e.googleCalendarEventId = :gid, e.calendarSyncRequested = "
-                        + "CASE WHEN e.calendarSyncRequested = :requested THEN NULL ELSE e.calendarSyncRequested END "
-                        + "WHERE e.id = :id")
-                .setParameter("gid", googleCalendarEventId)
-                .setParameter("requested", syncedRequest)
-                .setParameter("id", eventId)
+    public CalendarSyncWork stageCalendarSync(Long eventId, String calendarId, Function<Event, String> payloadFor) {
+        Event event = em.find(Event.class, eventId, LockModeType.PESSIMISTIC_WRITE);
+        if (event == null) return null;
+        EventCalendarEntry entry = em.find(EventCalendarEntry.class, eventId);
+        if (entry != null && (entry.isDeleted() || event.getCalendarSyncRequested() == null)) {
+            return null;
+        }
+        String payload = payloadFor.apply(event);
+        if (entry == null) {
+            if (event.getCalendarSyncRequested() == null) {
+                event.setCalendarSyncRequested(System.currentTimeMillis());
+            }
+            entry = new EventCalendarEntry(eventId, calendarId, payload);
+            em.persist(entry);
+        }
+        return new CalendarSyncWork(entry, payload, event.getCalendarSyncRequested());
+    }
+
+    public record CalendarSyncWork(EventCalendarEntry entry, String payload, Long requested) {}
+
+    @Transactional
+    public void markCalendarSynced(CalendarSyncWork work, String calendarId) {
+        Long eventId = work.entry().getEventId();
+        Event event = em.find(Event.class, eventId, LockModeType.PESSIMISTIC_WRITE);
+        EventCalendarEntry entry = em.find(EventCalendarEntry.class, eventId, LockModeType.PESSIMISTIC_WRITE);
+        if (entry == null || !entry.getRequestKey().equals(work.entry().getRequestKey())) return;
+        entry.link(calendarId);
+        if (event != null && Objects.equals(work.requested(), event.getCalendarSyncRequested())) {
+            event.setCalendarSyncRequested(null);
+        }
+    }
+
+    @Transactional
+    public EventCalendarEntry findCalendarDeletion(Long eventId) {
+        EventCalendarEntry entry = em.find(EventCalendarEntry.class, eventId);
+        return entry != null && entry.isDeleted() ? entry : null;
+    }
+
+    public List<Long> getPendingCalendarDeletionIds() {
+        return em.createQuery("SELECT c.eventId FROM EventCalendarEntry c WHERE c.deleted = true ORDER BY c.eventId",
+                Long.class).getResultList();
+    }
+
+    @Transactional
+    public void clearCalendarEntry(EventCalendarEntry entry, boolean deleted) {
+        em.createQuery("DELETE FROM EventCalendarEntry c WHERE c.eventId = :id AND c.requestKey = :key "
+                        + "AND c.deleted = :deleted")
+                .setParameter("id", entry.getEventId())
+                .setParameter("key", entry.getRequestKey())
+                .setParameter("deleted", deleted)
                 .executeUpdate();
     }
 

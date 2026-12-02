@@ -135,7 +135,7 @@ public class EventResource {
 
     /**
      * Not transactional on purpose: the event and its forum post are written in one database
-     * transaction, the Google Calendar call happens after the commit (see EventCalendarSync).
+     * transaction, the calendar call happens after the commit (see EventCalendarSync).
      *
      * @param pollOptionId optional poll option the event is created from; it is linked to the
      *                     event (creator of the poll's post or moderators only, once per option)
@@ -316,14 +316,13 @@ public class EventResource {
                     .build();
         }
 
-        String googleCalendarEventId;
         try {
-            googleCalendarEventId = eventOrm.deleteEvent(id);
+            eventOrm.deleteEvent(id);
         } catch (Exception e) {
             Telemetry.error("Deleting event failed", e, "event.id", id);
             return Response.status(500).entity("Fehler beim Löschen des Events").build();
         }
-        calendarSync.delete(googleCalendarEventId);
+        calendarSync.delete(id);
         notificationService.recordEvent(existing, "DELETED", user.getId(), frontendUrl);
         return Response.ok().entity("Event gelöscht").build();
     }

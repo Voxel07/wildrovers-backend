@@ -12,6 +12,8 @@ RUN microdnf install -y freetype fontconfig && microdnf clean all \
     && chown -R 185:0 /work && chmod -R g+rwX /work
 WORKDIR /work
 ENV HOME=/work
+ARG RELEASE_VERSION
+ENV APP_RELEASE_VERSION=${RELEASE_VERSION}
 
 COPY --chown=185:0 target/*.so /work/
 COPY --chown=185:0 --chmod=0755 target/*-runner /work/application

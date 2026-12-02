@@ -24,8 +24,9 @@ services:
       AUTHENTIK_AUTH_SERVER_URL: "${AUTHENTIK_AUTH_SERVER_URL}"
       AUTHENTIK_CLIENT_ID: "${AUTHENTIK_CLIENT_ID}"
       AUTHENTIK_CLIENT_SECRET: "${AUTHENTIK_CLIENT_SECRET}"
-      GOOGLE_CALENDAR_CREDENTIALS: "/work/service_account.json"
-      GOOGLE_CALENDAR_ID: "${GOOGLE_CALENDAR_ID}"
+      DIY_CALENDAR_URL: "${DIY_CALENDAR_URL:-}"
+      DIY_CALENDAR_ID: "${DIY_CALENDAR_ID:-shared}"
+      DIY_CALENDAR_TOKEN: "${DIY_CALENDAR_TOKEN:-}"
       # Forum topic that receives the discussion post of every new event (must exist).
       EVENTS_FORUM_TOPIC_ID: "${EVENTS_FORUM_TOPIC_ID:-1}"
       # Immich upload link; only team members receive it (GET /gallery/upload-url).
@@ -84,7 +85,6 @@ services:
       JWT_PUBLIC_KEY_PATH: "/work/keys/publicKey.pem"
     volumes:
       - backend_uploads:/work/uploads
-      - ./service_account.json:/work/service_account.json:ro
       # Production never generates keys; mount externally managed keys read-only.
       - ${JWT_KEYS_DIR}:/work/keys:ro
     security_opt:

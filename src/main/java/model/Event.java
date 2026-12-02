@@ -57,6 +57,7 @@ public class Event {
     @Column(name = "location")
     private String location;
 
+    /** Legacy response field for events synced before the calendar provider changed. */
     @Column(name = "google_calendar_event_id")
     private String googleCalendarEventId;
 
@@ -78,7 +79,7 @@ public class Event {
     private boolean reusesForumPost;
 
     /**
-     * Set (epoch millis) when the Google Calendar entry must be created or updated, null once it
+     * Set (epoch millis) when the calendar entry must be created or updated, null once it
      * is in sync. Calendar calls run after the database commit and are retried by a scheduler.
      */
     @JsonIgnore

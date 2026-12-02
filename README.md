@@ -89,6 +89,21 @@ native executable and publishes the Linux AMD64 image when a tag points to a
 commit on `master`, as `ghcr.io/voxel07/wildrovers-backend:<tag>` and
 `ghcr.io/voxel07/wildrovers-backend:latest`.
 
+## DIY Calendar
+
+Apply `migrations/2026-12-02_diy_calendar.sql` followed by
+`migrations/2026-12-02_diy_calendar_target.sql` before deploying the backend.
+Set `DIY_CALENDAR_URL` to the DIY Calendar origin reachable from the backend.
+In DIY Calendar, open **Calendars**, choose **API token** on the target
+calendar, and copy its ID into `DIY_CALENDAR_ID` and its token into
+`DIY_CALENDAR_TOKEN`. The instance's admin token also works. The default ID is `shared`.
+Leave the URL and token empty to run without calendar sync.
+
+The first sync also publishes upcoming Wild Rovers events. Changing the
+target applies to new calendar links. Already linked events still use their
+original calendar and require a credential with access to it. An admin token
+can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
+
 # About this Project
 This is the backend for the www.wild-rovers.de homepage. It provides bunch of Rest endpoinst witch are secured by a role based system.
 

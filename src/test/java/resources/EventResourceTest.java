@@ -25,12 +25,7 @@ class EventResourceTest {
     public static class Profile implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {
-            // Never write to the real Google Calendar from tests, even when
-            // GOOGLE_CALENDAR_CREDENTIALS is set in the developer environment.
-            // A non-empty value that is not valid JSON makes GoogleCalendarService
-            // skip the sync (empty strings fail Quarkus config validation).
-            return Map.of("google.calendar.credentials", "test-disabled",
-                    "app.events.forum-topic-id", "250");
+            return Map.of("app.events.forum-topic-id", "250");
         }
     }
 
@@ -67,8 +62,6 @@ class EventResourceTest {
 
     @Test @TestSecurity(user="evTest",roles={"Frischling"})
     void createEvent() {
-        // Google Calendar sync is disabled in the test profile (empty credentials),
-        // so this creates the event only in the in-memory H2 database.
         given().contentType(ContentType.JSON).body("{\"title\":\"Test Event\",\"eventDate\":\"2026-12-25T18:00:00\",\"location\":\"Test Loc\"}").post("/event").then().statusCode(201);
     }
     @Test @TestSecurity(user="evTest",roles={"Frischling"})

@@ -3,15 +3,14 @@ package tools;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import model.Event;
+import model.EventCalendarEntry;
 import orm.EventOrm;
 
 import static io.quarkus.scheduler.Scheduled.ConcurrentExecution.SKIP;
 
 /**
- * Google Calendar sync outside of database transactions (outbox pattern). Event writes only set
- * {@code calendar_sync_requested}; this service pushes the event to Google after the commit and
- * a scheduler retries entries that failed (Google down, credentials missing, restart).
+ * Mirrors Wild Rovers events after their database transaction commits.
+ * The scheduler retries calendar changes that could not be sent immediately.
  */
 @ApplicationScoped
 public class EventCalendarSync {
@@ -23,39 +22,61 @@ public class EventCalendarSync {
     EventOrm eventOrm;
 
     @Inject
-    GoogleCalendarService googleCalendarService;
+    DiyCalendarService calendar;
 
     /**
-     * Pushes a pending event to Google Calendar. Synchronized so that the request thread and the
-     * retry job can never create two calendar entries for the same event.
+     * Serialises remote writes from requests and the scheduler. The persisted key and original
+     * create payload also make retries safe if the calendar accepted a request before a timeout.
      */
     public synchronized void sync(Long eventId) {
-        Event event = eventOrm.findUncached(eventId);
-        if (event == null || event.getCalendarSyncRequested() == null) return;
-        Long requested = event.getCalendarSyncRequested();
+        if (!calendar.isConfigured()) return;
         try {
-            String googleId = googleCalendarService.syncEvent(event);
-            if (googleId != null) {
-                eventOrm.markCalendarSynced(eventId, googleId, requested);
+            EventOrm.CalendarSyncWork work = eventOrm.stageCalendarSync(eventId, calendar.targetCalendar(), calendar::payload);
+            if (work == null) return;
+            EventCalendarEntry entry = work.entry();
+            String remoteId = entry.getCalendarEventId();
+            if (remoteId == null) {
+                remoteId = calendar.createEvent(entry);
             }
+            if (!work.payload().equals(entry.getCreatePayload())
+                    && !calendar.updateEvent(entry.getCalendarId(), remoteId, work.payload())) {
+                // The remote event was removed. The next retry stages a new create.
+                eventOrm.clearCalendarEntry(entry, false);
+                return;
+            }
+            eventOrm.markCalendarSynced(work, remoteId);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
             Telemetry.error("Calendar sync failed; will retry", e, "event.id", eventId);
         }
     }
 
-    /** Called after the event row is gone; a failure is only logged. */
-    public void delete(String googleCalendarEventId) {
-        if (googleCalendarEventId == null || googleCalendarEventId.isBlank()) return;
+    public synchronized void delete(Long eventId) {
+        if (!calendar.isConfigured()) return;
         try {
-            googleCalendarService.deleteEvent(googleCalendarEventId);
+            EventCalendarEntry entry = eventOrm.findCalendarDeletion(eventId);
+            if (entry == null) return;
+            // Recover the ID if the event was deleted while its create was unconfirmed.
+            String remoteId = entry.getCalendarEventId();
+            if (remoteId == null) {
+                remoteId = calendar.createEvent(entry);
+            }
+            calendar.deleteEvent(entry.getCalendarId(), remoteId);
+            eventOrm.clearCalendarEntry(entry, true);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
-            Telemetry.error("Calendar delete failed", e, "google.calendar.event.id", googleCalendarEventId);
+            Telemetry.error("Calendar delete failed; will retry", e, "event.id", eventId);
         }
     }
 
     @Scheduled(every = "${events.calendar.retry-interval:5m}", delayed = "1m", concurrentExecution = SKIP)
     void retryPending() {
-        if (!googleCalendarService.isConfigured()) return;
+        if (!calendar.isConfigured()) return;
+        for (Long id : eventOrm.getPendingCalendarDeletionIds()) {
+            delete(id);
+        }
         for (Long id : eventOrm.getPendingCalendarSyncIds(System.currentTimeMillis() - RETRY_GRACE_MILLIS)) {
             sync(id);
         }
