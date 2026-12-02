@@ -12,8 +12,6 @@ import jakarta.persistence.Table;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
 
-import java.math.BigDecimal;
-
 @Entity
 @Table(name = "PACKING_ENTRY")
 public class PackingEntry {
@@ -32,8 +30,11 @@ public class PackingEntry {
     @Column(length = 100)
     public String category;
 
-    @Column(name = "unit_price", precision = 16, scale = 6)
-    public BigDecimal unitPrice;
+    @Column(name = "material_set_group")
+    public Integer materialSetGroup;
+
+    @Column(name = "material_set_name", length = 150)
+    public String materialSetName;
 
     @Column(nullable = false)
     public int quantity;

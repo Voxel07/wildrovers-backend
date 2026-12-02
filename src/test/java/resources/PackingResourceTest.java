@@ -21,7 +21,9 @@ import java.util.List;
 import java.util.Map;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.hamcrest.Matchers.nullValue;
@@ -164,7 +166,7 @@ class PackingResourceTest {
 
     @Test
     @TestSecurity(user = "packingOwner", roles = "Frischling")
-    void catalogStoresCategoriesAndPricesAndKeepsAssembliesSeparateFromEventTemplates() {
+    void catalogKeepsPricesInInventoryAndAssembliesSeparateFromEventTemplates() {
         Number inventory = given().contentType(ContentType.JSON)
                 .body(Map.of("name", "Topf", "category", "Kochen", "quantity", 4,
                         "storageLocation", "Halle", "unitPrice", 8.75))
@@ -177,7 +179,8 @@ class PackingResourceTest {
         var input = Map.of("name", "Kochset", "category", "Verpflegung", "items", items);
         Number assembly = given().contentType(ContentType.JSON).body(input)
                 .post("/packing/assemblies").then().statusCode(200)
-                .body("category", is("Verpflegung")).body("items[1].category", is("Strom")).extract().path("id");
+                .body("category", is("Verpflegung")).body("items[1].category", is("Strom"))
+                .body("items[1]", not(hasKey("unitPrice"))).extract().path("id");
         given().get("/packing/assemblies").then().statusCode(200)
                 .body("find { it.id == " + assembly + " }.items[0].inventoryId", is(inventory.intValue()));
         given().contentType(ContentType.JSON).body(input)
@@ -189,14 +192,17 @@ class PackingResourceTest {
         given().contentType(ContentType.JSON).body(Map.of("templateId", assembly))
                 .post(path).then().statusCode(404);
         Number template = given().contentType(ContentType.JSON).body(input)
-                .post("/packing/templates").then().statusCode(200).extract().path("id");
+                .post("/packing/templates").then().statusCode(200)
+                .body("items[1]", not(hasKey("unitPrice"))).extract().path("id");
         given().delete("/packing/assemblies/" + assembly).then().statusCode(204);
         given().get(path).then().statusCode(200)
                 .body("standardItems.size()", is(2))
                 .body("standardItems[0].inventoryCategory", is("Kochen"))
-                .body("standardItems[0].inventoryUnitPrice", is(8.75f))
+                .body("standardItems[0]", not(hasKey("inventoryUnitPrice")))
                 .body("standardItems[1].category", is("Strom"))
-                .body("standardItems[1].unitPrice", is(12.5f));
+                .body("standardItems[1]", not(hasKey("unitPrice")));
+        given().get("/packing/inventory").then().statusCode(200)
+                .body("find { it.id == " + inventory + " }.unitPrice", is(8.75f));
         given().contentType(ContentType.JSON).body(Map.of("name", "Brot", "category", "Verpflegung"))
                 .post(path + "/offers").then().statusCode(200).body("offers[0].category", is("Verpflegung"));
         given().delete("/event/" + event).then().statusCode(200);
@@ -268,6 +274,43 @@ class PackingResourceTest {
         given().delete("/event/" + second).then().statusCode(200);
         given().delete("/event/" + different).then().statusCode(200);
         packing.deleteTemplate(template.id());
+    }
+
+    @Test
+    @TestSecurity(user = "packingOwner", roles = "Frischling")
+    void insertedSetsKeepTheirOwnGroupsWhenCopiedToAnEventAndEdited() {
+        Map<String, Object> firstSet = Map.of("id", 1, "name", "Küche");
+        Map<String, Object> secondSet = Map.of("id", 2, "name", "Küche");
+        List<Map<String, Object>> items = List.of(Map.of("name", "Plane", "quantity", 1, "shared", true),
+                Map.of("name", "Topf", "quantity", 1, "shared", true, "materialSet", firstSet),
+                Map.of("name", "Messer", "quantity", 1, "shared", true, "materialSet", firstSet),
+                Map.of("name", "Topf", "quantity", 1, "shared", true, "materialSet", secondSet));
+        Number template = given().contentType(ContentType.JSON)
+                .body(Map.of("name", "Packliste mit Materialsets", "items", items))
+                .post("/packing/templates").then().statusCode(200).extract().path("id");
+        given().get("/packing/templates").then().statusCode(200)
+                .body("find { it.id == " + template + " }.items[0].materialSet", nullValue())
+                .body("find { it.id == " + template + " }.items[1].materialSet.id", is(1))
+                .body("find { it.id == " + template + " }.items[2].materialSet.id", is(1))
+                .body("find { it.id == " + template + " }.items[3].materialSet.id", is(2));
+
+        Long event = event();
+        String path = "/packing/events/" + event;
+        given().contentType(ContentType.JSON).body(Map.of("templateId", template)).post(path).then().statusCode(200);
+        var attached = given().get(path).then().statusCode(200)
+                .body("items[1].materialSet.name", is("Küche"))
+                .body("items[2].materialSet.id", is(1))
+                .body("items[3].materialSet.id", is(2)).extract();
+        List<Map<String, Object>> remaining = List.of(
+                Map.of("id", attached.path("items[0].id"), "name", "Plane", "quantity", 1, "shared", true),
+                Map.of("id", attached.path("items[3].id"), "name", "Topf", "quantity", 1, "shared", true,
+                        "materialSet", secondSet));
+        given().contentType(ContentType.JSON).body(Map.of("name", "Packliste mit Materialsets", "items", remaining))
+                .put(path).then().statusCode(200);
+        given().get(path).then().statusCode(200).body("items.name", is(List.of("Plane", "Topf")))
+                .body("items[0].materialSet", nullValue()).body("items[1].materialSet.id", is(2));
+        given().delete("/event/" + event).then().statusCode(200);
+        given().delete("/packing/templates/" + template).then().statusCode(204);
     }
 
     @Test

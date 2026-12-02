@@ -40,15 +40,17 @@ public class PackingOrm {
     public record InventoryData(Long id, String name, int quantity, String storageLocation, LocalDate purchaseDate,
                                 String purchaseLocation, BigDecimal purchasePrice, String category,
                                 BigDecimal unitPrice, BigDecimal totalPrice) {}
+    /** Each insertion has its own group within the list, with the name saved at insertion time. */
+    public record MaterialSetGroup(Integer id, String name) {}
     /** {@code id} identifies an entry to keep when editing a list. */
     public record EntryData(Long id, String name, int quantity, boolean shared, Long inventoryId,
-                            String category, BigDecimal unitPrice) {}
+                            String category, MaterialSetGroup materialSet) {}
     public record TemplateData(Long id, String name, List<EntryData> items, String category) {}
     public record CheckInput(int quantity, int packedQuantity, boolean fromInventory) {}
     public record Contribution(String member, boolean mine, int quantity, int packedQuantity, boolean fromInventory) {}
     public record EventEntry(Long id, String name, int quantity, boolean shared, Long inventoryId, String storageLocation,
                              Integer inventoryQuantity, boolean checked, List<Contribution> contributions,
-                             String category, BigDecimal unitPrice, String inventoryCategory, BigDecimal inventoryUnitPrice) {}
+                             String category, String inventoryCategory, MaterialSetGroup materialSet) {}
     /** {@code canAttach}: no list yet and the viewer may attach one; {@code canManage}: the viewer may edit or remove it. */
     public record EventList(String eventTitle, boolean canAttach, boolean canManage, String name, List<EventEntry> items,
                             String standardName, List<EventEntry> standardItems, List<OfferData> offers, String category) {}
@@ -150,6 +152,7 @@ public class PackingOrm {
         if (input == null || input.items() == null || input.items().isEmpty() || input.items().size() > MAX_ENTRIES) {
             throw error(400, "Eine Packliste braucht 1 bis " + MAX_ENTRIES + " Gegenstände.");
         }
+        Map<Integer, String> setNames = new HashMap<>();
         for (EntryData item : input.items()) {
             if (item == null || item.quantity() < 1 || item.quantity() > MAX_QUANTITY) {
                 throw error(400, "Ungültige Menge auf der Packliste.");
@@ -158,6 +161,15 @@ public class PackingOrm {
                 throw error(400, "Teaminventar kann nur für gemeinsame Gegenstände verwendet werden.");
             }
             requiredText(item.name(), 150, "Bezeichnung");
+            MaterialSetGroup set = item.materialSet();
+            if (set != null) {
+                if (set.id() == null || set.id() < 1) throw error(400, "Ungültige Materialset-Gruppe.");
+                String name = requiredText(set.name(), 150, "Setname");
+                String previous = setNames.putIfAbsent(set.id(), name);
+                if (previous != null && !previous.equals(name)) {
+                    throw error(400, "Eine Materialset-Gruppe braucht einen einheitlichen Namen.");
+                }
+            }
         }
         return requiredText(input.name(), 150, nameField);
     }
@@ -180,7 +192,11 @@ public class PackingOrm {
 
     private static EntryData entryData(PackingEntry item) {
         return new EntryData(item.id, item.name, item.quantity, item.shared,
-                item.inventory == null ? null : item.inventory.id, item.category, item.unitPrice);
+                item.inventory == null ? null : item.inventory.id, item.category, materialSetOf(item));
+    }
+
+    private static MaterialSetGroup materialSetOf(PackingEntry item) {
+        return item.materialSetGroup == null ? null : new MaterialSetGroup(item.materialSetGroup, item.materialSetName);
     }
 
     private static void addEntry(PackingList list, EntryData item, InventoryItem inventory) {
@@ -196,7 +212,9 @@ public class PackingOrm {
         entry.shared = input.shared();
         entry.inventory = inventory;
         entry.category = optionalText(input.category(), 100, "Kategorie");
-        entry.unitPrice = checkedPrice(input.unitPrice(), MAX_UNIT_PRICE, 6);
+        MaterialSetGroup set = input.materialSet();
+        entry.materialSetGroup = set == null ? null : set.id();
+        entry.materialSetName = set == null ? null : set.name().strip();
     }
 
     @Transactional
@@ -380,9 +398,8 @@ public class PackingOrm {
                         entry.inventory == null ? null : entry.inventory.id,
                         entry.inventory == null ? null : entry.inventory.storageLocation,
                         entry.inventory == null ? null : entry.inventory.quantity,
-                        checked.contains(entry.id), shared.getOrDefault(entry.id, List.of()), entry.category, entry.unitPrice,
-                        entry.inventory == null ? null : entry.inventory.category,
-                        entry.inventory == null ? null : entry.inventory.unitPrice))
+                        checked.contains(entry.id), shared.getOrDefault(entry.id, List.of()), entry.category,
+                        entry.inventory == null ? null : entry.inventory.category, materialSetOf(entry)))
                 .toList();
     }
 
