@@ -30,6 +30,9 @@ import model.User;
                 columnList = "category_id, creationDate, id"))
 public class ForumTopic {
 
+    /** {@link #specialType} of the Teamkasse topic: it shows the team cash instead of posts. */
+    public static final String TREASURY = "TREASURY";
+
     @Id
     @SequenceGenerator(name = "fTopicSeq", sequenceName = "ZSEQ_fTopic_ID",allocationSize = 1,initialValue = 1)
     @GeneratedValue(generator = "fTopicSeq")
@@ -50,6 +53,13 @@ public class ForumTopic {
 
     @Column(name = "views")
     private Long views;
+
+    /**
+     * Null for a normal topic. {@link #TREASURY} for the Teamkasse topic, which holds no posts.
+     * A unique index allows each special type once. Set only when the topic is created.
+     */
+    @Column(name = "special_type", length = 20, unique = true)
+    private String specialType;
 
     //relationships
     @ManyToOne(fetch=FetchType.EAGER)
@@ -183,6 +193,14 @@ public class ForumTopic {
 
     public void setPostCount(Long postCount){
         this.postCount = postCount;
+    }
+
+    public String getSpecialType() {
+        return specialType;
+    }
+
+    public void setSpecialType(String specialType) {
+        this.specialType = specialType;
     }
 
     public Long getViews() {

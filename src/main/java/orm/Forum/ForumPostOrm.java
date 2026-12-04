@@ -253,6 +253,9 @@ public class ForumPostOrm {
             Telemetry.warn("Topic not found", "forum.topic.id", topicId);
             return Response.status(404).entity("Das angegebene Tehma existiert nicht").build();
         }
+        if (topic.getSpecialType() != null) {
+            return Response.status(400).entity("In diesem Thema können keine Beiträge erstellt werden.").build();
+        }
         String title = htmlSanitizer.sanitizeTitle(forumPost.getTitle());
         if (title == null || title.isBlank() || title.length() > 255) {
             return Response.status(400).entity("Der Titel muss 1 bis 255 Zeichen enthalten.").build();

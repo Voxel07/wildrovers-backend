@@ -205,6 +205,20 @@ public class ForumTopicOrm {
             return Response.status(403).entity("Du hast keine Berechtigung, in dieser Kategorie ein Thema zu erstellen.").build();
         }
 
+        // The Teamkasse topic: Vorstand/Admin only, and only one at a time. To recreate it
+        // (e.g. in another category), the existing one has to be deleted first.
+        if (topic.getSpecialType() != null) {
+            if (!ForumTopic.TREASURY.equals(topic.getSpecialType())) {
+                return Response.status(400).entity("Unbekannte Themenart").build();
+            }
+            if (!model.Users.Roles.isModerator(u.getRole())) {
+                return Response.status(403).entity("Nur Vorstand und Admins dürfen das Teamkasse-Thema anlegen.").build();
+            }
+            if (findSpecialTopic(ForumTopic.TREASURY) != null) {
+                return Response.status(409).entity("Es gibt schon ein Teamkasse-Thema. Lösche es zuerst, um es neu anzulegen.").build();
+            }
+        }
+
         topic.setCreator(u);
         topic.setPostCount(0L);
         topic.setViews(0L);
@@ -218,6 +232,17 @@ public class ForumTopicOrm {
         ForumCounters.adjust(em, "ForumCategory", "topicCount", categoryId, 1);
         return Response.status(201).entity(topic).build();
     }
+    /** The topic of the given special type (e.g. the Teamkasse), or null when there is none. */
+    @WithSpan
+    public ForumTopic findSpecialTopic(String specialType) {
+        List<ForumTopic> found = em.createQuery(
+                "SELECT ft FROM ForumTopic ft LEFT JOIN FETCH ft.category WHERE ft.specialType = :type", ForumTopic.class)
+                .setParameter("type", specialType)
+                .setMaxResults(1)
+                .getResultList();
+        return found.isEmpty() ? null : found.get(0);
+    }
+
     /**
      * Updates the topic name. Only the creator or an Admin may update a topic.
      */

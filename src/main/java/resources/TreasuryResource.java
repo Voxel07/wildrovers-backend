@@ -50,6 +50,13 @@ public class TreasuryResource {
     @Inject
     helper.UserPrincipalResolver userPrincipalResolver;
 
+    @Inject
+    orm.Forum.ForumTopicOrm forumTopicOrm;
+
+    /** Answer of GET /treasury/topic: where the Teamkasse topic is, if there is one. */
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record TopicInfo(boolean exists, Long topicId, String topic, Long categoryId, String categoryName) { }
+
     /** Body of POST /treasury. */
     @io.quarkus.runtime.annotations.RegisterForReflection
     public static class EntryRequest {
@@ -105,6 +112,23 @@ public class TreasuryResource {
                 .map(b -> new AccountBalance(b.getKey(), b.getValue())).toList();
         BigDecimal total = balances.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         return Response.ok(new Ledger(total, accounts, Roles.isModerator(user.getRole()), entries)).build();
+    }
+
+    /**
+     * Whether the Teamkasse topic exists and where. The new-topic form offers to create it only
+     * while there is none.
+     */
+    @GET
+    @Path("/topic")
+    @RolesAllowed({ Roles.ALDERMEN, Roles.ADMIN })
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getTopic() {
+        model.Forum.ForumTopic topic = forumTopicOrm.findSpecialTopic(model.Forum.ForumTopic.TREASURY);
+        if (topic == null) {
+            return Response.ok(new TopicInfo(false, null, null, null, null)).build();
+        }
+        return Response.ok(new TopicInfo(true, topic.getId(), topic.getTopic(),
+                topic.getCategoryId(), topic.getCategoryName())).build();
     }
 
     /** Accounts to pick as payer or recipient in the booking form. */

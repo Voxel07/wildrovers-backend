@@ -22,3 +22,9 @@ CREATE TABLE IF NOT EXISTS TREASURY_ENTRY (
     created_at BIGINT NOT NULL,             -- epoch ms
     KEY ix_treasury_entry_date (entry_date, id)
 );
+
+-- The Teamkasse lives in its own forum topic, which holds no posts. special_type marks it;
+-- the unique index allows only one such topic (NULL, the normal case, may repeat).
+-- The bookings above do not depend on the topic: deleting it and creating it again keeps them.
+ALTER TABLE FORUM_TOPIC ADD COLUMN IF NOT EXISTS special_type VARCHAR(20) NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS UK_FORUM_TOPIC_SPECIAL_TYPE ON FORUM_TOPIC (special_type);
