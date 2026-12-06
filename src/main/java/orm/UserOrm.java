@@ -698,6 +698,7 @@ public class UserOrm {
                     .anyMatch(yf -> yf.getFeeYear() == currentYear);
             if (u.getHasPaidCurrentYear() && !currentlyPaid) {
                 YearlyFee yf = new YearlyFee(currentYear, dbUser);
+                yf.setMarkedAt(System.currentTimeMillis());
                 em.persist(yf);
                 dbUser.getYearlyFees().add(yf);
             } else if (!u.getHasPaidCurrentYear() && currentlyPaid) {
@@ -1252,6 +1253,9 @@ public class UserOrm {
                 em.createQuery("DELETE FROM Secret s WHERE s.user.id = :uid")
                         .setParameter("uid", userId).executeUpdate();
                 em.createQuery("DELETE FROM AuthSession s WHERE s.userId = :uid")
+                        .setParameter("uid", userId).executeUpdate();
+                // Unapproved yearly-fee reports (approved ones live on as Teamkasse bookings)
+                em.createQuery("DELETE FROM FeeClaim c WHERE c.user.id = :uid")
                         .setParameter("uid", userId).executeUpdate();
                 // Contact data
                 em.createQuery("DELETE FROM Phone p WHERE p.user.id = :uid")

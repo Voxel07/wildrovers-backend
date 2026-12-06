@@ -1,7 +1,7 @@
 # Upload storage and recovery
 
 `backend_uploads` is mounted at `/work/uploads`. It contains forum images, user
-photos and profile backgrounds. Forum full-size images and thumbnails share a
+photos, profile backgrounds and the receipts (Belege) of Teamkasse bookings. Forum full-size images and thumbnails share a
 2 GiB budget by default; every uploader has a separate 50 MiB budget per UTC day.
 Set `FORUM_IMAGES_MAX_STORAGE_BYTES` and `FORUM_IMAGES_MAX_USER_DAILY_BYTES` to
 positive byte counts to adjust them. HTTP 507 means the forum store is full;
@@ -13,7 +13,9 @@ should monitor upload latency as well as disk space.
 
 The nightly cleanup removes unused files after its grace period. It does not
 replace backups. User photos/backgrounds are one file per user and are outside
-the forum budget. Immich needs its own database and media backup.
+the forum budget. Treasury receipts (`treasury-receipts`, at most 10 per booking)
+are also outside it; their rows live in `TREASURY_RECEIPT`, so restore them
+together with the database dump. Immich needs its own database and media backup.
 
 Use a daily encrypted off-host backup, keep 7 daily and 4 weekly copies, and test
 a restore at least quarterly. Back up the database and uploads from the same

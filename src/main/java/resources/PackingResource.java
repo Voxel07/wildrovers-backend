@@ -123,24 +123,26 @@ public class PackingResource {
         return privateResponse(packing.eventList(eventId, teamUser()));
     }
 
+    /** Copies a template or material set ({@code templateId}) to the event, whatever its name. */
     @POST
     @Path("/events/{eventId}")
     public EventList attach(@PathParam("eventId") Long eventId, AttachInput input) {
         User user = teamUser();
-        if (input == null || input.templateId() == null) throw new WebApplicationException("Vorlage fehlt.", 400);
+        if (input == null || input.templateId() == null) throw new WebApplicationException("Packliste fehlt.", 400);
         return packing.attach(eventId, input.templateId(), user);
     }
 
     @PUT
-    @Path("/events/{eventId}")
-    public EventList updateEventList(@PathParam("eventId") Long eventId, TemplateData input) {
-        return packing.updateEventList(eventId, input, teamUser());
+    @Path("/events/{eventId}/lists/{listId}")
+    public EventList updateEventList(@PathParam("eventId") Long eventId, @PathParam("listId") Long listId,
+                                     TemplateData input) {
+        return packing.updateEventList(eventId, listId, input, teamUser());
     }
 
     @DELETE
-    @Path("/events/{eventId}")
-    public EventList detach(@PathParam("eventId") Long eventId) {
-        return packing.detach(eventId, teamUser());
+    @Path("/events/{eventId}/lists/{listId}")
+    public EventList detach(@PathParam("eventId") Long eventId, @PathParam("listId") Long listId) {
+        return packing.detach(eventId, listId, teamUser());
     }
 
     @PUT

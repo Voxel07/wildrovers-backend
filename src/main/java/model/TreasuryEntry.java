@@ -10,6 +10,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 
 /**
  * One money movement of the team cash: a member fee or donation coming in, an investment or
@@ -86,6 +87,10 @@ public class TreasuryEntry {
     @Column(name = "created_at", nullable = false)
     private Long createdAt;
 
+    /** Receipts (Belege) of this booking, oldest first; filled by TreasuryOrm when listing. */
+    @Transient
+    private java.util.List<TreasuryReceipt.Info> receipts = java.util.List.of();
+
     public TreasuryEntry() {
     }
 
@@ -133,4 +138,7 @@ public class TreasuryEntry {
 
     public Long getCreatedAt() { return createdAt; }
     public void setCreatedAt(Long createdAt) { this.createdAt = createdAt; }
+
+    public java.util.List<TreasuryReceipt.Info> getReceipts() { return receipts; }
+    public void setReceipts(java.util.List<TreasuryReceipt.Info> receipts) { this.receipts = receipts; }
 }

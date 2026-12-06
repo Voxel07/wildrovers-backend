@@ -205,17 +205,22 @@ public class ForumTopicOrm {
             return Response.status(403).entity("Du hast keine Berechtigung, in dieser Kategorie ein Thema zu erstellen.").build();
         }
 
-        // The Teamkasse topic: Vorstand/Admin only, and only one at a time. To recreate it
-        // (e.g. in another category), the existing one has to be deleted first.
+        // The Teamkasse and the Mitgliedsbeiträge topic: Vorstand/Admin only, and only one of each
+        // at a time. To recreate one (e.g. in another category), the existing one has to be deleted first.
         if (topic.getSpecialType() != null) {
-            if (!ForumTopic.TREASURY.equals(topic.getSpecialType())) {
+            String name;
+            if (ForumTopic.TREASURY.equals(topic.getSpecialType())) {
+                name = "Teamkasse";
+            } else if (ForumTopic.FEES.equals(topic.getSpecialType())) {
+                name = "Mitgliedsbeiträge";
+            } else {
                 return Response.status(400).entity("Unbekannte Themenart").build();
             }
             if (!model.Users.Roles.isModerator(u.getRole())) {
-                return Response.status(403).entity("Nur Vorstand und Admins dürfen das Teamkasse-Thema anlegen.").build();
+                return Response.status(403).entity("Nur Vorstand und Admins dürfen das " + name + "-Thema anlegen.").build();
             }
-            if (findSpecialTopic(ForumTopic.TREASURY) != null) {
-                return Response.status(409).entity("Es gibt schon ein Teamkasse-Thema. Lösche es zuerst, um es neu anzulegen.").build();
+            if (findSpecialTopic(topic.getSpecialType()) != null) {
+                return Response.status(409).entity("Es gibt schon ein " + name + "-Thema. Lösche es zuerst, um es neu anzulegen.").build();
             }
         }
 

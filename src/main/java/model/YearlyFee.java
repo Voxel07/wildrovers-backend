@@ -30,6 +30,14 @@ public class YearlyFee {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    /** When the fee was marked as paid (epoch ms); null for marks made before this was recorded. */
+    @Column(name = "marked_at")
+    private Long markedAt;
+
+    /** Vorstand/Admin who marked or approved it, as a copy of the name. */
+    @Column(name = "marked_by_name", length = 100)
+    private String markedByName;
+
     public YearlyFee() {
     }
 
@@ -52,6 +60,22 @@ public class YearlyFee {
 
     public void setFeeYear(Integer feeYear) {
         this.feeYear = feeYear;
+    }
+
+    public Long getMarkedAt() {
+        return markedAt;
+    }
+
+    public void setMarkedAt(Long markedAt) {
+        this.markedAt = markedAt;
+    }
+
+    public String getMarkedByName() {
+        return markedByName;
+    }
+
+    public void setMarkedByName(String markedByName) {
+        this.markedByName = markedByName;
     }
 
     public User getUser() {

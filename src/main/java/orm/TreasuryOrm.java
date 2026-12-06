@@ -9,6 +9,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 import io.quarkus.cache.CacheInvalidateAll;
 import model.TreasuryEntry;
+import model.TreasuryReceipt;
 import model.User;
 import model.YearlyFee;
 
@@ -18,10 +19,71 @@ public class TreasuryOrm {
     @Inject
     EntityManager em;
 
-    /** All bookings, newest first. A team cash box has a few hundred at most. */
+    /**
+     * All bookings, newest first, each with its receipts. A team cash box has a few hundred at
+     * most; the receipts of all of them are read in one query.
+     */
     @WithSpan
     public List<TreasuryEntry> list() {
-        return em.createQuery("SELECT t FROM TreasuryEntry t ORDER BY t.date DESC, t.id DESC", TreasuryEntry.class)
+        List<TreasuryEntry> entries = em.createQuery(
+                "SELECT t FROM TreasuryEntry t ORDER BY t.date DESC, t.id DESC", TreasuryEntry.class)
+                .getResultList();
+        java.util.Map<Long, List<TreasuryReceipt.Info>> receipts = new java.util.HashMap<>();
+        em.createQuery("SELECT r FROM TreasuryReceipt r ORDER BY r.id", TreasuryReceipt.class)
+                .getResultStream()
+                .forEach(r -> receipts.computeIfAbsent(r.getEntry().getId(), id -> new java.util.ArrayList<>())
+                        .add(r.info()));
+        entries.forEach(e -> e.setReceipts(receipts.getOrDefault(e.getId(), List.of())));
+        return entries;
+    }
+
+    @WithSpan
+    public TreasuryReceipt findReceipt(Long id) {
+        return em.find(TreasuryReceipt.class, id);
+    }
+
+    @WithSpan
+    public long receiptCount(Long entryId) {
+        return em.createQuery("SELECT COUNT(r) FROM TreasuryReceipt r WHERE r.entry.id = :id", Long.class)
+                .setParameter("id", entryId)
+                .getSingleResult();
+    }
+
+    /**
+     * Saves a receipt of the booking, unless the booking is gone or already has {@code max}
+     * receipts. The booking row is locked so that parallel uploads cannot pass the limit.
+     *
+     * @return the saved receipt, or null when the booking does not exist
+     * @throws IllegalStateException when the booking already has {@code max} receipts
+     */
+    @Transactional
+    @WithSpan
+    public TreasuryReceipt addReceipt(Long entryId, TreasuryReceipt receipt, int max) {
+        TreasuryEntry entry = em.find(TreasuryEntry.class, entryId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (entry == null) return null;
+        if (receiptCount(entryId) >= max) {
+            throw new IllegalStateException("too many receipts");
+        }
+        receipt.setEntry(entry);
+        em.persist(receipt);
+        return receipt;
+    }
+
+    /** Deletes the receipt row; the caller removes the file. */
+    @Transactional
+    @WithSpan
+    public boolean deleteReceipt(Long id) {
+        TreasuryReceipt receipt = em.find(TreasuryReceipt.class, id);
+        if (receipt == null) return false;
+        em.remove(receipt);
+        return true;
+    }
+
+    /** Stored file names of the booking's receipts. */
+    @WithSpan
+    public List<String> receiptFiles(Long entryId) {
+        return em.createQuery("SELECT r.fileName FROM TreasuryReceipt r WHERE r.entry.id = :id", String.class)
+                .setParameter("id", entryId)
                 .getResultList();
     }
 
@@ -48,6 +110,8 @@ public class TreasuryOrm {
             User member = em.find(User.class, entry.getPartyUserId());
             if (member != null) {
                 YearlyFee fee = new YearlyFee(entry.getFeeYear(), member);
+                fee.setMarkedAt(System.currentTimeMillis());
+                fee.setMarkedByName(entry.getRecordedByName());
                 em.persist(fee);
                 entry.setFeeMarked(true);
             }
@@ -85,6 +149,9 @@ public class TreasuryOrm {
                         .executeUpdate();
             }
         }
+        em.createQuery("DELETE FROM TreasuryReceipt r WHERE r.entry.id = :id")
+                .setParameter("id", id)
+                .executeUpdate();
         em.remove(entry);
         return true;
     }

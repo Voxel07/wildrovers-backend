@@ -253,7 +253,8 @@ public class ForumPostOrm {
             Telemetry.warn("Topic not found", "forum.topic.id", topicId);
             return Response.status(404).entity("Das angegebene Tehma existiert nicht").build();
         }
-        if (topic.getSpecialType() != null) {
+        // The Teamkasse topic has no posts; the Mitgliedsbeiträge topic is a normal topic.
+        if (ForumTopic.TREASURY.equals(topic.getSpecialType())) {
             return Response.status(400).entity("In diesem Thema können keine Beiträge erstellt werden.").build();
         }
         String title = htmlSanitizer.sanitizeTitle(forumPost.getTitle());
@@ -447,6 +448,9 @@ public class ForumPostOrm {
     private void removePostCascade(ForumPost post) {
         Long postId = post.getId();
         unlinkEvents(postId);
+        // A fee year keeps its payments when its post is deleted; a new post can be created for it.
+        em.createQuery("UPDATE FeeRound r SET r.forumPostId = NULL WHERE r.forumPostId = :postId")
+                .setParameter("postId", postId).executeUpdate();
         // 1. Update stats (decrement post count on topic)
         if (post.getTopic() != null) {
             ForumCounters.adjust(em, "ForumTopic", "postCount", post.getTopic().getId(), -1);

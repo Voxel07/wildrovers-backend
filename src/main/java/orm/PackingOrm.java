@@ -32,6 +32,8 @@ import java.util.Set;
 public class PackingOrm {
     private static final int MAX_QUANTITY = 9999;
     private static final int MAX_ENTRIES = 100;
+    /** Lists attached to one event, besides the automatic standard list. */
+    private static final int MAX_EVENT_LISTS = 20;
     private static final BigDecimal MAX_LEGACY_PRICE = new BigDecimal("9999999999.99");
     private static final BigDecimal MAX_UNIT_PRICE = new BigDecimal("9999999999.999999");
 
@@ -51,9 +53,14 @@ public class PackingOrm {
     public record EventEntry(Long id, String name, int quantity, boolean shared, Long inventoryId, String storageLocation,
                              Integer inventoryQuantity, boolean checked, List<Contribution> contributions,
                              String category, String inventoryCategory, MaterialSetGroup materialSet) {}
-    /** {@code canAttach}: no list yet and the viewer may attach one; {@code canManage}: the viewer may edit or remove it. */
-    public record EventList(String eventTitle, boolean canAttach, boolean canManage, String name, List<EventEntry> items,
-                            String standardName, List<EventEntry> standardItems, List<OfferData> offers, String category) {}
+    /** A template or set copied to an event; its items can be changed for that event only. */
+    public record AttachedList(Long id, String name, String category, boolean assembly, List<EventEntry> items) {}
+    /**
+     * {@code canAttach}: the viewer may attach another list; {@code canManage}: the viewer may edit
+     * or remove the attached lists. {@code lists} are in the order they were attached.
+     */
+    public record EventList(String eventTitle, boolean canAttach, boolean canManage, List<AttachedList> lists,
+                            String standardName, List<EventEntry> standardItems, List<OfferData> offers) {}
     public record OfferInput(String name, String details, String category) {}
     public record OfferData(Long id, String name, String details, String member, boolean mine, String category) {}
 
@@ -223,22 +230,35 @@ public class PackingOrm {
         return eventList(event, viewer);
     }
 
+    /**
+     * Copies any template or material set to the event, whatever its name. The event keeps its
+     * automatic standard list and the lists attached before; the copy can then be changed for this
+     * event only. The standard list itself and a second list of the same name are refused.
+     */
     @Transactional
     public EventList attach(Long eventId, Long templateId, User user) {
         Event event = findEvent(eventId, LockModeType.PESSIMISTIC_WRITE);
         if (!canManage(event, user)) {
             throw error(403, "Nur der Event-Ersteller oder ein Moderator darf eine Packliste anhängen.");
         }
-        if (listForEvent(eventId) != null) throw error(409, "Für dieses Event gibt es bereits eine Packliste.");
-        PackingList template = lockTemplate(templateId, false);
+        PackingList template = em.find(PackingList.class, templateId, LockModeType.PESSIMISTIC_WRITE);
+        if (template == null || template.event != null) throw error(404, "Packliste nicht gefunden.");
         PackingList standard = standardList(event.getTitle());
         if (standard != null && standard.id.equals(templateId)) {
             throw error(409, "Diese Vorlage gilt bereits automatisch für das Event.");
+        }
+        List<PackingList> attached = listsForEvent(eventId);
+        if (attached.size() >= MAX_EVENT_LISTS) {
+            throw error(409, "An ein Event können höchstens " + MAX_EVENT_LISTS + " Packlisten angehängt werden.");
+        }
+        if (attached.stream().anyMatch(l -> l.name.equalsIgnoreCase(template.name.strip()))) {
+            throw error(409, "„" + template.name + "“ ist bereits an dieses Event angehängt.");
         }
         PackingList list = new PackingList();
         list.event = event;
         list.name = template.name;
         list.category = template.category;
+        list.assembly = template.assembly;
         for (PackingEntry entry : template.entries) {
             addEntry(list, entryData(entry), entry.inventory);
         }
@@ -253,15 +273,19 @@ public class PackingOrm {
      * already pledged, and an item with pledges or ticks cannot switch between shared and personal.
      */
     @Transactional
-    public EventList updateEventList(Long eventId, TemplateData input, User user) {
+    public EventList updateEventList(Long eventId, Long listId, TemplateData input, User user) {
         Event event = findEvent(eventId, LockModeType.PESSIMISTIC_WRITE);
         if (!canManage(event, user)) {
             throw error(403, "Nur der Event-Ersteller oder ein Moderator darf die Packliste bearbeiten.");
         }
         String name = validateList(input, "Name der Packliste");
-        PackingList list = em.createQuery("FROM PackingList l WHERE l.event.id = :event", PackingList.class)
-                .setParameter("event", eventId).setLockMode(LockModeType.PESSIMISTIC_WRITE).getSingleResultOrNull();
-        if (list == null) throw error(404, "Für dieses Event gibt es keine Packliste.");
+        PackingList list = lockEventList(eventId, listId);
+        if (em.createQuery("SELECT COUNT(l) FROM PackingList l WHERE l.event.id = :event AND l.id <> :id"
+                        + " AND LOWER(TRIM(l.name)) = LOWER(TRIM(:name))", Long.class)
+                .setParameter("event", eventId).setParameter("id", listId).setParameter("name", name)
+                .getSingleResult() > 0) {
+            throw error(409, "An dieses Event ist bereits eine Packliste mit diesem Namen angehängt.");
+        }
         replaceEntries(list, lockEntries(list.id), input.items());
         list.name = name;
         list.category = optionalText(input.category(), 100, "Kategorie");
@@ -320,15 +344,15 @@ public class PackingOrm {
         }
     }
 
-    /** Removes the event's list with all pledges and ticks; a template can be attached again afterwards. */
+    /** Removes one attached list with all its pledges and ticks; it can be attached again afterwards. */
     @Transactional
-    public EventList detach(Long eventId, User user) {
+    public EventList detach(Long eventId, Long listId, User user) {
         Event event = findEvent(eventId, LockModeType.PESSIMISTIC_WRITE);
         if (!canManage(event, user)) {
             throw error(403, "Nur der Event-Ersteller oder ein Moderator darf die Packliste entfernen.");
         }
-        PackingList list = listForEvent(eventId);
-        if (list == null) throw error(404, "Für dieses Event gibt es keine Packliste.");
+        PackingList list = lockEventList(eventId, listId);
+        lockEntries(list.id);
         em.remove(list);
         em.flush();
         return eventList(event, user);
@@ -340,10 +364,19 @@ public class PackingOrm {
         return event;
     }
 
-    private PackingList listForEvent(Long eventId) {
-        return em.createQuery("SELECT l FROM PackingList l LEFT JOIN FETCH l.entries i LEFT JOIN FETCH i.inventory"
-                        + " WHERE l.event.id = :event", PackingList.class)
-                .setParameter("event", eventId).getSingleResultOrNull();
+    /** The lists attached to the event, oldest first, with their items. */
+    private List<PackingList> listsForEvent(Long eventId) {
+        return em.createQuery("SELECT DISTINCT l FROM PackingList l LEFT JOIN FETCH l.entries i LEFT JOIN FETCH i.inventory"
+                        + " WHERE l.event.id = :event ORDER BY l.id", PackingList.class)
+                .setParameter("event", eventId).getResultList();
+    }
+
+    private PackingList lockEventList(Long eventId, Long listId) {
+        PackingList list = listId == null ? null : em.find(PackingList.class, listId, LockModeType.PESSIMISTIC_WRITE);
+        if (list == null || list.event == null || !eventId.equals(list.event.getId())) {
+            throw error(404, "Diese Packliste gehört nicht (mehr) zu dem Event. Lade die Seite neu.");
+        }
+        return list;
     }
 
     private PackingList standardList(String eventTitle) {
@@ -360,12 +393,12 @@ public class PackingOrm {
     }
 
     private EventList eventList(Event event, User viewer) {
-        PackingList list = listForEvent(event.getId());
+        List<PackingList> lists = listsForEvent(event.getId());
         PackingList standard = standardList(event.getTitle());
         boolean canManage = canManage(event, viewer);
         Map<Long, List<Contribution>> shared = new HashMap<>();
         Set<Long> checked = new HashSet<>();
-        if (list != null || standard != null) {
+        if (!lists.isEmpty() || standard != null) {
             List<Object[]> rows = em.createQuery(
                             "SELECT c.entry.id, c.entry.shared, u.id, u.userName, c.quantity, c.packedQuantity, c.fromInventory"
                                     + " FROM PackingCheck c JOIN c.user u WHERE c.event.id = :event"
@@ -387,9 +420,11 @@ public class PackingOrm {
                 .setParameter("event", event.getId()).getResultList().stream()
                 .map(row -> new OfferData((Long) row[0], (String) row[1], (String) row[2],
                         (String) row[4], viewer.getId().equals(row[3]), (String) row[5])).toList();
-        return new EventList(event.getTitle(), list == null && canManage, canManage, list == null ? null : list.name,
-                eventEntries(list, shared, checked), standard == null ? null : standard.name,
-                eventEntries(standard, shared, checked), offers, list == null ? null : list.category);
+        List<AttachedList> attached = lists.stream()
+                .map(l -> new AttachedList(l.id, l.name, l.category, l.assembly, eventEntries(l, shared, checked)))
+                .toList();
+        return new EventList(event.getTitle(), canManage && lists.size() < MAX_EVENT_LISTS, canManage, attached,
+                standard == null ? null : standard.name, eventEntries(standard, shared, checked), offers);
     }
 
     private static List<EventEntry> eventEntries(PackingList list, Map<Long, List<Contribution>> shared, Set<Long> checked) {
@@ -449,10 +484,9 @@ public class PackingOrm {
         // the last committed quantities, including under MariaDB's repeatable-read isolation.
         Event event = findEvent(eventId, LockModeType.PESSIMISTIC_READ);
         PackingEntry entry = em.find(PackingEntry.class, entryId, LockModeType.PESSIMISTIC_WRITE);
-        PackingList list = listForEvent(eventId);
         PackingList standard = standardList(event.getTitle());
-        if (entry == null || !((list != null && list.entries.contains(entry))
-                || (standard != null && standard.entries.contains(entry)))) {
+        boolean attached = entry != null && entry.list.event != null && eventId.equals(entry.list.event.getId());
+        if (entry == null || !(attached || (standard != null && standard.entries.contains(entry)))) {
             throw error(404, "Gegenstand auf der Packliste nicht gefunden.");
         }
         if (!entry.shared && (input.fromInventory() || input.packedQuantity() != input.quantity()

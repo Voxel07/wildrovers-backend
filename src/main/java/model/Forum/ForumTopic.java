@@ -32,6 +32,11 @@ public class ForumTopic {
 
     /** {@link #specialType} of the Teamkasse topic: it shows the team cash instead of posts. */
     public static final String TREASURY = "TREASURY";
+    /**
+     * {@link #specialType} of the Mitgliedsbeiträge topic: a normal topic with one post per year
+     * that carries that year's fee list (see model.FeeRound).
+     */
+    public static final String FEES = "FEES";
 
     @Id
     @SequenceGenerator(name = "fTopicSeq", sequenceName = "ZSEQ_fTopic_ID",allocationSize = 1,initialValue = 1)
@@ -55,7 +60,8 @@ public class ForumTopic {
     private Long views;
 
     /**
-     * Null for a normal topic. {@link #TREASURY} for the Teamkasse topic, which holds no posts.
+     * Null for a normal topic. {@link #TREASURY} for the Teamkasse topic, which holds no posts;
+     * {@link #FEES} for the Mitgliedsbeiträge topic.
      * A unique index allows each special type once. Set only when the topic is created.
      */
     @Column(name = "special_type", length = 20, unique = true)

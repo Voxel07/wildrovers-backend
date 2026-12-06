@@ -9,7 +9,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToMany;
-import jakarta.persistence.OneToOne;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import model.Event;
@@ -19,7 +19,11 @@ import org.hibernate.annotations.OnDeleteAction;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Templates and assemblies have no event. Only templates supply automatic standard items. */
+/**
+ * Templates and assemblies (Materialsets) have no event. Only templates supply automatic standard
+ * items, to the events with their name. A list with an event is a copy of a template or set that
+ * was attached to that event; an event can have several.
+ */
 @Entity
 @Table(name = "PACKING_LIST")
 public class PackingList {
@@ -36,8 +40,8 @@ public class PackingList {
     @Column(name = "is_assembly", nullable = false)
     public boolean assembly;
 
-    @OneToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "event_id", unique = true)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "event_id")
     @OnDelete(action = OnDeleteAction.CASCADE)
     public Event event;
 

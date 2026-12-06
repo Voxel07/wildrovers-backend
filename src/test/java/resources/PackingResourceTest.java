@@ -117,26 +117,26 @@ class PackingResourceTest {
         Long event = event();
         String path = "/packing/events/" + event;
         var created = given().contentType(ContentType.JSON).body(Map.of("templateId", template))
-                .post(path).then().statusCode(200).body("items.size()", is(2))
-                .body("items.find { it.shared }.storageLocation", is("Halle")).extract();
-        Number shared = created.path("items.find { it.shared }.id");
-        Number personal = created.path("items.find { !it.shared }.id");
+                .post(path).then().statusCode(200).body("lists[0].items.size()", is(2))
+                .body("lists[0].items.find { it.shared }.storageLocation", is("Halle")).extract();
+        Number shared = created.path("lists[0].items.find { it.shared }.id");
+        Number personal = created.path("lists[0].items.find { !it.shared }.id");
 
         User teammate = teammate();
         packing.saveCheck(event, shared.longValue(), teammate, new CheckInput(1, 0, true));
         packing.saveCheck(event, personal.longValue(), teammate, new CheckInput(1, 1, false));
         given().get(path).then().statusCode(200)
-                .body("items.find { !it.shared }.checked", is(false))
-                .body("items.find { !it.shared }.contributions.size()", is(0))
-                .body("items.find { it.shared }.contributions[0].member", is("packingTeammate"));
+                .body("lists[0].items.find { !it.shared }.checked", is(false))
+                .body("lists[0].items.find { !it.shared }.contributions.size()", is(0))
+                .body("lists[0].items.find { it.shared }.contributions[0].member", is("packingTeammate"));
         given().contentType(ContentType.JSON).body(Map.of("quantity", 2, "packedQuantity", 1))
                 .put(path + "/items/" + shared).then().statusCode(409);
         given().contentType(ContentType.JSON).body(Map.of("quantity", 1, "packedQuantity", 1))
                 .put(path + "/items/" + shared).then().statusCode(200)
-                .body("items.find { it.shared }.contributions.size()", is(2));
+                .body("lists[0].items.find { it.shared }.contributions.size()", is(2));
         given().contentType(ContentType.JSON).body(Map.of("quantity", 1, "packedQuantity", 1))
                 .put(path + "/items/" + personal).then().statusCode(200)
-                .body("items.find { !it.shared }.checked", is(true));
+                .body("lists[0].items.find { !it.shared }.checked", is(true));
         given().queryParam("year", EVENT_YEAR).get("/event").then().statusCode(200)
                 .header("Cache-Control", is("private, no-store"))
                 .body("find { it.id == " + event + " }.packingProgress.sharedRequired", is(2))
@@ -147,13 +147,13 @@ class PackingResourceTest {
         Long nextEvent = event();
         given().contentType(ContentType.JSON).body(Map.of("templateId", template))
                 .post("/packing/events/" + nextEvent).then().statusCode(200)
-                .body("items.find { it.shared }.contributions.size()", is(0))
-                .body("items.find { !it.shared }.checked", is(false));
+                .body("lists[0].items.find { it.shared }.contributions.size()", is(0))
+                .body("lists[0].items.find { !it.shared }.checked", is(false));
         given().delete("/packing/templates/" + template).then().statusCode(204);
         given().delete("/packing/inventory/" + inventory).then().statusCode(204);
-        given().get(path).then().statusCode(200).body("name", is("Lager"))
-                .body("items.find { it.shared }.name", is("Generator"))
-                .body("items.find { it.shared }.storageLocation", nullValue());
+        given().get(path).then().statusCode(200).body("lists[0].name", is("Lager"))
+                .body("lists[0].items.find { it.shared }.name", is("Generator"))
+                .body("lists[0].items.find { it.shared }.storageLocation", nullValue());
         given().delete("/event/" + event).then().statusCode(200);
         given().get(path).then().statusCode(404);
         given().delete("/event/" + nextEvent).then().statusCode(200);
@@ -189,8 +189,13 @@ class PackingResourceTest {
         Long event = event("Kochset");
         String path = "/packing/events/" + event;
         given().get(path).then().statusCode(200).body("standardItems.size()", is(0));
-        given().contentType(ContentType.JSON).body(Map.of("templateId", assembly))
-                .post(path).then().statusCode(404);
+        // A material set can be attached to any event as well; it keeps its kind.
+        Number setCopy = given().contentType(ContentType.JSON).body(Map.of("templateId", assembly))
+                .post(path).then().statusCode(200)
+                .body("lists.size()", is(1)).body("lists[0].name", is("Kochset"))
+                .body("lists[0].assembly", is(true)).body("lists[0].items.size()", is(2))
+                .extract().path("lists[0].id");
+        given().delete(path + "/lists/" + setCopy).then().statusCode(200).body("lists.size()", is(0));
         Number template = given().contentType(ContentType.JSON).body(input)
                 .post("/packing/templates").then().statusCode(200)
                 .body("items[1]", not(hasKey("unitPrice"))).extract().path("id");
@@ -298,17 +303,17 @@ class PackingResourceTest {
         String path = "/packing/events/" + event;
         given().contentType(ContentType.JSON).body(Map.of("templateId", template)).post(path).then().statusCode(200);
         var attached = given().get(path).then().statusCode(200)
-                .body("items[1].materialSet.name", is("Küche"))
-                .body("items[2].materialSet.id", is(1))
-                .body("items[3].materialSet.id", is(2)).extract();
+                .body("lists[0].items[1].materialSet.name", is("Küche"))
+                .body("lists[0].items[2].materialSet.id", is(1))
+                .body("lists[0].items[3].materialSet.id", is(2)).extract();
         List<Map<String, Object>> remaining = List.of(
-                Map.of("id", attached.path("items[0].id"), "name", "Plane", "quantity", 1, "shared", true),
-                Map.of("id", attached.path("items[3].id"), "name", "Topf", "quantity", 1, "shared", true,
+                Map.of("id", attached.path("lists[0].items[0].id"), "name", "Plane", "quantity", 1, "shared", true),
+                Map.of("id", attached.path("lists[0].items[3].id"), "name", "Topf", "quantity", 1, "shared", true,
                         "materialSet", secondSet));
         given().contentType(ContentType.JSON).body(Map.of("name", "Packliste mit Materialsets", "items", remaining))
-                .put(path).then().statusCode(200);
-        given().get(path).then().statusCode(200).body("items.name", is(List.of("Plane", "Topf")))
-                .body("items[0].materialSet", nullValue()).body("items[1].materialSet.id", is(2));
+                .put(path + "/lists/" + attached.path("lists[0].id")).then().statusCode(200);
+        given().get(path).then().statusCode(200).body("lists[0].items.name", is(List.of("Plane", "Topf")))
+                .body("lists[0].items[0].materialSet", nullValue()).body("lists[0].items[1].materialSet.id", is(2));
         given().delete("/event/" + event).then().statusCode(200);
         given().delete("/packing/templates/" + template).then().statusCode(204);
     }
@@ -326,9 +331,11 @@ class PackingResourceTest {
         String path = "/packing/events/" + event;
         var attached = given().contentType(ContentType.JSON).body(Map.of("templateId", template))
                 .post(path).then().statusCode(200).body("canManage", is(true)).extract();
-        long pot = ((Number) attached.path("items.find { it.name == 'Topf' }.id")).longValue();
-        long bag = ((Number) attached.path("items.find { it.name == 'Schlafsack' }.id")).longValue();
-        long tarp = ((Number) attached.path("items.find { it.name == 'Plane' }.id")).longValue();
+        long list = ((Number) attached.path("lists[0].id")).longValue();
+        String listPath = path + "/lists/" + list;
+        long pot = ((Number) attached.path("lists[0].items.find { it.name == 'Topf' }.id")).longValue();
+        long bag = ((Number) attached.path("lists[0].items.find { it.name == 'Schlafsack' }.id")).longValue();
+        long tarp = ((Number) attached.path("lists[0].items.find { it.name == 'Plane' }.id")).longValue();
 
         User teammate = teammate();
         packing.saveCheck(event, pot, teammate, new CheckInput(2, 1, false));
@@ -339,20 +346,20 @@ class PackingResourceTest {
         TemplateData unchanged = new TemplateData(null, "Wochenende",
                 List.of(new EntryData(pot, "Topf", 3, true, null, null, null)), null);
         assertEquals(403, assertThrows(jakarta.ws.rs.WebApplicationException.class,
-                () -> packing.updateEventList(event, unchanged, teammate)).getResponse().getStatus());
+                () -> packing.updateEventList(event, list, unchanged, teammate)).getResponse().getStatus());
         assertEquals(403, assertThrows(jakarta.ws.rs.WebApplicationException.class,
-                () -> packing.detach(event, teammate)).getResponse().getStatus());
+                () -> packing.detach(event, list, teammate)).getResponse().getStatus());
 
         // Shared items cannot drop below the pledges, and items with pledges keep their kind.
         given().contentType(ContentType.JSON).body(Map.of("name", "Wochenende", "items", List.of(
                         Map.of("id", pot, "name", "Topf", "quantity", 1, "shared", true))))
-                .put(path).then().statusCode(409);
+                .put(listPath).then().statusCode(409);
         given().contentType(ContentType.JSON).body(Map.of("name", "Wochenende", "items", List.of(
                         Map.of("id", bag, "name", "Schlafsack", "quantity", 1, "shared", true))))
-                .put(path).then().statusCode(409);
+                .put(listPath).then().statusCode(409);
         given().contentType(ContentType.JSON).body(Map.of("name", "Wochenende", "items", List.of(
                         Map.of("id", 999999, "name", "Fremd", "quantity", 1, "shared", true))))
-                .put(path).then().statusCode(400);
+                .put(listPath).then().statusCode(400);
 
         // Rename the list, lower the pot to what is pledged, need two sleeping bags each,
         // drop the tarp and add a stove.
@@ -360,16 +367,16 @@ class PackingResourceTest {
                         Map.of("id", pot, "name", "Kochtopf", "quantity", 2, "shared", true),
                         Map.of("id", bag, "name", "Schlafsack", "quantity", 2, "shared", false),
                         Map.of("name", "Kocher", "quantity", 1, "shared", true))))
-                .put(path).then().statusCode(200)
-                .body("name", is("Sommerwochenende"))
-                .body("items.size()", is(3))
-                .body("items.find { it.id == " + pot + " }.name", is("Kochtopf"))
-                .body("items.find { it.id == " + pot + " }.contributions[0].quantity", is(2))
-                .body("items.find { it.name == 'Kocher' }.contributions.size()", is(0))
-                .body("items.find { it.id == " + tarp + " }", nullValue());
+                .put(listPath).then().statusCode(200)
+                .body("lists[0].name", is("Sommerwochenende"))
+                .body("lists[0].items.size()", is(3))
+                .body("lists[0].items.find { it.id == " + pot + " }.name", is("Kochtopf"))
+                .body("lists[0].items.find { it.id == " + pot + " }.contributions[0].quantity", is(2))
+                .body("lists[0].items.find { it.name == 'Kocher' }.contributions.size()", is(0))
+                .body("lists[0].items.find { it.id == " + tarp + " }", nullValue());
         // The teammate's tick on the sleeping bag now covers both.
         var forTeammate = packing.eventList(event, teammate);
-        var sleepingBag = forTeammate.items().stream().filter(item -> item.id() == bag).findFirst().orElseThrow();
+        var sleepingBag = forTeammate.lists().getFirst().items().stream().filter(item -> item.id() == bag).findFirst().orElseThrow();
         assertEquals(true, sleepingBag.checked());
         given().queryParam("year", EVENT_YEAR).get("/event").then().statusCode(200)
                 .body("find { it.id == " + event + " }.packingProgress.name", is("Sommerwochenende"))
@@ -377,16 +384,78 @@ class PackingResourceTest {
                 .body("find { it.id == " + event + " }.packingProgress.sharedPacked", is(1));
 
         // Detaching removes the list and its pledges; another template can be attached afterwards.
-        given().delete(path).then().statusCode(200)
-                .body("name", nullValue()).body("canAttach", is(true)).body("items.size()", is(0));
-        given().delete(path).then().statusCode(404);
+        given().delete(listPath).then().statusCode(200)
+                .body("lists.size()", is(0)).body("canAttach", is(true));
+        given().delete(listPath).then().statusCode(404);
         given().queryParam("year", EVENT_YEAR).get("/event").then().statusCode(200)
                 .body("find { it.id == " + event + " }.packingProgress", nullValue());
         given().contentType(ContentType.JSON).body(Map.of("templateId", template))
                 .post(path).then().statusCode(200)
-                .body("items.find { it.name == 'Topf' }.contributions.size()", is(0));
+                .body("lists[0].items.find { it.name == 'Topf' }.contributions.size()", is(0));
         given().delete("/event/" + event).then().statusCode(200);
         given().delete("/packing/templates/" + template).then().statusCode(204);
+    }
+
+    @Test
+    @TestSecurity(user = "packingOwner", roles = "Frischling")
+    void anyTemplateOrSetCanBeAddedToAnyEventNextToTheStandardList() {
+        Number standard = given().contentType(ContentType.JSON).body(Map.of("name", "Pfingstlager", "items",
+                        List.of(Map.of("name", "Zelt", "quantity", 1, "shared", true))))
+                .post("/packing/templates").then().statusCode(200).extract().path("id");
+        Number winter = given().contentType(ContentType.JSON).body(Map.of("name", "Winterausrüstung", "items",
+                        List.of(Map.of("name", "Ofen", "quantity", 1, "shared", true),
+                                Map.of("name", "Mütze", "quantity", 1, "shared", false))))
+                .post("/packing/templates").then().statusCode(200).extract().path("id");
+        Number kitchen = given().contentType(ContentType.JSON).body(Map.of("name", "Küchenkiste", "items",
+                        List.of(Map.of("name", "Topf", "quantity", 2, "shared", true))))
+                .post("/packing/assemblies").then().statusCode(200).extract().path("id");
+
+        Long event = event("Pfingstlager");
+        String path = "/packing/events/" + event;
+        given().contentType(ContentType.JSON).body(Map.of("templateId", winter)).post(path).then().statusCode(200);
+        var both = given().contentType(ContentType.JSON).body(Map.of("templateId", kitchen)).post(path)
+                .then().statusCode(200)
+                .body("standardName", is("Pfingstlager")).body("standardItems.size()", is(1))
+                .body("lists.name", is(List.of("Winterausrüstung", "Küchenkiste")))
+                .body("lists.assembly", is(List.of(false, true)))
+                .body("canAttach", is(true)).extract();
+        // Neither the standard list nor a list already attached can be added again.
+        given().contentType(ContentType.JSON).body(Map.of("templateId", standard)).post(path).then().statusCode(409);
+        given().contentType(ContentType.JSON).body(Map.of("templateId", winter)).post(path).then().statusCode(409);
+        given().contentType(ContentType.JSON).body(Map.of("templateId", 999999)).post(path).then().statusCode(404);
+
+        // Pledges and ticks work on every attached list.
+        long stove = ((Number) both.path("lists[0].items.find { it.name == 'Ofen' }.id")).longValue();
+        long pot = ((Number) both.path("lists[1].items[0].id")).longValue();
+        given().contentType(ContentType.JSON).body(Map.of("quantity", 1, "packedQuantity", 1))
+                .put(path + "/items/" + stove).then().statusCode(200);
+        given().contentType(ContentType.JSON).body(Map.of("quantity", 2, "packedQuantity", 1))
+                .put(path + "/items/" + pot).then().statusCode(200)
+                .body("lists[1].items[0].contributions[0].packedQuantity", is(1));
+        given().queryParam("year", EVENT_YEAR).get("/event").then().statusCode(200)
+                .body("find { it.id == " + event + " }.packingProgress.sharedRequired", is(4))
+                .body("find { it.id == " + event + " }.packingProgress.sharedPacked", is(2));
+
+        // A list belongs to one event: another event cannot edit, remove or tick it.
+        Long other = event("Herbstfahrt");
+        long winterCopy = ((Number) both.path("lists[0].id")).longValue();
+        given().delete("/packing/events/" + other + "/lists/" + winterCopy).then().statusCode(404);
+        given().contentType(ContentType.JSON).body(Map.of("quantity", 1, "packedQuantity", 1))
+                .put("/packing/events/" + other + "/items/" + stove).then().statusCode(404);
+        // Renaming one copy to the name of another is refused.
+        given().contentType(ContentType.JSON).body(Map.of("name", "küchenkiste", "items",
+                        List.of(Map.of("name", "Ofen", "quantity", 1, "shared", true))))
+                .put(path + "/lists/" + winterCopy).then().statusCode(409);
+
+        // Removing one list keeps the other with its pledges.
+        given().delete(path + "/lists/" + winterCopy).then().statusCode(200)
+                .body("lists.name", is(List.of("Küchenkiste")))
+                .body("lists[0].items[0].contributions.size()", is(1));
+        given().delete("/event/" + event).then().statusCode(200);
+        given().delete("/event/" + other).then().statusCode(200);
+        given().delete("/packing/templates/" + standard).then().statusCode(204);
+        given().delete("/packing/templates/" + winter).then().statusCode(204);
+        given().delete("/packing/assemblies/" + kitchen).then().statusCode(204);
     }
 
     @Test
@@ -401,8 +470,8 @@ class PackingResourceTest {
         given().contentType(ContentType.JSON).body(Map.of("quantity", 1, "packedQuantity", 1))
                 .put("/packing/events/" + event + "/items/1").then().statusCode(403);
         given().contentType(ContentType.JSON).body(Map.of("name", "X", "items", List.of()))
-                .put("/packing/events/" + event).then().statusCode(403);
-        given().delete("/packing/events/" + event).then().statusCode(403);
+                .put("/packing/events/" + event + "/lists/1").then().statusCode(403);
+        given().delete("/packing/events/" + event + "/lists/1").then().statusCode(403);
         given().contentType(ContentType.JSON).body(Map.of("name", "Bier"))
                 .post("/packing/events/" + event + "/offers").then().statusCode(403);
         given().queryParam("year", EVENT_YEAR).get("/event").then().statusCode(200)

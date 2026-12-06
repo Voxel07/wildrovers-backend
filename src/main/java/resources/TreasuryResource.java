@@ -21,6 +21,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
 import model.TreasuryEntry;
+import model.TreasuryReceipt;
 import model.User;
 import model.Users.Roles;
 import orm.TreasuryOrm;
@@ -52,6 +53,16 @@ public class TreasuryResource {
 
     @Inject
     orm.Forum.ForumTopicOrm forumTopicOrm;
+
+    @Inject
+    tools.TreasuryReceiptStore receiptStore;
+
+    @Inject
+    tools.ImageDecodeGate decodeGate;
+
+    /** Receipts per booking. A booking is usually one purchase; a few pages or photos are plenty. */
+    static final int MAX_RECEIPTS = 10;
+    static final long MAX_RECEIPT_BYTES = 10L * 1024L * 1024L;
 
     /** Answer of GET /treasury/topic: where the Teamkasse topic is, if there is one. */
     @io.quarkus.runtime.annotations.RegisterForReflection
@@ -262,11 +273,138 @@ public class TreasuryResource {
                         + (existing.isFeeMarked() ? " Beitrag " + existing.getFeeYear() : "") + " (gebucht von "
                         + existing.getRecordedByName() + ")");
         try {
+            List<String> files = treasuryOrm.receiptFiles(id);
             treasuryOrm.delete(id);
+            files.forEach(receiptStore::delete);
             return Response.noContent().build();
         } catch (Exception e) {
             Telemetry.error("Deleting treasury entry failed", e);
             return Response.status(500).entity("Fehler beim Löschen der Buchung").build();
+        }
+    }
+
+    /** Multipart body of POST /treasury/{id}/receipts. */
+    public static class ReceiptForm {
+        @org.jboss.resteasy.reactive.RestForm("file")
+        public org.jboss.resteasy.reactive.multipart.FileUpload file;
+    }
+
+    /**
+     * Attaches a receipt (Beleg) to a booking: one image per request (JPEG, PNG, GIF or BMP, at
+     * most 10 MB). It is stored upright and scaled down to a long edge of 2560 px.
+     */
+    @POST
+    @Path("/{id}/receipts")
+    @RolesAllowed({ Roles.ALDERMEN, Roles.ADMIN })
+    @Consumes(MediaType.MULTIPART_FORM_DATA)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response addReceipt(@PathParam("id") Long id, @jakarta.ws.rs.BeanParam ReceiptForm form) {
+        Telemetry.attr("treasury.id", id);
+        User user = userPrincipalResolver.resolveUser();
+        if (user == null) {
+            return Response.status(401).entity("Nicht eingeloggt").build();
+        }
+        if (form == null || form.file == null) {
+            return Response.status(400).entity("Kein Bild übermittelt.").build();
+        }
+        if (form.file.size() > MAX_RECEIPT_BYTES) {
+            return Response.status(400).entity("Das Bild ist zu groß (höchstens 10 MB).").build();
+        }
+        if (treasuryOrm.find(id) == null) {
+            return Response.status(404).entity("Buchung nicht gefunden").build();
+        }
+        if (treasuryOrm.receiptCount(id) >= MAX_RECEIPTS) {
+            return Response.status(409).entity("Eine Buchung kann höchstens " + MAX_RECEIPTS + " Belege haben.").build();
+        }
+
+        String originalName = form.file.fileName();
+        String extension = originalName != null && originalName.contains(".")
+                ? originalName.substring(originalName.lastIndexOf('.') + 1) : null;
+        tools.TreasuryReceiptStore.Stored stored;
+        try {
+            stored = decodeGate.call(() -> receiptStore.save(form.file.uploadedFile().toFile(), extension));
+        } catch (jakarta.ws.rs.WebApplicationException e) {
+            return e.getResponse();
+        } catch (Exception e) {
+            Telemetry.error("Storing treasury receipt failed", e);
+            return Response.status(500).entity("Fehler beim Speichern des Belegs").build();
+        }
+        if (stored == null) {
+            return Response.status(400).entity("Das Bild konnte nicht gelesen werden. Bitte ein Foto als JPEG oder PNG mit höchstens 40 Megapixeln hochladen.").build();
+        }
+
+        TreasuryReceipt receipt = new TreasuryReceipt();
+        receipt.setFileName(stored.fileName());
+        receipt.setWidth(stored.width());
+        receipt.setHeight(stored.height());
+        receipt.setUploadedById(user.getId());
+        receipt.setUploadedByName(user.getUserName());
+        receipt.setCreatedAt(System.currentTimeMillis());
+        try {
+            TreasuryReceipt saved = treasuryOrm.addReceipt(id, receipt, MAX_RECEIPTS);
+            if (saved == null) {
+                receiptStore.delete(stored.fileName());
+                return Response.status(404).entity("Buchung nicht gefunden").build();
+            }
+            AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "TreasuryReceipt", saved.getId(),
+                    "Beleg zu Buchung " + id);
+            return Response.status(201).entity(saved.info()).build();
+        } catch (IllegalStateException e) {
+            receiptStore.delete(stored.fileName());
+            return Response.status(409).entity("Eine Buchung kann höchstens " + MAX_RECEIPTS + " Belege haben.").build();
+        } catch (Exception e) {
+            receiptStore.delete(stored.fileName());
+            Telemetry.error("Saving treasury receipt failed", e);
+            return Response.status(500).entity("Fehler beim Speichern des Belegs").build();
+        }
+    }
+
+    /** The receipt image. Team members can see it like the rest of the ledger. */
+    @GET
+    @Path("/receipts/{receiptId}")
+    @RolesAllowed({ Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
+    @Produces({ "image/jpeg", "image/png" })
+    public Response getReceipt(@PathParam("receiptId") Long receiptId) {
+        Telemetry.attr("treasury.receipt.id", receiptId);
+        TreasuryReceipt receipt = treasuryOrm.findReceipt(receiptId);
+        java.nio.file.Path path = receipt == null ? null : receiptStore.path(receipt.getFileName());
+        if (path == null || !java.nio.file.Files.isRegularFile(path)) {
+            return Response.status(404).type(MediaType.TEXT_PLAIN).entity("Beleg nicht gefunden").build();
+        }
+        // A receipt never changes: a new upload gets a new id.
+        return Response.ok(path.toFile(), receipt.getMediaType())
+                .header("Cache-Control", "private, max-age=86400, immutable")
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Disposition", "inline; filename=\"beleg-" + receiptId
+                        + (receipt.getMediaType().equals("image/png") ? ".png" : ".jpg") + "\"")
+                .build();
+    }
+
+    @DELETE
+    @Path("/receipts/{receiptId}")
+    @RolesAllowed({ Roles.ALDERMEN, Roles.ADMIN })
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response deleteReceipt(@PathParam("receiptId") Long receiptId) {
+        Telemetry.attr("treasury.receipt.id", receiptId);
+        User user = userPrincipalResolver.resolveUser();
+        if (user == null) {
+            return Response.status(401).entity("Nicht eingeloggt").build();
+        }
+        TreasuryReceipt receipt = treasuryOrm.findReceipt(receiptId);
+        if (receipt == null) {
+            return Response.status(404).entity("Beleg nicht gefunden").build();
+        }
+        String fileName = receipt.getFileName();
+        Long entryId = receipt.getEntry().getId();
+        try {
+            treasuryOrm.deleteReceipt(receiptId);
+            receiptStore.delete(fileName);
+            AuditLogger.crud(user.getUserName(), user.getId(), "DELETE", "TreasuryReceipt", receiptId,
+                    "Beleg von Buchung " + entryId + " (hochgeladen von " + receipt.getUploadedByName() + ")");
+            return Response.noContent().build();
+        } catch (Exception e) {
+            Telemetry.error("Deleting treasury receipt failed", e);
+            return Response.status(500).entity("Fehler beim Löschen des Belegs").build();
         }
     }
 
