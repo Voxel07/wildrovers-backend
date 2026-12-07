@@ -37,6 +37,9 @@ class FeeResourceTest {
     private static final long FRESHMAN = 652;
     private static final long VISITOR = 653;
     private static final long FORMER = 654;
+    private static final long SECOND = 655;
+    /** Promoted from Frischling to Mitglied on 2010-06-01: 2010 is free, 2011 is due. */
+    private static final long NEWBIE = 656;
 
     @Inject EntityManager em;
     @Inject FeeOrm fees;
@@ -51,6 +54,9 @@ class FeeResourceTest {
         addUser(FRESHMAN, "feeFreshman", "Frischling", true);
         addUser(VISITOR, "feeVisitor", "Besucher", true);
         addUser(FORMER, "feeFormer", "Mitglied", false);
+        addUser(SECOND, "feeSecond", "Mitglied", true);
+        addUser(NEWBIE, "feeNewbie", "Mitglied", true);
+        em.createNativeQuery("UPDATE \"USER\" SET memberSince = DATE '2010-06-01' WHERE id = " + NEWBIE).executeUpdate();
         em.createNativeQuery("""
                 INSERT INTO "FORUM_CATEGORY" (id,category,creationDate,topicCount,position,visibility,user_id)
                 VALUES (650,'Verein',0,1,65,'Besucher',650)
@@ -65,8 +71,8 @@ class FeeResourceTest {
     @org.junit.jupiter.api.AfterEach
     @Transactional
     void cleanup() {
-        em.createNativeQuery("DELETE FROM YEARLY_FEE WHERE user_id BETWEEN 650 AND 654").executeUpdate();
-        em.createNativeQuery("DELETE FROM FEE_CLAIM WHERE user_id BETWEEN 650 AND 654").executeUpdate();
+        em.createNativeQuery("DELETE FROM YEARLY_FEE WHERE user_id BETWEEN 650 AND 656").executeUpdate();
+        em.createNativeQuery("DELETE FROM FEE_CLAIM WHERE user_id BETWEEN 650 AND 656").executeUpdate();
     }
 
     private void addUser(long id, String name, String role, boolean active) {
@@ -110,7 +116,8 @@ class FeeResourceTest {
         Number roundId = given().get(view).then().statusCode(200)
                 .header("Cache-Control", is("private, no-store"))
                 .body("canManage", is(true)).body("amount", is(30.0f))
-                .body("members.userName", hasItems("feeBoard", "feeMember", "feeFreshman"))
+                .body("members.userName", hasItems("feeBoard", "feeMember", "feeSecond"))
+                .body("members.find { it.userName == 'feeFreshman' }", nullValue())
                 .body("members.find { it.userName == 'feeVisitor' }", nullValue())
                 .body("members.find { it.userName == 'feeFormer' }", nullValue())
                 .body("members.find { it.userName == 'feeMember' }.status", is("OPEN"))
@@ -145,29 +152,29 @@ class FeeResourceTest {
                 () -> fees.claim(round, user(MEMBER), "BANK", paidOn, null)).getResponse().getStatus());
 
         // Rejecting keeps the report with the reason; the member can report again.
-        fees.claim(round, user(FRESHMAN), "BANK", LocalDate.now(), null);
+        fees.claim(round, user(SECOND), "BANK", LocalDate.now(), null);
         given().contentType(ContentType.JSON).body(Map.of("reason", ""))
-                .post("/fees/rounds/" + round + "/members/" + FRESHMAN + "/reject").then().statusCode(400);
+                .post("/fees/rounds/" + round + "/members/" + SECOND + "/reject").then().statusCode(400);
         given().contentType(ContentType.JSON).body(Map.of("reason", "Nicht auf dem Konto"))
-                .post("/fees/rounds/" + round + "/members/" + FRESHMAN + "/reject").then().statusCode(200)
-                .body("members.find { it.userName == 'feeFreshman' }.status", is("REJECTED"))
-                .body("members.find { it.userName == 'feeFreshman' }.rejectReason", is("Nicht auf dem Konto"));
-        assertFalse(treasury.feePaid(FRESHMAN, year));
+                .post("/fees/rounds/" + round + "/members/" + SECOND + "/reject").then().statusCode(200)
+                .body("members.find { it.userName == 'feeSecond' }.status", is("REJECTED"))
+                .body("members.find { it.userName == 'feeSecond' }.rejectReason", is("Nicht auf dem Konto"));
+        assertFalse(treasury.feePaid(SECOND, year));
 
         // The board marks a payment directly, without a report, with its own amount.
         given().contentType(ContentType.JSON).body(Map.of("amount", 15, "account", "BANK", "date", LocalDate.now().toString()))
-                .post("/fees/rounds/" + round + "/members/" + FRESHMAN + "/approve").then().statusCode(200)
-                .body("members.find { it.userName == 'feeFreshman' }.status", is("PAID"))
+                .post("/fees/rounds/" + round + "/members/" + SECOND + "/approve").then().statusCode(200)
+                .body("members.find { it.userName == 'feeSecond' }.status", is("PAID"))
                 .body("paid", is(2));
         given().contentType(ContentType.JSON).body(Map.of("amount", 25))
                 .put("/fees/rounds/" + round).then().statusCode(200).body("amount", is(25.0f));
 
         // Deleting the booking in the Teamkasse takes the mark away again.
         Number booking = given().get("/treasury").then().statusCode(200)
-                .extract().path("entries.find { it.partyUserId == " + FRESHMAN + " && it.feeYear == " + year + " }.id");
+                .extract().path("entries.find { it.partyUserId == " + SECOND + " && it.feeYear == " + year + " }.id");
         given().delete("/treasury/" + booking).then().statusCode(204);
         given().get(view).then().statusCode(200)
-                .body("members.find { it.userName == 'feeFreshman' }.status", is("OPEN"));
+                .body("members.find { it.userName == 'feeSecond' }.status", is("OPEN"));
 
         // A deleted post leaves the year and its payments; the year can get a new post.
         given().contentType(ContentType.JSON).body(Map.of("id", postId)).delete("/forum/post").then()
@@ -184,7 +191,7 @@ class FeeResourceTest {
     void membersReportTheirOwnPaymentButCannotApprove() {
         FeeRound round = round(2001);
         String base = "/fees/rounds/" + round.getId();
-        fees.claim(round.getId(), user(FRESHMAN), "BANK", LocalDate.of(2001, 2, 1), "bar beim Treffen");
+        fees.claim(round.getId(), user(SECOND), "BANK", LocalDate.of(2001, 2, 1), "bar beim Treffen");
 
         given().contentType(ContentType.JSON).body(Map.of("account", "BANK", "paidOn", LocalDate.now().plusDays(1).toString()))
                 .post(base + "/claim").then().statusCode(400);
@@ -195,15 +202,15 @@ class FeeResourceTest {
                 .body("canManage", is(false))
                 .body("mine.status", is("PENDING")).body("mine.note", is("Überweisung"))
                 // Other members' report details stay with the board.
-                .body("members.find { it.userName == 'feeFreshman' }.status", is("PENDING"))
-                .body("members.find { it.userName == 'feeFreshman' }.note", nullValue())
-                .body("members.find { it.userName == 'feeFreshman' }.account", nullValue());
+                .body("members.find { it.userName == 'feeSecond' }.status", is("PENDING"))
+                .body("members.find { it.userName == 'feeSecond' }.note", nullValue())
+                .body("members.find { it.userName == 'feeSecond' }.account", nullValue());
         assertFalse(treasury.feePaid(MEMBER, 2001));
 
         given().contentType(ContentType.JSON).body("{}")
                 .post(base + "/members/" + MEMBER + "/approve").then().statusCode(403);
         given().contentType(ContentType.JSON).body(Map.of("reason", "x"))
-                .post(base + "/members/" + FRESHMAN + "/reject").then().statusCode(403);
+                .post(base + "/members/" + SECOND + "/reject").then().statusCode(403);
         given().contentType(ContentType.JSON).body(Map.of("year", 2026, "amount", 30))
                 .post("/fees/rounds").then().statusCode(403);
         given().get("/fees/topic").then().statusCode(403);
@@ -211,6 +218,62 @@ class FeeResourceTest {
         given().delete(base + "/claim").then().statusCode(200).body("mine.status", is("OPEN"));
         given().delete(base + "/claim").then().statusCode(404);
         given().get("/fees/for-post/999999").then().statusCode(204);
+    }
+
+    @Test
+    @TestSecurity(user = "feeFreshman", roles = "Frischling")
+    void freshmenAndNewMembersDoNotOweTheFee() {
+        // 2010: the year feeNewbie became a member is free; Frischlinge never pay.
+        FeeRound joined = round(2010);
+        given().get("/fees/for-post/" + joined.getForumPostId()).then().statusCode(200)
+                .body("members.userName", hasItems("feeBoard", "feeMember", "feeSecond"))
+                .body("members.find { it.userName == 'feeFreshman' }", nullValue())
+                .body("members.find { it.userName == 'feeNewbie' }", nullValue())
+                .body("mine", nullValue())
+                .body("exempt", containsString("Frischling"));
+        given().contentType(ContentType.JSON).body(Map.of("account", "BANK", "paidOn", "2010-03-01"))
+                .post("/fees/rounds/" + joined.getId() + "/claim").then().statusCode(409)
+                .body(containsString("Frischling"));
+        assertEquals(409, assertThrows(jakarta.ws.rs.WebApplicationException.class,
+                () -> fees.claim(joined.getId(), user(NEWBIE), "BANK", LocalDate.of(2010, 7, 1), null))
+                .getResponse().getStatus());
+        FeeOrm.RoundView newbieView = fees.view(joined, user(NEWBIE));
+        assertNull(newbieView.mine());
+        assertTrue(newbieView.exempt().contains("2011"), newbieView.exempt());
+
+        // 2011: the first year feeNewbie pays.
+        FeeRound next = round(2011);
+        given().get("/fees/for-post/" + next.getForumPostId()).then().statusCode(200)
+                .body("members.find { it.userName == 'feeNewbie' }.status", is("OPEN"))
+                .body("members.find { it.userName == 'feeFreshman' }", nullValue());
+        fees.claim(next.getId(), user(NEWBIE), "BANK", LocalDate.of(2011, 2, 1), null);
+        assertNull(fees.view(next, user(NEWBIE)).exempt());
+    }
+
+    @Test
+    void promotionToMemberMakesTheRunningYearFree() {
+        int year = LocalDate.now().getYear();
+        User u = new User();
+        u.setRole("Frischling");
+        assertNull(u.getMemberSince());
+        assertFalse(u.owesFee(year));
+        u.setRole("Mitglied");
+        assertEquals(LocalDate.now(), u.getMemberSince());
+        assertFalse(u.owesFee(year));
+        assertTrue(u.owesFee(year + 1));
+        // Moving on to Vorstand keeps the date.
+        u.setMemberSince(LocalDate.of(2020, 1, 1));
+        u.setRole("Vorstand");
+        assertEquals(LocalDate.of(2020, 1, 1), u.getMemberSince());
+        assertTrue(u.owesFee(year));
+
+        // Accounts created as members (or members from before the date was kept) owe every year.
+        User old = new User();
+        old.setRole("Mitglied");
+        assertNull(old.getMemberSince());
+        assertTrue(old.owesFee(year));
+        old.setRole("Besucher");
+        assertFalse(old.owesFee(year));
     }
 
     @Test

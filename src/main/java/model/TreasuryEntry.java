@@ -87,6 +87,14 @@ public class TreasuryEntry {
     @Column(name = "created_at", nullable = false)
     private Long createdAt;
 
+    /** When the booking was last edited (epoch ms); null when it never was. */
+    @Column(name = "updated_at")
+    private Long updatedAt;
+
+    /** Vorstand/Admin who last edited it, as a copy of the name. */
+    @Column(name = "updated_by_name", length = 100)
+    private String updatedByName;
+
     /** Receipts (Belege) of this booking, oldest first; filled by TreasuryOrm when listing. */
     @Transient
     private java.util.List<TreasuryReceipt.Info> receipts = java.util.List.of();
@@ -138,6 +146,12 @@ public class TreasuryEntry {
 
     public Long getCreatedAt() { return createdAt; }
     public void setCreatedAt(Long createdAt) { this.createdAt = createdAt; }
+
+    public Long getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(Long updatedAt) { this.updatedAt = updatedAt; }
+
+    public String getUpdatedByName() { return updatedByName; }
+    public void setUpdatedByName(String updatedByName) { this.updatedByName = updatedByName; }
 
     public java.util.List<TreasuryReceipt.Info> getReceipts() { return receipts; }
     public void setReceipts(java.util.List<TreasuryReceipt.Info> receipts) { this.receipts = receipts; }

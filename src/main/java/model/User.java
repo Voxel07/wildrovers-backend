@@ -93,6 +93,14 @@ public class User {
     @Column(name = "regestrationDate")
     private Long regDate;
 
+    /**
+     * The day the account became Mitglied (or higher) coming from Frischling or Besucher; set by
+     * {@link #setRole}. The yearly fee is first due in the year after (see {@link #owesFee}). Null for
+     * accounts that were members before this was recorded: they owe the fee every year.
+     */
+    @Column(name = "memberSince")
+    private LocalDate memberSince;
+
     // LAZY: an eager inverse one-to-one costs extra SELECTs for every User that is loaded
     // (forum authors, event attendees, poll voters). Quarkus' bytecode enhancement makes it truly lazy.
     @OneToOne(cascade = CascadeType.ALL, mappedBy = "userAddress", fetch = FetchType.LAZY)
@@ -135,6 +143,10 @@ public class User {
 
     @jakarta.persistence.Transient
     private List<Integer> paidYears = new ArrayList<>();
+
+    /** Whether the fee of the current year is due; filled together with hasPaidCurrentYear. */
+    @jakarta.persistence.Transient
+    private Boolean feeDueCurrentYear;
 
     /** New address awaiting confirmation; only filled for the account owner's own profile. */
     @jakarta.persistence.Transient
@@ -294,8 +306,37 @@ public class User {
         return role;
     }
 
+    /**
+     * Changes the role. Moving up from Frischling or Besucher to Mitglied or higher records today as
+     * {@link #memberSince}: the running year is then free and the fee is first due next year.
+     * Hibernate fills the field directly, so loading an account never counts as a change.
+     */
     public void setRole(String role) {
+        if (this.role != null && role != null && !paysFee(this.role) && paysFee(role)) {
+            this.memberSince = LocalDate.now();
+        }
         this.role = role;
+    }
+
+    /** Roles that owe the yearly fee. Frischlinge and Besucher do not pay. */
+    public static final List<String> FEE_ROLES = List.of(
+            model.Users.Roles.MEMBER, model.Users.Roles.ALDERMEN, model.Users.Roles.ADMIN);
+
+    public static boolean paysFee(String role) {
+        return FEE_ROLES.contains(role);
+    }
+
+    /** Whether this account owes the fee of {@code year}: a paying role, and not the year it became a member. */
+    public boolean owesFee(int year) {
+        return paysFee(role) && (memberSince == null || year > memberSince.getYear());
+    }
+
+    public LocalDate getMemberSince() {
+        return memberSince;
+    }
+
+    public void setMemberSince(LocalDate memberSince) {
+        this.memberSince = memberSince;
     }
 
     @JsonbTransient
@@ -549,6 +590,14 @@ public class User {
 
     public void setPaidYears(List<Integer> paidYears) {
         this.paidYears = paidYears;
+    }
+
+    public Boolean getFeeDueCurrentYear() {
+        return feeDueCurrentYear;
+    }
+
+    public void setFeeDueCurrentYear(Boolean feeDueCurrentYear) {
+        this.feeDueCurrentYear = feeDueCurrentYear;
     }
 
     public Boolean getCanCreateCategory() {

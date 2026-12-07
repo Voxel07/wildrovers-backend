@@ -14,6 +14,7 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -30,7 +31,7 @@ import tools.Telemetry;
 
 /**
  * Team cash on two accounts, the bank account and PayPal: money coming in (member fees,
- * donations), going out (investments, expenses) and moved between the accounts. Team members (Frischling and up) can read it; Vorstand and Admin record and
+ * donations), going out (investments, expenses) and moved between the accounts. Team members (Frischling and up) can read it; Vorstand and Admin record, edit and
  * delete bookings. Every booking keeps who entered it.
  */
 @Path("/treasury")
@@ -164,78 +165,18 @@ public class TreasuryResource {
             return Response.status(400).entity("Keine Buchung übergeben.").build();
         }
 
-        String direction = req.direction == null ? "" : req.direction.trim().toUpperCase();
-        boolean transfer = TreasuryEntry.TRANSFER.equals(direction);
-        if (!TreasuryEntry.IN.equals(direction) && !TreasuryEntry.OUT.equals(direction) && !transfer) {
-            return Response.status(400).entity("Bitte Einnahme, Ausgabe oder Umbuchung wählen.").build();
-        }
-        if (req.account == null || !ACCOUNTS.contains(req.account)) {
-            return Response.status(400).entity("Bitte das Konto wählen (Bankkonto oder PayPal).").build();
-        }
-        if (transfer && (req.toAccount == null || !ACCOUNTS.contains(req.toAccount) || req.toAccount.equals(req.account))) {
-            return Response.status(400).entity("Eine Umbuchung braucht zwei verschiedene Konten.").build();
-        }
-        if (req.amount == null || req.amount.signum() <= 0 || req.amount.compareTo(MAX_AMOUNT) > 0) {
-            return Response.status(400).entity("Der Betrag muss größer als 0 und höchstens 1.000.000 € sein.").build();
-        }
-        if (req.amount.stripTrailingZeros().scale() > 2) {
-            return Response.status(400).entity("Der Betrag darf höchstens zwei Nachkommastellen haben.").build();
-        }
-        LocalDate today = LocalDate.now();
-        if (req.date == null || req.date.getYear() < 2000 || req.date.isAfter(today.plusYears(1))) {
-            return Response.status(400).entity("Bitte ein gültiges Datum angeben.").build();
-        }
-        String category = transfer ? TRANSFER_CATEGORY : req.category;
-        if (!transfer && (category == null || !CATEGORIES.contains(category))) {
-            return Response.status(400).entity("Unbekannte Kategorie.").build();
-        }
-        String description = clean(req.description);
-        if (description.isEmpty() || description.length() > DESCRIPTION_MAX) {
-            return Response.status(400).entity("Bitte angeben, wofür das Geld ist (höchstens 255 Zeichen).").build();
-        }
-
-        Long partyUserId = null;
-        String partyName = null;
-        if (transfer) {
-            // Money stays with the team: there is no payer or recipient.
-        } else if (req.partyUserId != null) {
-            User party = treasuryOrm.findUser(req.partyUserId);
-            if (party == null) {
-                return Response.status(400).entity("Das gewählte Mitglied gibt es nicht.").build();
-            }
-            partyUserId = party.getId();
-            partyName = party.getUserName();
-        } else {
-            partyName = clean(req.partyName);
-            if (partyName.isEmpty() || partyName.length() > NAME_MAX) {
-                String who = TreasuryEntry.IN.equals(direction) ? "von wem das Geld kam" : "wer das Geld bekommen hat";
-                return Response.status(400).entity("Bitte angeben, " + who + " (höchstens 100 Zeichen).").build();
-            }
-        }
-
-        // A member fee paid by a member marks that member's yearly fee for this year as paid.
-        Integer feeYear = null;
-        if (TreasuryEntry.IN.equals(direction) && "MEMBER_FEE".equals(category)) {
-            feeYear = req.feeYear != null ? req.feeYear : req.date.getYear();
-            if (feeYear < 2000 || feeYear > today.getYear() + 2) {
-                return Response.status(400).entity("Bitte ein gültiges Beitragsjahr angeben.").build();
-            }
-        }
-
         TreasuryEntry entry = new TreasuryEntry();
-        entry.setDirection(direction);
-        entry.setAccount(req.account);
-        entry.setToAccount(transfer ? req.toAccount : null);
-        entry.setAmount(req.amount.setScale(2));
-        entry.setDate(req.date);
-        entry.setCategory(category);
-        entry.setFeeYear(feeYear);
-        entry.setDescription(description);
-        entry.setPartyUserId(partyUserId);
-        entry.setPartyName(partyName);
+        Response invalid = fill(entry, req);
+        if (invalid != null) {
+            return invalid;
+        }
         entry.setRecordedById(user.getId());
         entry.setRecordedByName(user.getUserName());
         entry.setCreatedAt(System.currentTimeMillis());
+        String direction = entry.getDirection();
+        boolean transfer = TreasuryEntry.TRANSFER.equals(direction);
+        String partyName = entry.getPartyName();
+        Integer feeYear = entry.getFeeYear();
 
         try {
             TreasuryEntry created = treasuryOrm.create(entry);
@@ -248,6 +189,59 @@ public class TreasuryResource {
             Telemetry.error("Creating treasury entry failed", e);
             return Response.status(500).entity("Fehler beim Speichern der Buchung").build();
         }
+    }
+
+    /**
+     * Changes a booking. Who entered it and its receipts stay; the booking keeps who changed it
+     * last. A changed member fee moves the paid mark (see TreasuryOrm#update).
+     */
+    @PUT
+    @Path("/{id}")
+    @RolesAllowed({ Roles.ALDERMEN, Roles.ADMIN })
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response updateEntry(@PathParam("id") Long id, EntryRequest req) {
+        Telemetry.attr("treasury.id", id);
+        User user = userPrincipalResolver.resolveUser();
+        if (user == null) {
+            return Response.status(401).entity("Nicht eingeloggt").build();
+        }
+        if (req == null) {
+            return Response.status(400).entity("Keine Buchung übergeben.").build();
+        }
+        TreasuryEntry existing = treasuryOrm.find(id);
+        if (existing == null) {
+            return Response.status(404).entity("Buchung nicht gefunden").build();
+        }
+        // Read before the change: the audit log keeps the old values.
+        String before = summary(existing);
+        TreasuryEntry changes = new TreasuryEntry();
+        Response invalid = fill(changes, req);
+        if (invalid != null) {
+            return invalid;
+        }
+        try {
+            TreasuryEntry updated = treasuryOrm.update(id, changes, user.getUserName());
+            if (updated == null) {
+                return Response.status(404).entity("Buchung nicht gefunden").build();
+            }
+            AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "TreasuryEntry", id,
+                    before + " => " + summary(updated));
+            return Response.ok(updated).build();
+        } catch (Exception e) {
+            Telemetry.error("Updating treasury entry failed", e);
+            return Response.status(500).entity("Fehler beim Speichern der Buchung").build();
+        }
+    }
+
+    /** One line for the audit log. */
+    private static String summary(TreasuryEntry e) {
+        return e.getDirection() + " " + e.getAmount() + " " + e.getAccount()
+                + (e.getToAccount() != null ? " -> " + e.getToAccount() : "") + " "
+                + e.getCategory() + " " + e.getDate() + " "
+                + (e.getPartyName() != null ? e.getPartyName() : "")
+                + (e.getFeeYear() != null ? " Beitrag " + e.getFeeYear() + (e.isFeeMarked() ? " (markiert)" : "") : "")
+                + " \"" + e.getDescription() + "\"";
     }
 
     @DELETE
@@ -406,6 +400,83 @@ public class TreasuryResource {
             Telemetry.error("Deleting treasury receipt failed", e);
             return Response.status(500).entity("Fehler beim Löschen des Belegs").build();
         }
+    }
+
+    /**
+     * Checks a booking from the form (POST and PUT) and copies it into {@code entry}.
+     *
+     * @return null when it is valid, otherwise the 400 answer
+     */
+    private Response fill(TreasuryEntry entry, EntryRequest req) {
+        String direction = req.direction == null ? "" : req.direction.trim().toUpperCase();
+        boolean transfer = TreasuryEntry.TRANSFER.equals(direction);
+        if (!TreasuryEntry.IN.equals(direction) && !TreasuryEntry.OUT.equals(direction) && !transfer) {
+            return Response.status(400).entity("Bitte Einnahme, Ausgabe oder Umbuchung wählen.").build();
+        }
+        if (req.account == null || !ACCOUNTS.contains(req.account)) {
+            return Response.status(400).entity("Bitte das Konto wählen (Bankkonto oder PayPal).").build();
+        }
+        if (transfer && (req.toAccount == null || !ACCOUNTS.contains(req.toAccount) || req.toAccount.equals(req.account))) {
+            return Response.status(400).entity("Eine Umbuchung braucht zwei verschiedene Konten.").build();
+        }
+        if (req.amount == null || req.amount.signum() <= 0 || req.amount.compareTo(MAX_AMOUNT) > 0) {
+            return Response.status(400).entity("Der Betrag muss größer als 0 und höchstens 1.000.000 € sein.").build();
+        }
+        if (req.amount.stripTrailingZeros().scale() > 2) {
+            return Response.status(400).entity("Der Betrag darf höchstens zwei Nachkommastellen haben.").build();
+        }
+        LocalDate today = LocalDate.now();
+        if (req.date == null || req.date.getYear() < 2000 || req.date.isAfter(today.plusYears(1))) {
+            return Response.status(400).entity("Bitte ein gültiges Datum angeben.").build();
+        }
+        String category = transfer ? TRANSFER_CATEGORY : req.category;
+        if (!transfer && (category == null || !CATEGORIES.contains(category))) {
+            return Response.status(400).entity("Unbekannte Kategorie.").build();
+        }
+        String description = clean(req.description);
+        if (description.isEmpty() || description.length() > DESCRIPTION_MAX) {
+            return Response.status(400).entity("Bitte angeben, wofür das Geld ist (höchstens 255 Zeichen).").build();
+        }
+
+        Long partyUserId = null;
+        String partyName = null;
+        if (transfer) {
+            // Money stays with the team: there is no payer or recipient.
+        } else if (req.partyUserId != null) {
+            User party = treasuryOrm.findUser(req.partyUserId);
+            if (party == null) {
+                return Response.status(400).entity("Das gewählte Mitglied gibt es nicht.").build();
+            }
+            partyUserId = party.getId();
+            partyName = party.getUserName();
+        } else {
+            partyName = clean(req.partyName);
+            if (partyName.isEmpty() || partyName.length() > NAME_MAX) {
+                String who = TreasuryEntry.IN.equals(direction) ? "von wem das Geld kam" : "wer das Geld bekommen hat";
+                return Response.status(400).entity("Bitte angeben, " + who + " (höchstens 100 Zeichen).").build();
+            }
+        }
+
+        // A member fee paid by a member marks that member's yearly fee for this year as paid.
+        Integer feeYear = null;
+        if (TreasuryEntry.IN.equals(direction) && "MEMBER_FEE".equals(category)) {
+            feeYear = req.feeYear != null ? req.feeYear : req.date.getYear();
+            if (feeYear < 2000 || feeYear > today.getYear() + 2) {
+                return Response.status(400).entity("Bitte ein gültiges Beitragsjahr angeben.").build();
+            }
+        }
+
+        entry.setDirection(direction);
+        entry.setAccount(req.account);
+        entry.setToAccount(transfer ? req.toAccount : null);
+        entry.setAmount(req.amount.setScale(2));
+        entry.setDate(req.date);
+        entry.setCategory(category);
+        entry.setFeeYear(feeYear);
+        entry.setDescription(description);
+        entry.setPartyUserId(partyUserId);
+        entry.setPartyName(partyName);
+        return null;
     }
 
     /** Trims and drops control characters. The frontend renders these fields as text. */

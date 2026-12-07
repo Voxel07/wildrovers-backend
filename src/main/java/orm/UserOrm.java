@@ -276,14 +276,14 @@ public class UserOrm {
         }
     }
 
-    /** Fills hasPaidCurrentYear and paidYears for an account loaded without them (e.g. via findById). */
+    /** Fills hasPaidCurrentYear, feeDueCurrentYear and paidYears for an account loaded without them (e.g. via findById). */
     @WithSpan
     public void populateYearlyFees(User user) {
         if (user != null) populateYearlyFees(List.of(user));
     }
 
     /**
-     * Populates transient fields hasPaidCurrentYear and paidYears on each user.
+     * Populates transient fields hasPaidCurrentYear, feeDueCurrentYear and paidYears on each user.
      */
     private void populateYearlyFees(List<User> users) {
         if (users == null || users.isEmpty()) {
@@ -308,6 +308,7 @@ public class UserOrm {
                 java.util.List<Integer> years = feesByUser.getOrDefault(u.getId(), java.util.Collections.emptyList());
                 u.setPaidYears(years);
                 u.setHasPaidCurrentYear(years.contains(currentYear));
+                u.setFeeDueCurrentYear(u.owesFee(currentYear));
             }
         } catch (Exception e) {
             Telemetry.warn("Failed to populate yearly fees", e);

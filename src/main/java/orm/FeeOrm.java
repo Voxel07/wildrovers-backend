@@ -34,8 +34,11 @@ import model.Users.Roles;
 @ApplicationScoped
 public class FeeOrm {
 
-    /** Roles that owe the fee and appear on the list. Visitors are not members. */
-    static final List<String> MEMBER_ROLES = List.of(Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN);
+    /**
+     * Roles that owe the fee and appear on the list: Mitglied and up. Frischlinge and Besucher do
+     * not pay, and neither does a new member in the year they became one (see User#owesFee).
+     */
+    static final List<String> MEMBER_ROLES = User.FEE_ROLES;
 
     public static final String PAID = "PAID";
     public static final String OPEN = "OPEN";
@@ -58,10 +61,13 @@ public class FeeOrm {
             Long paidAt, String markedByName, Long claimedAt, LocalDate paidOn, String account, String note,
             String rejectReason, String decidedByName) { }
 
-    /** Answer of GET /fees/for-post/{postId}. */
+    /**
+     * Answer of GET /fees/for-post/{postId}. {@code exempt} tells a viewer who is not on the list
+     * why they do not pay this year (null when they are on it).
+     */
     @io.quarkus.runtime.annotations.RegisterForReflection
     public record RoundView(Long id, int year, BigDecimal amount, Long postId, boolean canManage,
-            int paid, int pending, int total, MemberFee mine, List<MemberFee> members) { }
+            int paid, int pending, int total, MemberFee mine, String exempt, List<MemberFee> members) { }
 
     @WithSpan
     public FeeRound findRound(Long id) {
@@ -168,10 +174,12 @@ public class FeeOrm {
                 .setParameter("year", year).getResultList()
                 .forEach(c -> claims.put(c.getUser().getId(), c));
 
-        // Current members, plus anyone who paid or reported for this year (former members stay listed).
+        // Current members who owe this year's fee, plus anyone who paid or reported for it
+        // (former members stay listed).
         Map<Long, User> people = new LinkedHashMap<>();
         em.createQuery("SELECT u FROM User u WHERE u.isActive = true AND u.role IN :roles", User.class)
-                .setParameter("roles", MEMBER_ROLES).getResultList()
+                .setParameter("roles", MEMBER_ROLES).getResultList().stream()
+                .filter(u -> u.owesFee(year))
                 .forEach(u -> people.put(u.getId(), u));
         fees.values().forEach(yf -> people.putIfAbsent(yf.getUser().getId(), yf.getUser()));
         claims.values().forEach(c -> people.putIfAbsent(c.getUser().getId(), c.getUser()));
@@ -202,7 +210,20 @@ public class FeeOrm {
         int pending = (int) members.stream().filter(m -> FeeClaim.PENDING.equals(m.status())).count();
         MemberFee mine = members.stream().filter(MemberFee::me).findFirst().orElse(null);
         return new RoundView(round.getId(), year, round.getAmount(), round.getForumPostId(), board,
-                paid, pending, members.size(), mine, members);
+                paid, pending, members.size(), mine, mine == null ? exemptReason(viewer, year) : null, members);
+    }
+
+    /** Why {@code user} does not owe the fee of {@code year}, or null when they do. */
+    static String exemptReason(User user, int year) {
+        if (user.owesFee(year)) return null;
+        if (!User.paysFee(user.getRole())) {
+            return Roles.FRESHMAN.equals(user.getRole())
+                    ? "Als Frischling zahlst du keinen Mitgliedsbeitrag. Er wird erst im Jahr nach deiner Aufnahme als Mitglied fällig."
+                    : "Den Mitgliedsbeitrag zahlen nur Mitglieder.";
+        }
+        int first = user.getMemberSince().getYear() + 1;
+        return "Du bist seit " + user.getMemberSince().format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+                + " Mitglied. Das Jahr deiner Aufnahme ist beitragsfrei, dein erster Beitrag ist " + first + " fällig.";
     }
 
     /** The member reports that they paid. Replaces an earlier (e.g. rejected) report. */
@@ -214,6 +235,8 @@ public class FeeOrm {
         if (treasuryOrm.feePaid(user.getId(), round.getFeeYear())) {
             throw error(409, "Dein Beitrag für " + round.getFeeYear() + " ist schon als bezahlt markiert.");
         }
+        String exempt = exemptReason(user, round.getFeeYear());
+        if (exempt != null) throw error(409, exempt);
         FeeClaim claim = claimOf(round.getFeeYear(), user.getId());
         if (claim == null) {
             claim = new FeeClaim();

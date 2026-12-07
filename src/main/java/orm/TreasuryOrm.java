@@ -106,18 +106,90 @@ public class TreasuryOrm {
     @CacheInvalidateAll(cacheName = "team-members")
     @WithSpan
     public TreasuryEntry create(TreasuryEntry entry) {
-        if (isMemberFee(entry) && !feePaid(entry.getPartyUserId(), entry.getFeeYear())) {
-            User member = em.find(User.class, entry.getPartyUserId());
-            if (member != null) {
-                YearlyFee fee = new YearlyFee(entry.getFeeYear(), member);
-                fee.setMarkedAt(System.currentTimeMillis());
-                fee.setMarkedByName(entry.getRecordedByName());
-                em.persist(fee);
-                entry.setFeeMarked(true);
-            }
+        if (isMemberFee(entry)) {
+            markFee(entry, entry.getRecordedByName());
         }
         em.persist(entry);
         return entry;
+    }
+
+    /**
+     * Changes the booking to the values of {@code changes}; who entered it and its receipts stay.
+     * When a member fee changes its member or year, or stops being a member fee, the paid mark it
+     * set is released (see {@link #delete}) and the new member's fee for the new year is marked.
+     *
+     * @return the changed booking, or null when it does not exist
+     */
+    @Transactional
+    @CacheInvalidateAll(cacheName = "team-members")
+    @WithSpan
+    public TreasuryEntry update(Long id, TreasuryEntry changes, String editorName) {
+        TreasuryEntry entry = em.find(TreasuryEntry.class, id, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (entry == null) return null;
+        boolean sameFee = isMemberFee(entry) && isMemberFee(changes)
+                && entry.getPartyUserId().equals(changes.getPartyUserId())
+                && entry.getFeeYear().equals(changes.getFeeYear());
+        if (!sameFee) {
+            if (entry.isFeeMarked() && isMemberFee(entry)) {
+                releaseFeeMark(entry);
+            }
+            entry.setFeeMarked(false);
+        }
+        entry.setDirection(changes.getDirection());
+        entry.setAccount(changes.getAccount());
+        entry.setToAccount(changes.getToAccount());
+        entry.setAmount(changes.getAmount());
+        entry.setDate(changes.getDate());
+        entry.setCategory(changes.getCategory());
+        entry.setFeeYear(changes.getFeeYear());
+        entry.setDescription(changes.getDescription());
+        entry.setPartyUserId(changes.getPartyUserId());
+        entry.setPartyName(changes.getPartyName());
+        entry.setUpdatedAt(System.currentTimeMillis());
+        entry.setUpdatedByName(editorName);
+        if (!sameFee && isMemberFee(entry)) {
+            markFee(entry, editorName);
+        }
+        return entry;
+    }
+
+    /**
+     * Marks the member's yearly fee for the booking's year as paid, unless it already is; the
+     * booking remembers whether it set the mark. The member row is locked like in fee approval,
+     * so the same fee is never marked twice.
+     */
+    private void markFee(TreasuryEntry entry, String markedByName) {
+        User member = em.find(User.class, entry.getPartyUserId(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (member == null || feePaid(member.getId(), entry.getFeeYear())) return;
+        YearlyFee fee = new YearlyFee(entry.getFeeYear(), member);
+        fee.setMarkedAt(System.currentTimeMillis());
+        fee.setMarkedByName(markedByName);
+        em.persist(fee);
+        entry.setFeeMarked(true);
+    }
+
+    /**
+     * The booking no longer stands for the yearly fee it marked as paid: the mark passes to
+     * another fee booking of the same member and year, or is removed when there is none.
+     */
+    private void releaseFeeMark(TreasuryEntry entry) {
+        List<TreasuryEntry> others = em.createQuery(
+                "SELECT t FROM TreasuryEntry t WHERE t.id <> :id AND t.direction = 'IN' "
+                        + "AND t.category = 'MEMBER_FEE' AND t.partyUserId = :uid AND t.feeYear = :year "
+                        + "ORDER BY t.id", TreasuryEntry.class)
+                .setParameter("id", entry.getId())
+                .setParameter("uid", entry.getPartyUserId())
+                .setParameter("year", entry.getFeeYear())
+                .setMaxResults(1)
+                .getResultList();
+        if (!others.isEmpty()) {
+            others.get(0).setFeeMarked(true);
+        } else {
+            em.createQuery("DELETE FROM YearlyFee yf WHERE yf.user.id = :uid AND yf.feeYear = :year")
+                    .setParameter("uid", entry.getPartyUserId())
+                    .setParameter("year", entry.getFeeYear())
+                    .executeUpdate();
+        }
     }
 
     /**
@@ -131,23 +203,7 @@ public class TreasuryOrm {
         TreasuryEntry entry = em.find(TreasuryEntry.class, id);
         if (entry == null) return false;
         if (entry.isFeeMarked() && isMemberFee(entry)) {
-            List<TreasuryEntry> others = em.createQuery(
-                    "SELECT t FROM TreasuryEntry t WHERE t.id <> :id AND t.direction = 'IN' "
-                            + "AND t.category = 'MEMBER_FEE' AND t.partyUserId = :uid AND t.feeYear = :year "
-                            + "ORDER BY t.id", TreasuryEntry.class)
-                    .setParameter("id", id)
-                    .setParameter("uid", entry.getPartyUserId())
-                    .setParameter("year", entry.getFeeYear())
-                    .setMaxResults(1)
-                    .getResultList();
-            if (!others.isEmpty()) {
-                others.get(0).setFeeMarked(true);
-            } else {
-                em.createQuery("DELETE FROM YearlyFee yf WHERE yf.user.id = :uid AND yf.feeYear = :year")
-                        .setParameter("uid", entry.getPartyUserId())
-                        .setParameter("year", entry.getFeeYear())
-                        .executeUpdate();
-            }
+            releaseFeeMark(entry);
         }
         em.createQuery("DELETE FROM TreasuryReceipt r WHERE r.entry.id = :id")
                 .setParameter("id", id)

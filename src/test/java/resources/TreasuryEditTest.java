@@ -1,0 +1,200 @@
+package resources;
+
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.security.TestSecurity;
+import io.restassured.http.ContentType;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+import jakarta.transaction.Transactional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.Map;
+import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@QuarkusTest
+class TreasuryEditTest {
+    @Inject EntityManager em;
+
+    static final int YEAR = LocalDate.now().getYear();
+
+    @BeforeEach
+    @Transactional
+    void setup() {
+        if (em.find(model.User.class, 760L) != null) return;
+        addUser(760, "editBoard", "Vorstand");
+        addUser(761, "editMemberA", "Mitglied");
+        addUser(762, "editMemberB", "Mitglied");
+        addUser(763, "editFreshman", "Frischling");
+    }
+
+    private void addUser(long id, String name, String role) {
+        em.createNativeQuery("""
+                INSERT INTO "USER"
+                (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
+                VALUES (:id,:email,:name,'test1234','Edit','Test',:role,true,0,false,false)
+                """).setParameter("id", id).setParameter("email", name + "@t.l")
+                .setParameter("name", name).setParameter("role", role).executeUpdate();
+    }
+
+    @Transactional
+    boolean feePaid(long userId, int year) {
+        return em.createQuery("SELECT COUNT(yf) FROM YearlyFee yf WHERE yf.user.id = :uid AND yf.feeYear = :year",
+                Long.class).setParameter("uid", userId).setParameter("year", year).getSingleResult() > 0;
+    }
+
+    /** Other tests delete all users; fee rows of ours would block that. */
+    @org.junit.jupiter.api.AfterEach
+    void cleanup() {
+        clearFees();
+    }
+
+    @Transactional
+    void clearFees() {
+        em.createQuery("DELETE FROM YearlyFee yf WHERE yf.user.id IN (761, 762)").executeUpdate();
+        em.createQuery("DELETE FROM TreasuryEntry t WHERE t.partyUserId IN (761, 762)").executeUpdate();
+    }
+
+    private static Map<String, Object> fee(long memberId, int year) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("direction", "IN");
+        body.put("account", "BANK");
+        body.put("amount", 30);
+        body.put("date", LocalDate.now().toString());
+        body.put("category", "MEMBER_FEE");
+        body.put("description", "Mitgliedsbeitrag " + year);
+        body.put("partyUserId", memberId);
+        body.put("feeYear", year);
+        return body;
+    }
+
+    private static Number post(Map<String, Object> body) {
+        return given().contentType(ContentType.JSON).body(body)
+                .post("/treasury").then().statusCode(201).extract().path("id");
+    }
+
+    @Test
+    @TestSecurity(user = "editBoard", roles = "Vorstand")
+    void boardEditsABookingAndKeepsWhoEnteredIt() {
+        Number id = post(Map.of("direction", "OUT", "account", "BANK", "amount", 42.5,
+                "date", LocalDate.now().toString(), "category", "EXPENSE",
+                "description", "Gaskartuschen", "partyName", "Baumarkt"));
+
+        given().contentType(ContentType.JSON)
+                .body(Map.of("direction", "OUT", "account", "PAYPAL", "amount", 40,
+                        "date", LocalDate.now().toString(), "category", "INVESTMENT",
+                        "description", "Zelt", "partyName", "Outdoorladen"))
+                .put("/treasury/" + id).then().statusCode(200)
+                .body("account", is("PAYPAL")).body("amount", is(40.0f))
+                .body("category", is("INVESTMENT")).body("description", is("Zelt"))
+                .body("partyName", is("Outdoorladen"))
+                .body("recordedByName", is("editBoard"))
+                .body("updatedByName", is("editBoard")).body("updatedAt", notNullValue());
+    }
+
+    @Test
+    @TestSecurity(user = "editBoard", roles = "Vorstand")
+    void changingTheMemberMovesThePaidMark() {
+        clearFees();
+        Number id = post(fee(761, YEAR));
+        assertTrue(feePaid(761, YEAR));
+
+        given().contentType(ContentType.JSON).body(fee(762, YEAR))
+                .put("/treasury/" + id).then().statusCode(200)
+                .body("partyName", is("editMemberB")).body("feeMarked", is(true));
+        assertFalse(feePaid(761, YEAR));
+        assertTrue(feePaid(762, YEAR));
+
+        // Another year for the same member moves the mark between the years.
+        given().contentType(ContentType.JSON).body(fee(762, YEAR + 1))
+                .put("/treasury/" + id).then().statusCode(200).body("feeMarked", is(true));
+        assertFalse(feePaid(762, YEAR));
+        assertTrue(feePaid(762, YEAR + 1));
+
+        // No longer a member fee: the mark is removed.
+        Map<String, Object> donation = fee(762, YEAR + 1);
+        donation.put("category", "DONATION");
+        donation.put("description", "Spende");
+        given().contentType(ContentType.JSON).body(donation)
+                .put("/treasury/" + id).then().statusCode(200)
+                .body("feeMarked", is(false)).body("feeYear", is((Object) null));
+        assertFalse(feePaid(762, YEAR + 1));
+    }
+
+    @Test
+    @TestSecurity(user = "editBoard", roles = "Vorstand")
+    void theMarkPassesToAnotherBookingOfTheSameFee() {
+        clearFees();
+        Number first = post(fee(761, YEAR));
+        Number second = post(fee(761, YEAR));
+        assertTrue(feePaid(761, YEAR));
+
+        // The first booking set the mark; moving it to another member leaves the second one holding A's fee.
+        given().contentType(ContentType.JSON).body(fee(762, YEAR))
+                .put("/treasury/" + first).then().statusCode(200).body("feeMarked", is(true));
+        assertTrue(feePaid(761, YEAR));
+        assertTrue(feePaid(762, YEAR));
+        given().delete("/treasury/" + second).then().statusCode(204);
+        assertFalse(feePaid(761, YEAR));
+    }
+
+    @Test
+    @TestSecurity(user = "editBoard", roles = "Vorstand")
+    void keepingTheSameFeeKeepsTheMark() {
+        clearFees();
+        Number id = post(fee(761, YEAR));
+        Map<String, Object> changed = fee(761, YEAR);
+        changed.put("amount", 25);
+        changed.put("account", "PAYPAL");
+        given().contentType(ContentType.JSON).body(changed)
+                .put("/treasury/" + id).then().statusCode(200).body("feeMarked", is(true));
+        assertTrue(feePaid(761, YEAR));
+    }
+
+    @Test
+    @TestSecurity(user = "editBoard", roles = "Vorstand")
+    void invalidOrMissingBookings() {
+        Number id = post(Map.of("direction", "IN", "account", "BANK", "amount", 10,
+                "date", LocalDate.now().toString(), "category", "DONATION",
+                "description", "Spende", "partyName", "Oma"));
+        given().contentType(ContentType.JSON)
+                .body(Map.of("direction", "IN", "account", "BANK", "amount", -5,
+                        "date", LocalDate.now().toString(), "category", "DONATION",
+                        "description", "Spende", "partyName", "Oma"))
+                .put("/treasury/" + id).then().statusCode(400);
+        given().contentType(ContentType.JSON)
+                .body(Map.of("direction", "IN", "account", "BANK", "amount", 5,
+                        "date", LocalDate.now().toString(), "category", "DONATION",
+                        "description", "Spende", "partyName", "Oma"))
+                .put("/treasury/999999").then().statusCode(404);
+    }
+
+    @Test
+    @TestSecurity(user = "editFreshman", roles = "Frischling")
+    void teamMembersCannotEdit() {
+        given().contentType(ContentType.JSON)
+                .body(Map.of("direction", "IN", "account", "BANK", "amount", 5,
+                        "date", LocalDate.now().toString(), "category", "DONATION",
+                        "description", "Spende", "partyName", "Oma"))
+                .put("/treasury/1").then().statusCode(403);
+    }
+
+    @Test
+    @TestSecurity(user = "editBoard", roles = "Vorstand")
+    void editedBookingsChangeTheBalance() {
+        clearFees();
+        float before = given().get("/treasury").then().statusCode(200).extract().path("balance");
+        Number id = post(fee(761, YEAR));
+        Map<String, Object> changed = fee(761, YEAR);
+        changed.put("amount", 50);
+        given().contentType(ContentType.JSON).body(changed).put("/treasury/" + id).then().statusCode(200);
+        float after = given().get("/treasury").then().statusCode(200).extract().path("balance");
+        assertEquals(50f, after - before, 0.001f);
+    }
+}
