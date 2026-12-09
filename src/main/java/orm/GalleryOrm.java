@@ -62,6 +62,8 @@ public class GalleryOrm {
         Telemetry.attr("gallery.id", gallery.getId());
         Gallery merged = em.merge(gallery);
         em.flush();
+        // The response shows the creator's name; this session closes with the transaction.
+        org.hibernate.Hibernate.initialize(merged.getCreator());
         return merged;
     }
 

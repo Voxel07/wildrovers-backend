@@ -23,6 +23,7 @@ class UserResourceTest {
         mailbox.clear();
         ForumTestData.clear(em);
         em.createNativeQuery("DELETE FROM \"EMAIL_SEND_LOG\"").executeUpdate();
+        em.createNativeQuery("DELETE FROM \"GALLERY\"").executeUpdate();
         em.createNativeQuery("DELETE FROM \"SECRET\"").executeUpdate();
         em.createNativeQuery("DELETE FROM \"USER\"").executeUpdate();
         em.flush();
@@ -95,6 +96,12 @@ class UserResourceTest {
 
     // Profile update
     @Test @TestSecurity(user="testBesucher",roles={"Besucher"}) void updateProfile() { given().contentType(ContentType.JSON).body("{\"phrase\":\"Hi\"}").post("/user/me/profile").then().statusCode(anyOf(is(200),is(401),is(500))); }
+    /** The response used to carry the profile as it was before the update. */
+    @Test @TestSecurity(user="testBesucher",roles={"Besucher"}) void updateProfileReturnsChangedProfile() {
+        given().contentType(ContentType.JSON).body("{\"phrase\":\"Neu hier\",\"firstName\":\"Bea\",\"lastName\":\"Sucher\"}")
+                .post("/user/me/profile").then().statusCode(200)
+                .body("phrase", is("Neu hier")).body("firstName", is("Bea")).body("lastName", is("Sucher"));
+    }
     @Test void updateProfile_unauth() { given().contentType(ContentType.JSON).body("{}").post("/user/me/profile").then().statusCode(anyOf(is(401),is(500))); }
 
     @Test void testUsernameChangeAndLogin() {

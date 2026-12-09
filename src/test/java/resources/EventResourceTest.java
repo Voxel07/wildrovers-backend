@@ -71,6 +71,19 @@ class EventResourceTest {
     @Test void createUnauth() {
         given().contentType(ContentType.JSON).body("{\"title\":\"x\",\"eventDate\":\"2026-01-01T00:00:00\",\"location\":\"x\"}").post("/event").then().statusCode(401);
     }
+    /** The response used to carry the event as it was before the update. */
+    @Test @TestSecurity(user="evTest",roles={"Frischling"})
+    void updateReturnsChangedEvent() {
+        Integer id = given().contentType(ContentType.JSON).body("{\"title\":\"Vorher\",\"eventDate\":\"2026-12-25T18:00:00\",\"location\":\"Alt\"}")
+                .post("/event").then().statusCode(201).extract().path("id");
+        try {
+            given().contentType(ContentType.JSON).body("{\"id\":" + id + ",\"title\":\"Nachher\",\"eventDate\":\"2026-12-26T19:00:00\",\"location\":\"Neu\"}")
+                    .put("/event").then().statusCode(200)
+                    .body("title", is("Nachher")).body("location", is("Neu")).body("eventDate", startsWith("2026-12-26T19:00"));
+        } finally {
+            given().delete("/event/" + id);
+        }
+    }
     @Test @TestSecurity(user="evTest",roles={"Frischling"})
     void update404() {
         given().contentType(ContentType.JSON).body("{\"id\":99999,\"title\":\"x\",\"eventDate\":\"2026-01-01T00:00:00\",\"location\":\"x\"}").put("/event").then().statusCode(anyOf(is(404),is(500)));

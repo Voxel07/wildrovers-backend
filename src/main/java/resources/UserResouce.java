@@ -305,6 +305,7 @@ public class UserResouce {
                 // The new address is stored only after the code sent there is confirmed.
                 asyncMail.emailChange(update.pendingEmail(), update.code());
             }
+            userOrm.detach(user);
             User updated = userOrm.getUserById(user.getId()).get(0);
             updated.setPendingEmail(userOrm.findPendingEmail(user.getId()));
             return Response.ok(updated).build();

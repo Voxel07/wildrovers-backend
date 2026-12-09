@@ -288,6 +288,7 @@ public class EventResource {
 
         calendarSync.sync(updated.getId());
         notificationService.recordEvent(updated, "UPDATED", user.getId(), frontendUrl);
+        eventOrm.detach(existing);
         return Response.ok(forReader(eventOrm.getEventById(updated.getId()))).build();
     }
 

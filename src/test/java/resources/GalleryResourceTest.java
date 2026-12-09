@@ -6,6 +6,7 @@ import io.restassured.http.ContentType;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static io.restassured.RestAssured.given;
@@ -28,11 +29,27 @@ class GalleryResourceTest {
         } catch (Exception ignored) {}
     }
 
+    /** The galleries created here would keep their creators from being deleted by other test classes. */
+    @AfterEach @Transactional
+    void removeGalleries() {
+        em.createNativeQuery("DELETE FROM \"GALLERY\"").executeUpdate();
+    }
+
     @Test void getAll() { given().get("/gallery").then().statusCode(200); }
 
     @Test @TestSecurity(user="galTest",roles={"Frischling"})
     void create() {
         given().contentType(ContentType.JSON).body("{\"title\":\"Gal\",\"url\":\"https://x.com/g\",\"location\":\"Loc\",\"date\":\"2026-06-12\"}").post("/gallery").then().statusCode(anyOf(is(201),is(401),is(500)));
+    }
+    /** The response used to fail with a 500 while serialising the creator name, after the change was saved. */
+    @Test @TestSecurity(user="galTest",roles={"Frischling"})
+    void updateReturnsChangedGallery() {
+        Integer id = given().contentType(ContentType.JSON).body("{\"title\":\"Vorher\",\"url\":\"https://x.com/g\",\"location\":\"Loc\",\"date\":\"2026-06-12\"}")
+                .post("/gallery").then().statusCode(201).extract().path("id");
+        given().contentType(ContentType.JSON).body("{\"title\":\"Nachher\",\"url\":\"https://x.com/h\",\"location\":\"Ort\",\"date\":\"2026-06-13\"}")
+                .put("/gallery/" + id).then().statusCode(200)
+                .body("title", is("Nachher")).body("url", is("https://x.com/h")).body("location", is("Ort"))
+                .body("creatorName", is("galTest"));
     }
     @Test void createUnauth() {
         given().contentType(ContentType.JSON).body("{\"title\":\"x\",\"url\":\"https://x.com\",\"location\":\"x\",\"date\":\"2026-01-01\"}").post("/gallery").then().statusCode(401);

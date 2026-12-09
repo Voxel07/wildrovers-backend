@@ -421,6 +421,14 @@ public class UserOrm {
         return em.find(User.class, id);
     }
 
+    /**
+     * Forgets a user this request read before another transaction changed it. Reads outside a
+     * transaction share the request's session, which returns the instance it holds with the old values.
+     */
+    public void detach(User user) {
+        em.detach(user);
+    }
+
     /** Stored e-mail address, read from the database (not from an entity this request already holds). */
     @WithSpan
     public String findEmail(Long userId) {

@@ -195,6 +195,14 @@ public class EventOrm {
         return statuses;
     }
 
+    /**
+     * Forgets an event this request read before another transaction changed it. Reads outside a
+     * transaction share the request's session, which returns the instance it holds with the old values.
+     */
+    public void detach(Event event) {
+        em.detach(event);
+    }
+
     @WithSpan
     public Event getEventById(Long id) {
         Telemetry.attr("event.id", id);
