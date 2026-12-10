@@ -36,7 +36,8 @@ public class SecretOrm {
             return "User nicht gefunden";
         }
 
-        Secret secret = new Secret(isVerifyed,verificationId);
+        // The code is mailed in plain text but stored hashed, like reset tokens and pending e-mail codes.
+        Secret secret = new Secret(isVerifyed, verificationId == null ? null : hashResetToken(verificationId));
         secret.setPassword(password);
         secret.setUser(user);
         secret.setVerificationTimestamp(tools.Time.currentTimeInMillis());
@@ -63,19 +64,43 @@ public class SecretOrm {
             "Der Code ist ungültig oder abgelaufen. Fordere bei Bedarf einen neuen Code an.";
     private static final long VERIFICATION_TTL_MS = 5 * 60 * 1000L;
 
+    /** The value to store for a signup verification code (SHA-256 hex, as for reset tokens). */
+    public static String hashVerificationCode(String code) {
+        return hashResetToken(code);
+    }
+
+    private static final java.util.regex.Pattern LEGACY_PLAIN_CODE = java.util.regex.Pattern.compile("^[0-9]{6}$");
+
+    /**
+     * Compares a submitted code with the stored value in constant time. Codes are stored hashed;
+     * a plain six-digit stored value is a code issued before hashing was introduced and is still
+     * accepted, so pending verifications survive the upgrade.
+     */
+    public static boolean codeMatches(String stored, String submitted) {
+        if (stored == null || submitted == null) return false;
+        String candidate = submitted.trim();
+        String expected = LEGACY_PLAIN_CODE.matcher(stored).matches() ? candidate : hashResetToken(candidate);
+        return MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8));
+    }
+
     @Transactional
     @WithSpan
     public String verifyUser(String email, String verificationId)
     {
-        User user = email != null ? userOrm.findByEmail(email.trim()) : null;
-        Secret secret = user != null ? user.getSecret() : null;
+        // The row is read with SELECT ... FOR UPDATE, as the first read of this transaction so its state
+        // is current: parallel guesses run one after the other and every one sees the attempts counted
+        // before it, so the limit of five cannot be exceeded.
+        Secret secret = email == null ? null : em.createQuery("SELECT s FROM Secret s WHERE s.user.email = :email", Secret.class)
+                .setParameter("email", email.trim())
+                .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+                .setMaxResults(1)
+                .getResultStream().findFirst().orElse(null);
+        User user = secret != null ? secret.getUser() : null;
         if (secret == null || secret.getVerificationId() == null) {
             Telemetry.event("verification.rejected", "verification.reason", "no_code");
             return VERIFICATION_FAILED;
         }
-        boolean matches = verificationId != null && MessageDigest.isEqual(
-                secret.getVerificationId().getBytes(StandardCharsets.UTF_8),
-                verificationId.trim().getBytes(StandardCharsets.UTF_8));
+        boolean matches = codeMatches(secret.getVerificationId(), verificationId);
 
         // A repeated submit of the right code after success is not an error.
         if (Boolean.TRUE.equals(secret.getIsVerifyed())) {

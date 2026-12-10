@@ -29,27 +29,34 @@ import tools.Telemetry;
 @ApplicationScoped
 public class ForumCategoryOrm {
 
+    /** Shown when a creator without moderator rights tries to delete a category or topic that still has content. */
+    public static final String ONLY_EMPTY_CAN_BE_DELETED = "Nur leere Kategorien/Themen können gelöscht werden.";
+
     @Inject
     EntityManager em;
     @Inject
     ForumTopicOrm forumTopicOrm;
+    @Inject
+    tools.HtmlSanitizer htmlSanitizer;
+
+    static final String NAME_LENGTH_MESSAGE = "Category must be between 4 and 35 characters";
 
     // Entity reads are intentionally uncached: JPA objects must not be shared between requests.
     //Basic GET methods
     @WithSpan
     public List<ForumCategory>getAllCategories(){
-        TypedQuery<ForumCategory> query = em.createQuery("SELECT c FROM ForumCategory c ORDER BY c.position ASC, c.id ASC", ForumCategory.class);
+        TypedQuery<ForumCategory> query = em.createQuery("SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator ORDER BY c.position ASC, c.id ASC", ForumCategory.class);
         return query.getResultList();
     }
     @WithSpan
     public List<ForumCategory>getCategoriesByName(String category){
-        TypedQuery<ForumCategory> query = em.createQuery("SELECT c FROM ForumCategory c WHERE category =: val", ForumCategory.class);
+        TypedQuery<ForumCategory> query = em.createQuery("SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator WHERE c.category = :val", ForumCategory.class);
         query.setParameter("val", category);
         return query.getResultList();
     }
     @WithSpan
     public List<ForumCategory>getCategoriesById(Long id){
-        TypedQuery<ForumCategory> query = em.createQuery("SELECT c FROM ForumCategory c WHERE id =: val", ForumCategory.class);
+        TypedQuery<ForumCategory> query = em.createQuery("SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator WHERE c.id = :val", ForumCategory.class);
         query.setParameter("val", id);
         return query.getResultList();
     }
@@ -76,6 +83,9 @@ public class ForumCategoryOrm {
     })
     @WithSpan
     public Response addCategory(ForumCategory category, Long userId){
+        // Plain text only: HTML in a category name is stripped before the name is checked and stored.
+        category.setCategory(tools.HtmlSanitizer.plainText(category.getCategory()));
+        if (!validName(category.getCategory())) return Response.status(400).entity(NAME_LENGTH_MESSAGE).build();
         if(!getCategoriesByName(category.getCategory()).isEmpty()) return Response.status(409).entity("Kategorie existiert bereits").build(); //Check if category already exists
 
         //get corresponding user from db. Exit if not found
@@ -117,10 +127,14 @@ public class ForumCategoryOrm {
         return Response.status(201).entity("Kategorie erfolgreich erstellt").build();
     }
 
+    private static boolean validName(String name) {
+        return name != null && !name.isBlank() && name.length() >= 4 && name.length() <= 35;
+    }
+
     /** Rebuilds a contiguous, zero-based order on insert, move and delete, repairing old gaps. */
     private void positionCategory(ForumCategory category, Long requestedPosition) {
         List<ForumCategory> ordered = new java.util.ArrayList<>(em.createQuery(
-                "SELECT c FROM ForumCategory c ORDER BY c.position ASC, c.id ASC", ForumCategory.class)
+                "SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator ORDER BY c.position ASC, c.id ASC", ForumCategory.class)
                 .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList());
         int oldIndex = ordered.indexOf(category);
         ordered.remove(category);
@@ -165,7 +179,11 @@ public class ForumCategoryOrm {
             }
         }
 
-        forumCategoryAusDB.setCategory(forumCategory.getCategory());
+        if (forumCategory.getCategory() != null) {
+            String newName = tools.HtmlSanitizer.plainText(forumCategory.getCategory());
+            if (!validName(newName)) return Response.status(400).entity(NAME_LENGTH_MESSAGE).build();
+            forumCategoryAusDB.setCategory(newName);
+        }
         positionCategory(forumCategoryAusDB, forumCategory.getPosition());
 
         try{
@@ -200,12 +218,19 @@ public class ForumCategoryOrm {
 
         if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
 
+        // Creators who are not moderators may only remove their own category while it is still empty.
+        if (!model.Users.Roles.isModerator(user.getRole())
+                && em.createQuery("SELECT COUNT(t) FROM ForumTopic t WHERE t.category.id = :id", Long.class)
+                        .setParameter("id", categoryId).getSingleResult() > 0) {
+            return Response.status(409).entity(ONLY_EMPTY_CAN_BE_DELETED).build();
+        }
+
         try {
             forumTopicOrm.deleteAllTopicsFromCategory(categoryId);
             em.remove(forumCategoryAusDB);
             em.flush();
             List<ForumCategory> remaining = em.createQuery(
-                    "SELECT c FROM ForumCategory c ORDER BY c.position ASC, c.id ASC", ForumCategory.class)
+                    "SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator ORDER BY c.position ASC, c.id ASC", ForumCategory.class)
                     .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList();
             for (int i = 0; i < remaining.size(); i++) remaining.get(i).setPosition((long) i);
         } catch (Exception e) {

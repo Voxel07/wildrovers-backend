@@ -25,7 +25,7 @@ import java.util.List;
  * was attached to that event; an event can have several.
  */
 @Entity
-@Table(name = "PACKING_LIST")
+@Table(name = "PACKING_LIST", indexes = @jakarta.persistence.Index(name = "IDX_PACKING_LIST_NAME", columnList = "name"))
 public class PackingList {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -7,7 +7,7 @@ services:
     # Upper bound for the whole process. The native heap (-Xmx) stays below it so a burst of
     # image uploads fails inside the app (503) instead of the kernel killing the container.
     mem_limit: "${BACKEND_MEM_LIMIT:-1g}"
-    command: ["-Xmx${BACKEND_MAX_HEAP:-768m}"]
+    command: ["-Xmx${BACKEND_MAX_HEAP:-640m}"]
     # Ports can be omitted if you only expose them via the Nginx proxy network,
     # but kept here if you need direct access for testing.
     expose:
@@ -18,6 +18,7 @@ services:
     environment:
       # Use the hostname of your external MariaDB container here (e.g. wildrovers-db-external)
       SQL_URL: "${SQL_URL}"
+      # A dedicated user with SELECT, INSERT, UPDATE, DELETE only (not root); see README.
       SQL_USER: "${SQL_USER}"
       SQL_PASSWORD: "${SQL_PASSWORD}"
       QUARKUS_PROFILE: "prod"
@@ -48,7 +49,8 @@ services:
       MAILER_PORT: "${MAILER_PORT}"
       MAILER_SSL: "${MAILER_SSL:-false}"
       MAILER_TLS: "${MAILER_TLS:-${MAILER_SSL:-false}}"
-      MAILER_START_TLS: "${MAILER_START_TLS}"
+      # Blank or unset means REQUIRED in production (see README).
+      MAILER_START_TLS: "${MAILER_START_TLS:-}"
       MAILER_USERNAME: "${MAILER_USERNAME}"
       MAILER_PASSWORD: "${MAILER_PASSWORD}"
       MAILER_AUTH_METHODS: "${MAILER_AUTH_METHODS}"
@@ -57,6 +59,8 @@ services:
       OTEL_DISABLED: "${OTEL_DISABLED:-false}"
       OTEL_LOG_LEVEL: "${OTEL_LOG_LEVEL:-WARN}"
       TRUSTED_PROXIES: "${TRUSTED_PROXIES}"
+      # Take over unlinked local accounts on a first Authentik login (true only if Authentik verifies e-mails).
+      APP_OIDC_AUTO_LINK_BY_EMAIL: "${APP_OIDC_AUTO_LINK_BY_EMAIL:-true}"
       RATE_LIMITER_ENABLED: "${RATE_LIMITER_ENABLED:-true}"
       # Required: AES key material for stored webhook URLs/secrets (prod has no default).
       NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: "${NOTIFICATION_WEBHOOK_ENCRYPTION_KEY:?Set NOTIFICATION_WEBHOOK_ENCRYPTION_KEY in .env}"
@@ -123,6 +127,8 @@ services:
     restart: unless-stopped
     expose:
       - "5080"
+    # OpenObserve can otherwise grow until it competes with the backend for the host's memory.
+    mem_limit: "${OPENOBSERVE_MEM_LIMIT:-512m}"
     environment:
       - ZO_ROOT_USER_EMAIL=${ZO_ROOT_USER_EMAIL}
       - ZO_ROOT_USER_PASSWORD=${ZO_ROOT_USER_PASSWORD}

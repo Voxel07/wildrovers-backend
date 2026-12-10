@@ -85,43 +85,40 @@ public class EventAttendance {
     }
 
     // JSON Helper fields
+
+    /**
+     * Whether the current reader may see who attended: a team member (Frischling and above). Fails
+     * closed: when the reader cannot be determined (no request context, no resolver, an error)
+     * the attendee is hidden.
+     */
+    private static boolean viewerIsTeam() {
+        try {
+            if (!io.quarkus.arc.Arc.container().requestContext().isActive()) {
+                return false;
+            }
+            helper.UserPrincipalResolver resolver = io.quarkus.arc.Arc.container().instance(helper.UserPrincipalResolver.class).get();
+            if (resolver == null) {
+                return false;
+            }
+            model.User currentUser = resolver.resolveUser();
+            return currentUser != null && model.Users.Roles.hasRequiredRole(currentUser.getRole(), model.Users.Roles.FRESHMAN);
+        } catch (Exception e) {
+            tools.Telemetry.warn("Viewer role check failed; attendance masked", e);
+            return false;
+        }
+    }
+
     public String getUserName() {
         if (user == null) {
             return null;
         }
-        try {
-            if (io.quarkus.arc.Arc.container().requestContext().isActive()) {
-                helper.UserPrincipalResolver resolver = io.quarkus.arc.Arc.container().instance(helper.UserPrincipalResolver.class).get();
-                if (resolver != null) {
-                    model.User currentUser = resolver.resolveUser();
-                    if (currentUser == null || !model.Users.Roles.hasRequiredRole(currentUser.getRole(), model.Users.Roles.FRESHMAN)) {
-                        return "Anonym";
-                    }
-                }
-            }
-        } catch (Exception e) {
-            tools.Telemetry.warn("Viewer role check failed; attendance shown unmasked", e);
-        }
-        return user.getUserName();
+        return viewerIsTeam() ? user.getUserName() : "Anonym";
     }
 
     public Long getUserId() {
         if (user == null) {
             return null;
         }
-        try {
-            if (io.quarkus.arc.Arc.container().requestContext().isActive()) {
-                helper.UserPrincipalResolver resolver = io.quarkus.arc.Arc.container().instance(helper.UserPrincipalResolver.class).get();
-                if (resolver != null) {
-                    model.User currentUser = resolver.resolveUser();
-                    if (currentUser == null || !model.Users.Roles.hasRequiredRole(currentUser.getRole(), model.Users.Roles.FRESHMAN)) {
-                        return null;
-                    }
-                }
-            }
-        } catch (Exception e) {
-            tools.Telemetry.warn("Viewer role check failed; attendance shown unmasked", e);
-        }
-        return user.getId();
+        return viewerIsTeam() ? user.getId() : null;
     }
 }

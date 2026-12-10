@@ -15,18 +15,38 @@ public final class SafeImageReader {
     private SafeImageReader() { }
 
     public static BufferedImage read(File file, long maxPixels) throws IOException {
-        try (ImageInputStream input = ImageIO.createImageInputStream(file)) {
-            return read(input, maxPixels);
-        }
+        return read(file, maxPixels, Integer.MAX_VALUE);
     }
 
     public static BufferedImage read(byte[] data, long maxPixels) throws IOException {
-        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
-            return read(input, maxPixels);
+        return read(data, maxPixels, Integer.MAX_VALUE);
+    }
+
+    /** Like {@link #read(File, long)}; images much larger than {@code targetEdge} are decoded subsampled. */
+    public static BufferedImage read(File file, long maxPixels, int targetEdge) throws IOException {
+        try (ImageInputStream input = ImageIO.createImageInputStream(file)) {
+            return read(input, maxPixels, targetEdge);
         }
     }
 
-    private static BufferedImage read(ImageInputStream input, long maxPixels) throws IOException {
+    public static BufferedImage read(byte[] data, long maxPixels, int targetEdge) throws IOException {
+        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
+            return read(input, maxPixels, targetEdge);
+        }
+    }
+
+    /**
+     * Subsampling step for decoding: the largest integer n such that the longer side divided by n
+     * is still at least {@code targetEdge}. The decoded image is then never smaller than the target,
+     * so scaling it down to the target afterwards gives the same output size as a full decode, while
+     * a 40-megapixel photo costs a fraction of the memory and time.
+     */
+    static int subsamplingFor(int width, int height, int targetEdge) {
+        if (targetEdge <= 0 || targetEdge == Integer.MAX_VALUE) return 1;
+        return Math.max(1, Math.max(width, height) / targetEdge);
+    }
+
+    private static BufferedImage read(ImageInputStream input, long maxPixels, int targetEdge) throws IOException {
         if (input == null) return null;
         Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
         if (!readers.hasNext()) return null;
@@ -38,6 +58,12 @@ public final class SafeImageReader {
             int height = reader.getHeight(0);
             if (width <= 0 || height <= 0 || (long) width * height > maxPixels) {
                 throw new IOException("Image dimensions exceed the configured limit");
+            }
+            int step = subsamplingFor(width, height, targetEdge);
+            if (step > 1) {
+                javax.imageio.ImageReadParam param = reader.getDefaultReadParam();
+                param.setSourceSubsampling(step, step, 0, 0);
+                return reader.read(0, param);
             }
             return reader.read(0);
         } finally {
@@ -93,7 +119,7 @@ public final class SafeImageReader {
 
     /** Like {@link #readOriented(File, long)}, scaled down first so that no side exceeds {@code maxEdge}. */
     public static BufferedImage readOriented(File file, long maxPixels, int maxEdge, String format) throws IOException {
-        BufferedImage image = read(file, maxPixels);
+        BufferedImage image = read(file, maxPixels, maxEdge);
         if (image == null) return null;
         byte[] header;
         try (java.io.InputStream in = java.nio.file.Files.newInputStream(file.toPath())) {
@@ -103,7 +129,7 @@ public final class SafeImageReader {
     }
 
     public static BufferedImage readOriented(byte[] data, long maxPixels, int maxEdge, String format) throws IOException {
-        BufferedImage image = read(data, maxPixels);
+        BufferedImage image = read(data, maxPixels, maxEdge);
         return image == null ? null : applyOrientation(limitLongEdge(image, maxEdge, format), exifOrientation(data));
     }
 

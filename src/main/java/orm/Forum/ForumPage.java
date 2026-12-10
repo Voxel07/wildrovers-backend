@@ -15,8 +15,13 @@ public record ForumPage<T>(List<T> items, long total) {
     /** Response header with the total row count of a paged list. */
     public static final String TOTAL_HEADER = "X-Total-Count";
 
+    /** Pages beyond this are clamped; a list that far out is empty anyway, and the offset must not overflow. */
+    public static final int MAX_PAGE = 100_000;
+
     public static int firstResult(Integer page, Integer size) {
-        return Math.max(0, page == null ? 0 : page) * pageSize(size);
+        int clamped = Math.min(MAX_PAGE, Math.max(0, page == null ? 0 : page));
+        // At most 100000 * 200, well inside int; multiplyExact would only ever trip if the limits grow.
+        return (int) Math.min(Integer.MAX_VALUE, (long) clamped * pageSize(size));
     }
 
     public static int pageSize(Integer size) {

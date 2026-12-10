@@ -29,6 +29,9 @@ public final class AuditLogger {
     private static final AttributeKey<Boolean> SYSTEM = AttributeKey.booleanKey("audit.system");
     private static final AttributeKey<String> ENDUSER_ID = AttributeKey.stringKey("enduser.id");
 
+    /** Console copy of every audit event, so the trail survives a disabled or unreachable OpenTelemetry export. */
+    private static final org.jboss.logging.Logger LOG = org.jboss.logging.Logger.getLogger("audit");
+
     private AuditLogger() {
         // utility class
     }
@@ -47,6 +50,8 @@ public final class AuditLogger {
                             String action, String entity, Object entityId,
                             String details) {
         boolean system = userName == null || "SYSTEM".equals(userName);
+        LOG.infof("AUDIT action=%s entity=%s entityId=%s user=%s userId=%s details=%s", oneLine(action), oneLine(entity),
+                oneLine(entityId), system ? "SYSTEM" : oneLine(userName), userId, oneLine(details));
 
         AttributesBuilder builder = Attributes.builder()
                 .put(ACTION, action)
@@ -80,6 +85,18 @@ public final class AuditLogger {
                 .startSpan();
         span.setStatus(StatusCode.OK);
         span.end();
+    }
+
+    /** One log line per event: user-controlled values (names, titles) must not be able to forge extra lines. */
+    static String oneLine(Object value) {
+        if (value == null) return "-";
+        String text = String.valueOf(value);
+        StringBuilder out = new StringBuilder(Math.min(text.length(), 300));
+        for (int i = 0; i < text.length() && out.length() < 300; i++) {
+            char c = text.charAt(i);
+            out.append(Character.isISOControl(c) ? '_' : c);
+        }
+        return out.toString();
     }
 
     /** Convenience overload without details. */

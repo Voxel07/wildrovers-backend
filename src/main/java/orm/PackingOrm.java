@@ -127,7 +127,7 @@ public class PackingOrm {
         Map<Long, PackingEntry> existing = id == null ? Map.of() : lockEntries(id);
         if ((id == null || !list.name.equalsIgnoreCase(name))
                 && em.createQuery("SELECT COUNT(l) FROM PackingList l WHERE l.event IS NULL AND l.assembly = :assembly"
-                        + " AND LOWER(TRIM(l.name)) = LOWER(TRIM(:name)) AND l.id <> :id", Long.class)
+                        + " AND l.name = :name AND l.id <> :id", Long.class)
                 .setParameter("name", name).setParameter("id", id == null ? 0L : id)
                 .setParameter("assembly", assembly).getSingleResult() > 0) {
             throw error(409, assembly ? "Es gibt bereits ein Set mit diesem Namen."
@@ -178,7 +178,7 @@ public class PackingOrm {
                 }
             }
         }
-        return requiredText(input.name(), 150, nameField);
+        return requiredListName(input.name(), nameField);
     }
 
     private InventoryItem inventoryOf(EntryData item) {
@@ -281,7 +281,7 @@ public class PackingOrm {
         String name = validateList(input, "Name der Packliste");
         PackingList list = lockEventList(eventId, listId);
         if (em.createQuery("SELECT COUNT(l) FROM PackingList l WHERE l.event.id = :event AND l.id <> :id"
-                        + " AND LOWER(TRIM(l.name)) = LOWER(TRIM(:name))", Long.class)
+                        + " AND l.name = :name", Long.class)
                 .setParameter("event", eventId).setParameter("id", listId).setParameter("name", name)
                 .getSingleResult() > 0) {
             throw error(409, "An dieses Event ist bereits eine Packliste mit diesem Namen angehängt.");
@@ -383,8 +383,8 @@ public class PackingOrm {
         // Existing databases may have several old templates of the same name.
         return em.createQuery("SELECT l FROM PackingList l LEFT JOIN FETCH l.entries i LEFT JOIN FETCH i.inventory"
                         + " WHERE l.id = (SELECT MIN(t.id) FROM PackingList t WHERE t.event IS NULL AND t.assembly = false"
-                        + " AND LOWER(TRIM(t.name)) = LOWER(TRIM(:title)))", PackingList.class)
-                .setParameter("title", eventTitle).getSingleResultOrNull();
+                        + " AND t.name = :title)", PackingList.class)
+                .setParameter("title", eventTitle == null ? null : eventTitle.strip()).getSingleResultOrNull();
     }
 
     private static boolean canManage(Event event, User user) {
@@ -530,11 +530,11 @@ public class PackingOrm {
         Map<Long, PackingProgress> progress = new HashMap<>();
         addProgress(progress, em.createQuery("SELECT e.id, l.name, i.quantity, SUM(c.packedQuantity)"
                         + " FROM Event e JOIN PackingList l ON l.event IS NULL AND l.assembly = false"
-                        + " AND LOWER(TRIM(l.name)) = LOWER(TRIM(e.title))"
+                        + " AND l.name = e.title"
                         + " LEFT JOIN l.entries i ON i.shared = true"
                         + " LEFT JOIN PackingCheck c ON c.entry = i AND c.event.id = e.id WHERE e.id IN :events"
                         + " AND l.id = (SELECT MIN(t.id) FROM PackingList t WHERE t.event IS NULL AND t.assembly = false"
-                        + " AND LOWER(TRIM(t.name)) = LOWER(TRIM(e.title)))"
+                        + " AND t.name = e.title)"
                         + " GROUP BY e.id, l.name, i.id, i.quantity", Object[].class)
                 .setParameter("events", eventIds).getResultList());
         addProgress(progress, em.createQuery("SELECT l.event.id, l.name, i.quantity, SUM(c.packedQuantity)"
@@ -564,6 +564,18 @@ public class PackingOrm {
         return price;
     }
 
+    /** Plain-text list names are trimmed before the equality join with event titles. */
+    private static String requiredListName(String value, int limit, String field) {
+        String text = optionalText(value, limit, field);
+        if (text == null) throw error(400, field + " fehlt.");
+        return text;
+    }
+
+    private static String requiredListName(String value, String field) {
+        return requiredListName(value, 150, field);
+    }
+
+    /** A required text field (names and locations): HTML is stripped as in post titles before the checks. */
     private static String requiredText(String value, int limit, String field) {
         String text = optionalText(value, limit, field);
         if (text == null) throw error(400, field + " fehlt.");
@@ -572,7 +584,8 @@ public class PackingOrm {
 
     private static String optionalText(String value, int limit, String field) {
         if (value == null || value.isBlank()) return null;
-        String text = value.strip();
+        String text = tools.HtmlSanitizer.plainText(value);
+        if (text.isBlank()) return null;
         if (text.length() > limit) throw error(400, field + " darf höchstens " + limit + " Zeichen lang sein.");
         return text;
     }

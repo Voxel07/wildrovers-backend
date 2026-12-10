@@ -26,13 +26,20 @@ public class RateLimiter {
     @org.eclipse.microprofile.config.inject.ConfigProperty(name = "rate-limiter.enabled", defaultValue = "true")
     boolean enabled;
 
-    static final int LOGIN_ATTEMPTS_PER_ACCOUNT = 10;
+    static final int LOGIN_FAILURES_PER_ACCOUNT_AND_IP = 10;
+    static final int LOGIN_FAILURES_PER_ACCOUNT = 50;
     static final Duration LOGIN_ACCOUNT_WINDOW = Duration.ofMinutes(15);
 
     // Rate-limit buckets expire after 10 idle minutes. The size cap keeps rotating client
     // addresses (e.g. a large IPv6 range) from growing the cache without bound.
     private final Cache<String, Bucket> buckets = Caffeine.newBuilder()
             .expireAfterAccess(10, TimeUnit.MINUTES)
+            .maximumSize(100_000)
+            .build();
+
+    // Failed-login buckets must outlive the 15 minute window they count in.
+    private final Cache<String, Bucket> loginBuckets = Caffeine.newBuilder()
+            .expireAfterAccess(30, TimeUnit.MINUTES)
             .maximumSize(100_000)
             .build();
 
@@ -146,28 +153,68 @@ public class RateLimiter {
     }
 
     /**
-     * Per-account limit for password logins, keyed by the submitted user name or e-mail. It stops
-     * guessing one account's password from many addresses, which the per-IP limit cannot.
-     *
-     * @return 0 if allowed, otherwise the seconds to wait
+     * Seconds a password login for this account from this address has to wait, or 0 when it may
+     * proceed. Only failed attempts count (see {@link #recordLoginFailure}); this call consumes
+     * nothing, so a successful login never uses up the allowance and an attacker cannot lock the
+     * real owner out of his own network by logging in as him.
+     * <p>
+     * Two buckets: {@value #LOGIN_FAILURES_PER_ACCOUNT_AND_IP} failures per (account, client address)
+     * and {@value #LOGIN_FAILURES_PER_ACCOUNT} per account across all addresses, each per 15 minutes.
      */
-    public long consumeLoginAttempt(String account) {
+    public long loginRetryAfter(String account, String ip) {
         if (!enabled || account == null || account.isBlank()) {
             return 0;
         }
-        String key = "account:" + account.trim().toLowerCase(java.util.Locale.ROOT);
-        Bucket bucket = buckets.get(key, k -> Bucket.builder()
+        String normalized = normalizeAccount(account);
+        long wait = 0;
+        Bucket perIp = loginBuckets.getIfPresent(accountIpKey(normalized, ip));
+        if (perIp != null && perIp.getAvailableTokens() <= 0) {
+            wait = Math.max(wait, retryAfterSeconds(perIp.estimateAbilityToConsume(1).getNanosToWaitForRefill()));
+        }
+        Bucket perAccount = loginBuckets.getIfPresent(accountKey(normalized));
+        if (perAccount != null && perAccount.getAvailableTokens() <= 0) {
+            wait = Math.max(wait, retryAfterSeconds(perAccount.estimateAbilityToConsume(1).getNanosToWaitForRefill()));
+        }
+        if (wait > 0) {
+            Telemetry.warn("Login attempts for one account exceeded", "security.event", "login_account_rate_limited");
+        }
+        return wait;
+    }
+
+    /** Counts one failed password login against both buckets of {@link #loginRetryAfter}. */
+    public void recordLoginFailure(String account, String ip) {
+        if (!enabled || account == null || account.isBlank()) {
+            return;
+        }
+        String normalized = normalizeAccount(account);
+        loginBucket(accountIpKey(normalized, ip), LOGIN_FAILURES_PER_ACCOUNT_AND_IP).tryConsume(1);
+        loginBucket(accountKey(normalized), LOGIN_FAILURES_PER_ACCOUNT).tryConsume(1);
+    }
+
+    private Bucket loginBucket(String key, int capacity) {
+        return loginBuckets.get(key, k -> Bucket.builder()
                 .addLimit(Bandwidth.builder()
-                        .capacity(LOGIN_ATTEMPTS_PER_ACCOUNT)
-                        .refillIntervally(LOGIN_ATTEMPTS_PER_ACCOUNT, LOGIN_ACCOUNT_WINDOW)
+                        .capacity(capacity)
+                        .refillIntervally(capacity, LOGIN_ACCOUNT_WINDOW)
                         .build())
                 .build());
-        ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
-        if (probe.isConsumed()) {
-            return 0;
-        }
-        Telemetry.warn("Login attempts for one account exceeded", "security.event", "login_account_rate_limited");
-        return retryAfterSeconds(probe);
+    }
+
+    /** Trimmed and lower-cased, so "Alice " and "alice" are one account. */
+    static String normalizeAccount(String account) {
+        return account.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String accountIpKey(String normalizedAccount, String ip) {
+        return "account-ip:" + normalizedAccount + "|" + bucketAddress(ip);
+    }
+
+    private static String accountKey(String normalizedAccount) {
+        return "account:" + normalizedAccount;
+    }
+
+    private static long retryAfterSeconds(long nanosToWait) {
+        return Math.max(1, TimeUnit.NANOSECONDS.toSeconds(nanosToWait) + 1);
     }
 
     private static long retryAfterSeconds(ConsumptionProbe probe) {

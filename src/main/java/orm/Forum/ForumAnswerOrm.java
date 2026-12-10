@@ -21,6 +21,7 @@ import model.Forum.ForumPost;
 import model.User;
 import tools.Time;
 import tools.HtmlSanitizer;
+import tools.ForumImageStore;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 import tools.Telemetry;
 
@@ -97,9 +98,23 @@ public class ForumAnswerOrm {
         return query.getResultList();
     }
 
-    @Transactional
     @WithSpan
     public Response addAnswer(ForumAnswer forumAnswer, Long postId, Long userId){
+        // Image work first, outside the transaction (see ForumPostOrm.addPost).
+        ForumImageStore.PreparedContent prepared = imageStore.prepareDetached(forumAnswer.getContent(), userId);
+        boolean created = false;
+        try {
+            Response response = addAnswerTransactional(forumAnswer, postId, userId, prepared);
+            created = response.getStatus() == 201;
+            return response;
+        } finally {
+            if (!created) imageStore.discard(prepared);
+        }
+    }
+
+    @Transactional
+    Response addAnswerTransactional(ForumAnswer forumAnswer, Long postId, Long userId,
+            ForumImageStore.PreparedContent prepared){
         ForumPost forumPost = em.find(ForumPost.class, postId);
         if(forumPost == null) return Response.status(404).entity("Post nicht gefunden").build();
         User user = em.find(User.class, userId);
@@ -110,7 +125,7 @@ public class ForumAnswerOrm {
         }
 
         // Sanitize content and attach the author's editor uploads to the parent post
-        forumAnswer.setContent(imageStore.prepareContent(forumAnswer.getContent(), forumPost.getId(), userId));
+        forumAnswer.setContent(imageStore.attachPrepared(prepared, forumPost.getId(), userId));
 
         forumAnswer.setCreationDate(Time.currentTimeInMillis());
         forumAnswer.setPost(forumPost);
@@ -128,9 +143,22 @@ public class ForumAnswerOrm {
         return Response.status(201).entity("Antwort erfolgreich erstellt").build();
 
     }
-    @Transactional
     @WithSpan
     public Response updateAnswer(ForumAnswer forumAnswer, Long userId){
+        ForumImageStore.PreparedContent prepared = forumAnswer.getContent() == null ? null
+                : imageStore.prepareDetached(forumAnswer.getContent(), userId);
+        boolean updated = false;
+        try {
+            Response response = updateAnswerTransactional(forumAnswer, userId, prepared);
+            updated = response.getStatus() == 200;
+            return response;
+        } finally {
+            if (!updated) imageStore.discard(prepared);
+        }
+    }
+
+    @Transactional
+    Response updateAnswerTransactional(ForumAnswer forumAnswer, Long userId, ForumImageStore.PreparedContent prepared){
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
 
@@ -143,9 +171,9 @@ public class ForumAnswerOrm {
         if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
 
         // Sanitize content and attach the editor's uploads to the parent post
-        if (forumAnswer.getContent() != null) {
+        if (prepared != null) {
             Long postId = forumAnswerAusDB.getPost() != null ? forumAnswerAusDB.getPost().getId() : null;
-            forumAnswerAusDB.setContent(imageStore.prepareContent(forumAnswer.getContent(), postId, userId));
+            forumAnswerAusDB.setContent(imageStore.attachPrepared(prepared, postId, userId));
         }
         forumAnswerAusDB.setEditDate(Time.currentTimeInMillis());
         forumAnswerAusDB.setEditor(user);

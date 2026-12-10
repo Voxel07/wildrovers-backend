@@ -53,7 +53,9 @@ public class ForumImageResource {
             @PathParam("variant") String variant,
             @PathParam("filename") String filename,
             @QueryParam("exp") Long exp,
-            @QueryParam("sig") String sig) {
+            @QueryParam("sig") String sig,
+            @jakarta.ws.rs.HeaderParam("If-None-Match") String ifNoneMatch,
+            @jakarta.ws.rs.HeaderParam("If-Modified-Since") String ifModifiedSince) {
 
         java.nio.file.Path requested = imageStore.resolve(postId, variant, filename);
         if (requested == null) {
@@ -112,11 +114,8 @@ public class ForumImageResource {
             default            -> "application/octet-stream";
         };
 
-        return Response.ok(file, mediaType)
-            .header("Cache-Control", cacheControl)
-            .header("Vary", "Authorization")
-            .header("X-Content-Type-Options", "nosniff")
-            .build();
+        return helper.ConditionalFile.respond(file, mediaType, cacheControl, ifNoneMatch, ifModifiedSince,
+                "Vary", "Authorization", "X-Content-Type-Options", "nosniff");
     }
 
     private User currentUser() {

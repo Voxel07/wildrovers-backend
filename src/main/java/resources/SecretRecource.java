@@ -125,7 +125,7 @@ public class SecretRecource {
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
-    @jakarta.transaction.Transactional
+    @jakarta.transaction.Transactional(jakarta.transaction.Transactional.TxType.NOT_SUPPORTED)
     public Response resetPassword(ResetPasswordRequest request) {
         if (request == null || request.token == null || request.token.isBlank() || request.password == null
                 || request.password.length() < 8 || request.password.length() > 256) {
@@ -134,6 +134,12 @@ public class SecretRecource {
                     .build();
         }
 
+        String passwordHash = tools.PasswordHasher.hash(request.password);
+        return applyResetPassword(request, passwordHash);
+    }
+
+    @jakarta.transaction.Transactional
+    Response applyResetPassword(ResetPasswordRequest request, String passwordHash) {
         model.Users.Secret secret = secretOrm.findByResetToken(request.token.trim());
         if (secret == null) {
             return Response.status(Response.Status.BAD_REQUEST)
@@ -154,7 +160,6 @@ public class SecretRecource {
                     .build();
         }
 
-        String passwordHash = io.quarkus.elytron.security.common.BcryptUtil.bcryptHash(request.password);
         secret.setPassword(passwordHash);
         secret.setResetToken(null);
         secret.setResetTokenTimestamp(null);

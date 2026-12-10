@@ -74,8 +74,13 @@ public class NotificationPreferenceResource {
             service.recordWebhookResult(target.id(), success, "HTTP " + status);
             return success ? Response.ok(Map.of("message", "Webhook erfolgreich getestet")).build()
                     : Response.status(502).entity(Map.of("message", "Webhook antwortete mit HTTP " + status)).build();
+        } catch (WebhookSender.UrlRejectedException e) {
+            // The address checks failed (the details are in the server log): one generic answer.
+            service.recordWebhookResult(target.id(), false, WebhookSender.CONNECTION_FAILED);
+            return Response.status(400).entity(Map.of("message", WebhookSender.URL_REJECTED_MESSAGE)).build();
         } catch (Exception e) {
-            service.recordWebhookResult(target.id(), false, e.getMessage());
+            io.quarkus.logging.Log.warnf("Webhook test for user %s failed: %s", user.getId(), e.toString());
+            service.recordWebhookResult(target.id(), false, WebhookSender.CONNECTION_FAILED);
             return Response.status(502).entity(Map.of("message", "Webhook-Test fehlgeschlagen")).build();
         }
     }

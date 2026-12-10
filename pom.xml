@@ -148,6 +148,16 @@
     </dependency>
   </dependencies>
   <build>
+    <resources>
+      <!-- Never package the development key pair, wherever a checkout keeps it. -->
+      <resource>
+        <directory>src/main/resources</directory>
+        <excludes>
+          <exclude>devPrivateKey.pem</exclude>
+          <exclude>devPublicKey.pem</exclude>
+        </excludes>
+      </resource>
+    </resources>
     <plugins>
       <plugin>
         <groupId>io.quarkus</groupId>

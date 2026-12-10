@@ -1,5 +1,6 @@
 package tools;
 
+import org.owasp.html.CssSchema;
 import org.owasp.html.HtmlPolicyBuilder;
 import org.owasp.html.PolicyFactory;
 import org.owasp.html.Sanitizers;
@@ -35,6 +36,34 @@ public class HtmlSanitizer {
             .toFactory();
 
     /**
+     * The only CSS the editor needs: text colour, background colour and alignment. Everything else
+     * (position, z-index, inset, top, left, size, margins, url(...) values, ...) is dropped, so a
+     * post can never overlay or restyle the page around it.
+     */
+    static final java.util.List<String> ALLOWED_STYLE_PROPERTIES = java.util.List.of("color", "background-color", "text-align");
+
+    private static final PolicyFactory STYLES = new HtmlPolicyBuilder()
+            .allowStyling(CssSchema.withProperties(ALLOWED_STYLE_PROPERTIES))
+            .toFactory();
+
+    /** Class names Quill writes for alignment, indentation, size, font and direction. */
+    private static final java.util.regex.Pattern ALLOWED_CLASS =
+            java.util.regex.Pattern.compile("^ql-(align|indent|size|font|direction)-[a-z0-9-]+$");
+
+    /** Keeps the allowed class tokens of a class attribute; the attribute is dropped when none is left. */
+    static String filterClassTokens(String element, String attribute, String value) {
+        if (value == null) return null;
+        StringBuilder kept = new StringBuilder();
+        for (String token : value.trim().split("\\s+")) {
+            if (!token.isEmpty() && ALLOWED_CLASS.matcher(token).matches()) {
+                if (kept.length() > 0) kept.append(' ');
+                kept.append(token);
+            }
+        }
+        return kept.length() == 0 ? null : kept.toString();
+    }
+
+    /**
      * Forum-safe HTML policy built from OWASP pre-built policies plus
      * custom heading/code/blockquote elements.
      * allowStandardUrlProtocols() strips javascript: and data: URIs automatically.
@@ -45,10 +74,10 @@ public class HtmlSanitizer {
         .and(Sanitizers.LINKS)         // a[href] — http/https only
         .and(FORUM_IMAGES)             // img[src] — only our own /forum/img/ files
         .and(Sanitizers.TABLES)        // table, thead, tbody, tr, td, th
-        .and(Sanitizers.STYLES)        // style attribute (safe subset)
+        .and(STYLES)                   // style attribute: color, background-color, text-align only
         .and(new HtmlPolicyBuilder()   // extra tags Quill uses
             .allowElements("code", "pre", "span", "sub", "sup")
-            .allowAttributes("class").globally()
+            .allowAttributes("class").matching(HtmlSanitizer::filterClassTokens).globally()
             .allowStandardUrlProtocols()
             .toFactory());
 
@@ -65,7 +94,26 @@ public class HtmlSanitizer {
      * No tags allowed — only the text content is preserved.
      */
     public String sanitizeTitle(String title) {
-        if (title == null || title.isBlank()) return title;
-        return new HtmlPolicyBuilder().toFactory().sanitize(title).trim();
+        return stripHtml(title);
+    }
+
+    private static final PolicyFactory NO_HTML = new HtmlPolicyBuilder().toFactory();
+
+    /**
+     * A plain-text field (names, notes, poll texts): every tag is stripped, then the entities the
+     * sanitizer writes for {@code & < > " + = @} are decoded again, so {@code Topf & <b>Deckel</b>}
+     * is stored as {@code Topf & Deckel}. The frontend renders these fields as text, never as HTML,
+     * so the stored value must not be entity-encoded. Titles of posts and topics keep using
+     * {@link #sanitizeTitle}.
+     */
+    public static String plainText(String text) {
+        if (text == null) return null;
+        return org.owasp.html.Encoding.decodeHtml(NO_HTML.sanitize(text)).trim();
+    }
+
+    /** Static variant of {@link #sanitizeTitle} for code that has no injected sanitizer. */
+    public static String stripHtml(String text) {
+        if (text == null || text.isBlank()) return text;
+        return NO_HTML.sanitize(text).trim();
     }
 }
