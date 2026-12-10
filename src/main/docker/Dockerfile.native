@@ -20,4 +20,6 @@ COPY --chown=185:0 --chmod=0755 target/*-runner /work/application
 
 EXPOSE 8080
 USER 185
-ENTRYPOINT ["./application", "-Dquarkus.http.host=0.0.0.0"]
+# Heap below the 1 GB container limit (docker-compose mem_limit), leaving room for image decoding
+# buffers, thread stacks and the native runtime; BACKEND_MAX_HEAP in compose overrides this.
+ENTRYPOINT ["./application", "-Xmx640m", "-Dquarkus.http.host=0.0.0.0"]

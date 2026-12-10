@@ -99,6 +99,22 @@ class PackingResourceTest {
 
     @Test
     @TestSecurity(user = "packingOwner", roles = "Frischling")
+    void plainTextPackingNamesStillMatchEventTitles() {
+        Long event = event("Topf & Deckel");
+        Number template = given().contentType(ContentType.JSON)
+                .body(Map.of("name", " Topf & <b>Deckel</b> ", "category", "<i>A & B</i>", "items",
+                        List.of(Map.of("name", "<script>x</script>a", "quantity", 1, "shared", true))))
+                .post("/packing/templates").then().statusCode(200)
+                .body("name", is("Topf & Deckel")).body("category", is("A & B"))
+                .body("items[0].name", is("a")).extract().path("id");
+        given().get("/packing/events/" + event).then().statusCode(200)
+                .body("standardName", is("Topf & Deckel")).body("standardItems.size()", is(1));
+        given().delete("/packing/templates/" + template).then().statusCode(204);
+        given().delete("/event/" + event).then().statusCode(200);
+    }
+
+    @Test
+    @TestSecurity(user = "packingOwner", roles = "Frischling")
     void membersCanReuseInventoryAndTemplatesAndSeeOnlyTheirOwnPersonalChecks() {
         Number inventory = given().contentType(ContentType.JSON)
                 .body(Map.of("name", "Generator", "quantity", 2, "storageLocation", "Halle",

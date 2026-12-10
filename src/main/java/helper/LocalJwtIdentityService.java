@@ -35,6 +35,9 @@ public class LocalJwtIdentityService {
     @Inject
     AccountSnapshotCache accounts;
 
+    @Inject
+    RevokedSessionCache revokedSessions;
+
     @ActivateRequestContext
     public SecurityIdentity authenticate(String token) {
         try {
@@ -51,6 +54,13 @@ public class LocalJwtIdentityService {
                 throw new AuthenticationFailedException();
             }
 
+            // A logout revokes the session behind the token: same 401 as for an expired token.
+            Object sid = jwt.getClaim(JWT.SESSION_ID_CLAIM);
+            if (sid != null && revokedSessions.isRevoked(sessionIdOf(sid))) {
+                Telemetry.event("auth.token_revoked", "auth.method", "local", "user.id", userId, "reason", "session_ended");
+                throw new AuthenticationFailedException();
+            }
+
             return QuarkusSecurityIdentity.builder()
                     .setPrincipal(jwt)
                     .addRoles(Set.of(account.role()))
@@ -64,6 +74,10 @@ public class LocalJwtIdentityService {
             Telemetry.warn("Local JWT validation failed", e, "auth.method", "local");
             throw new AuthenticationFailedException(e);
         }
+    }
+
+    private static String sessionIdOf(Object claim) {
+        return claim instanceof jakarta.json.JsonString string ? string.getString() : claim.toString();
     }
 
     private static Long parseUserId(String subject) {

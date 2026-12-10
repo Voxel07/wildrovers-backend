@@ -28,7 +28,6 @@ import io.quarkus.security.jpa.Password;
 import io.quarkus.security.jpa.Roles;
 import io.quarkus.security.jpa.UserDefinition;
 import io.quarkus.security.jpa.Username;
-import io.quarkus.elytron.security.common.BcryptUtil;
 import model.Forum.ForumAnswer;
 import model.Forum.ForumCategory;
 import model.Forum.ForumPost;
@@ -245,7 +244,7 @@ public class User {
             Boolean isActive) {
         this.email = email;
         this.userName = userName;
-        this.password = BcryptUtil.bcryptHash(password);
+        this.password = tools.PasswordHasher.hash(password);
         this.firstName = firstName;
         this.lastName = lastName;
         this.role = role;

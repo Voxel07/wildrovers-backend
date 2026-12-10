@@ -8,6 +8,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
@@ -16,7 +17,12 @@ import model.User;
 
 @Entity
 @Table(name = "NOTIFICATION_RECEIPT", uniqueConstraints = @UniqueConstraint(
-        name = "uq_notification_receipt_user_item", columnNames = { "user_id", "item_id" }))
+        name = "uq_notification_receipt_user_item", columnNames = { "user_id", "item_id" }),
+        indexes = {
+                @Index(name = "IDX_NOTIFICATION_RECEIPT_WEBHOOK_DUE",
+                        columnList = "webhook_requested, acknowledged_at, webhook_next_attempt_at"),
+                @Index(name = "IDX_NOTIFICATION_RECEIPT_EMAIL_DUE",
+                        columnList = "email_requested, acknowledged_at, email_next_attempt_at") })
 public class NotificationReceipt {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

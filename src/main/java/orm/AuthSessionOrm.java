@@ -33,8 +33,17 @@ public class AuthSessionOrm {
     /** Result of a refresh lookup; {@code newToken} is set only for {@link Outcome#ROTATED}. */
     public record Refresh(Outcome outcome, AuthSession session, String newToken) { }
 
+    /** A new session: the raw refresh token for the cookie and the session id for the access token's {@code sid}. */
+    public record Created(String refreshToken, Long sessionId) { }
+
+    /** The session a logout ended. */
+    public record Revoked(Long sessionId, Long userId) { }
+
     @Inject
     EntityManager em;
+
+    @Inject
+    helper.RevokedSessionCache revokedSessions;
 
     @ConfigProperty(name = "app.auth.refresh-token-ttl", defaultValue = "7d")
     Duration idleTtl;
@@ -46,9 +55,15 @@ public class AuthSessionOrm {
     String encryptionKey;
 
     /** Creates a session and returns the raw refresh token for the cookie. */
+    public String create(Long userId, int tokenVersion, String loginMethod, String idpRefreshToken,
+            Long idpAccessExpiresAt, String userAgent) {
+        return createSession(userId, tokenVersion, loginMethod, idpRefreshToken, idpAccessExpiresAt, userAgent).refreshToken();
+    }
+
+    /** Creates a session; the result has the raw refresh token and the new session's id. */
     @Transactional
     @WithSpan
-    public String create(Long userId, int tokenVersion, String loginMethod, String idpRefreshToken,
+    public Created createSession(Long userId, int tokenVersion, String loginMethod, String idpRefreshToken,
             Long idpAccessExpiresAt, String userAgent) {
         String token = AesGcm.randomToken();
         long now = Time.currentTimeInMillis();
@@ -63,7 +78,8 @@ public class AuthSessionOrm {
         session.setIdpAccessExpiresAt(idpAccessExpiresAt);
         session.setUserAgent(userAgent != null && userAgent.length() > 255 ? userAgent.substring(0, 255) : userAgent);
         em.persist(session);
-        return token;
+        em.flush();
+        return new Created(token, session.getId());
     }
 
     /** Validates the presented refresh token and rotates it. */
@@ -88,6 +104,7 @@ public class AuthSessionOrm {
             Telemetry.warn("Refresh token reuse detected; ending the session",
                     "auth.session.id", replaced.getId(), "user.id", replaced.getUserId(), "security.event", "refresh_token_reuse");
             replaced.setRevokedAt(now);
+            revokedSessions.revoke(replaced.getId());
             return new Refresh(Outcome.REUSED, replaced, null);
         }
         if (session.getRevokedAt() != null) {
@@ -95,6 +112,7 @@ public class AuthSessionOrm {
         }
         if (now - session.getLastUsedAt() > idleTtl.toMillis() || now - session.getCreatedAt() > maxAge.toMillis()) {
             session.setRevokedAt(now);
+            revokedSessions.revoke(session.getId());
             return new Refresh(Outcome.EXPIRED, session, null);
         }
         String token = AesGcm.randomToken();
@@ -112,19 +130,26 @@ public class AuthSessionOrm {
         if (session != null && session.getRevokedAt() == null) {
             session.setRevokedAt(Time.currentTimeInMillis());
         }
+        // Even if the row was already revoked: the access token of that session must stop working now.
+        revokedSessions.revoke(sessionId);
     }
 
-    /** Ends the session behind a refresh cookie, if any (logout). Returns its account id. */
+    /**
+     * Ends the session behind a refresh cookie, if any (logout), and revokes its access tokens
+     * (see {@link helper.RevokedSessionCache}). Returns the session and its account, or null.
+     */
     @Transactional
     @WithSpan
-    public Long revokeByToken(String presentedToken) {
+    public Revoked revokeByToken(String presentedToken) {
         if (presentedToken == null || presentedToken.isBlank()) return null;
         String hash = SecretOrm.hashResetToken(presentedToken);
         AuthSession session = findBy("tokenHash", hash);
         if (session == null) session = findBy("previousTokenHash", hash);
-        if (session == null || session.getRevokedAt() != null) return null;
+        if (session == null) return null;
+        revokedSessions.revoke(session.getId());
+        if (session.getRevokedAt() != null) return null; // already ended; nothing more to do for "all"
         session.setRevokedAt(Time.currentTimeInMillis());
-        return session.getUserId();
+        return new Revoked(session.getId(), session.getUserId());
     }
 
     @Transactional

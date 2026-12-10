@@ -36,6 +36,33 @@ import java.util.UUID;
 public class WebhookSender {
     @ConfigProperty(name = "notification.webhook.require-https", defaultValue = "true") boolean requireHttps;
     @ConfigProperty(name = "notification.webhook.timeout-seconds", defaultValue = "8") int timeoutSeconds;
+    /** Upper bound for one delivery (connect, TLS handshake, request and response together). */
+    @ConfigProperty(name = "notification.webhook.deadline-seconds", defaultValue = "15") int deadlineSeconds;
+
+    /** What a user is told when the target cannot be resolved or points at a forbidden address. */
+    public static final String URL_REJECTED_MESSAGE = "Die Webhook-URL ist nicht erreichbar oder nicht erlaubt.";
+    /** What is stored as {@code last_error} when no HTTP status is available. */
+    public static final String CONNECTION_FAILED = "Verbindung fehlgeschlagen";
+
+    /**
+     * The target failed the DNS or address checks. The message is deliberately the same for every
+     * cause (unknown host, private address, ...): it would otherwise let a user probe the internal
+     * network through error texts. The reason is only logged.
+     */
+    public static class UrlRejectedException extends IllegalArgumentException {
+        public UrlRejectedException(String logDetail, Throwable cause) {
+            super(URL_REJECTED_MESSAGE, cause);
+            io.quarkus.logging.Log.warnf("Webhook target rejected: %s", logDetail);
+        }
+    }
+
+    /** Closes sockets whose delivery ran past its deadline. */
+    private static final java.util.concurrent.ScheduledExecutorService WATCHDOG =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread thread = new Thread(r, "webhook-deadline");
+                thread.setDaemon(true);
+                return thread;
+            });
 
     /** A validated destination: the exact address to connect to plus the original URL parts. */
     record Target(URI uri, InetAddress address, int port, boolean https) { }
@@ -45,39 +72,43 @@ public class WebhookSender {
     }
 
     Target resolveTarget(String value) {
+        URI uri;
         try {
-            URI uri = URI.create(value);
-            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
-            if (uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null) {
-                throw new IllegalArgumentException("Ungültige Webhook-URL");
-            }
-            if (!"https".equals(scheme) && !"http".equals(scheme)) {
-                throw new IllegalArgumentException("Nur HTTP(S)-Webhook-URLs sind erlaubt");
-            }
-            if (requireHttps && !"https".equals(scheme)) {
-                throw new IllegalArgumentException("Webhook-URLs müssen HTTPS verwenden");
-            }
-            String host = uri.getHost();
-            if (host.startsWith("[") && host.endsWith("]")) {
-                host = host.substring(1, host.length() - 1);
-            }
-            InetAddress[] addresses = InetAddress.getAllByName(host);
-            if (addresses.length == 0) {
-                throw new IllegalArgumentException("Webhook-Ziel konnte nicht aufgelöst werden");
-            }
-            for (InetAddress address : addresses) {
-                if (!isPublicAddress(address)) {
-                    throw new IllegalArgumentException("Private oder lokale Webhook-Ziele sind nicht erlaubt");
-                }
-            }
-            boolean https = "https".equals(scheme);
-            int port = uri.getPort() > 0 ? uri.getPort() : (https ? 443 : 80);
-            return new Target(uri, addresses[0], port, https);
+            uri = URI.create(value);
         } catch (IllegalArgumentException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Webhook-Ziel konnte nicht validiert werden", e);
+            throw new IllegalArgumentException("Ungültige Webhook-URL");
         }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+        if (uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null) {
+            throw new IllegalArgumentException("Ungültige Webhook-URL");
+        }
+        if (!"https".equals(scheme) && !"http".equals(scheme)) {
+            throw new IllegalArgumentException("Nur HTTP(S)-Webhook-URLs sind erlaubt");
+        }
+        if (requireHttps && !"https".equals(scheme)) {
+            throw new IllegalArgumentException("Webhook-URLs müssen HTTPS verwenden");
+        }
+        String host = uri.getHost();
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length() - 1);
+        }
+        InetAddress[] addresses;
+        try {
+            addresses = InetAddress.getAllByName(host);
+        } catch (Exception e) {
+            throw new UrlRejectedException("host " + host + " could not be resolved: " + e, e);
+        }
+        if (addresses.length == 0) {
+            throw new UrlRejectedException("host " + host + " resolved to no address", null);
+        }
+        for (InetAddress address : addresses) {
+            if (!isPublicAddress(address)) {
+                throw new UrlRejectedException("host " + host + " resolves to non-public address " + address.getHostAddress(), null);
+            }
+        }
+        boolean https = "https".equals(scheme);
+        int port = uri.getPort() > 0 ? uri.getPort() : (https ? 443 : 80);
+        return new Target(uri, addresses[0], port, https);
     }
 
     /** True only for globally routable unicast addresses. */
@@ -126,6 +157,11 @@ public class WebhookSender {
 
     public int send(String url, String secret, String eventType, String body, String deliveryId) throws Exception {
         Target target = resolveTarget(url); // Validated address is the one we connect to.
+        return deliver(target, secret, eventType, body, deliveryId);
+    }
+
+    /** Sends the request to an already validated target; the whole exchange is bound by the delivery deadline. */
+    int deliver(Target target, String secret, String eventType, String body, String deliveryId) throws Exception {
         String timestamp = Long.toString(System.currentTimeMillis() / 1000L);
         String signature = sign(secret, timestamp + "." + body);
         byte[] payload = body.getBytes(StandardCharsets.UTF_8);
@@ -149,12 +185,27 @@ public class WebhookSender {
                 + "Connection: close\r\n\r\n";
 
         int timeoutMillis = timeoutSeconds * 1000;
-        try (Socket socket = open(target, timeoutMillis)) {
+        Socket plain = new Socket();
+        // The per-operation timeouts alone allow a receiver to dribble bytes for minutes; the watchdog
+        // closes the socket when the whole delivery has used up its deadline.
+        java.util.concurrent.ScheduledFuture<?> deadline = WATCHDOG.schedule(() -> closeQuietly(plain),
+                Math.max(1, deadlineSeconds), java.util.concurrent.TimeUnit.SECONDS);
+        try (Socket socket = open(plain, target, timeoutMillis)) {
             OutputStream out = socket.getOutputStream();
             out.write(request.getBytes(StandardCharsets.US_ASCII));
             out.write(payload);
             out.flush();
             return parseStatus(readStatusLine(socket.getInputStream()));
+        } finally {
+            deadline.cancel(false);
+        }
+    }
+
+    private static void closeQuietly(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+            // Closing is the point; there is nothing else to do.
         }
     }
 
@@ -174,8 +225,7 @@ public class WebhookSender {
         return length == 0 ? null : new String(buffer, 0, length, StandardCharsets.ISO_8859_1);
     }
 
-    private Socket open(Target target, int timeoutMillis) throws IOException {
-        Socket plain = new Socket();
+    private Socket open(Socket plain, Target target, int timeoutMillis) throws IOException {
         try {
             plain.connect(new InetSocketAddress(target.address(), target.port()), timeoutMillis);
             plain.setSoTimeout(timeoutMillis);

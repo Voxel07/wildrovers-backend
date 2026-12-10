@@ -84,4 +84,22 @@ class SafeImageReaderTest {
             Files.deleteIfExists(file);
         }
     }
+
+    @Test
+    void largeImagesAreDecodedSubsampledButEndUpAtTheSameSize() throws Exception {
+        assertEquals(1, SafeImageReader.subsamplingFor(1500, 900, 1000));
+        assertEquals(1, SafeImageReader.subsamplingFor(1999, 900, 1000));
+        assertEquals(2, SafeImageReader.subsamplingFor(2000, 900, 1000));
+        assertEquals(5, SafeImageReader.subsamplingFor(900, 5000, 1000));
+        assertEquals(1, SafeImageReader.subsamplingFor(9000, 9000, Integer.MAX_VALUE));
+
+        BufferedImage big = new BufferedImage(5000, 2500, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+        ImageIO.write(big, "jpg", jpeg);
+        BufferedImage image = SafeImageReader.readOriented(jpeg.toByteArray(), 100_000_000L, 1000, "jpg");
+        assertEquals(1000, image.getWidth());
+        assertEquals(500, image.getHeight());
+        // Without a target the image is read in full.
+        assertEquals(5000, SafeImageReader.read(jpeg.toByteArray(), 100_000_000L).getWidth());
+    }
 }

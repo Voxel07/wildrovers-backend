@@ -69,7 +69,28 @@ public class GalleryResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response getAllGalleries() {
         List<Gallery> list = galleryOrm.getAllGalleries();
+        User viewer = userPrincipalResolver.resolveUser();
+        if (!canSeeAlbumUrls(viewer)) {
+            list = list.stream().map(GalleryResource::withoutUrl).toList();
+        }
         return Response.ok(list).build();
+    }
+
+    /** Album links (shared Immich albums) are for the team: Frischling and above. */
+    static boolean canSeeAlbumUrls(User viewer) {
+        return viewer != null && model.Users.Roles.hasRequiredRole(viewer.getRole(), model.Users.Roles.FRESHMAN);
+    }
+
+    /** A response copy of the album without its link; the managed entity stays untouched. */
+    static Gallery withoutUrl(Gallery album) {
+        Gallery copy = new Gallery();
+        copy.setId(album.getId());
+        copy.setTitle(album.getTitle());
+        copy.setLocation(album.getLocation());
+        copy.setDate(album.getDate());
+        copy.setCreator(album.getCreator());
+        copy.setUrl(null);
+        return copy;
     }
 
     @ConfigProperty(name = "gallery.immich.drop-url")

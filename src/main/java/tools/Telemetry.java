@@ -52,8 +52,58 @@ public final class Telemetry {
         span.addEvent(name, toAttributes(keyValues));
     }
 
+    private static final org.jboss.logging.Logger SECURITY_LOG = org.jboss.logging.Logger.getLogger("security");
+
+    /**
+     * Security events (those tagged {@code security.event}: rate limits, rejected CSRF checks, blocked
+     * accounts, token reuse, ...) are also written to the console, so they are not lost when the
+     * OpenTelemetry export is disabled or down.
+     */
+    private static void logSecurityEvent(String message, Object[] keyValues) {
+        if (keyValues == null) return;
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            if ("security.event".equals(keyValues[i])) {
+                if (!withinConsoleBudget(String.valueOf(keyValues[i + 1]))) return;
+                StringBuilder line = new StringBuilder("SECURITY event=").append(AuditLogger.oneLine(keyValues[i + 1]))
+                        .append(" message=").append(AuditLogger.oneLine(message));
+                for (int j = 0; j + 1 < keyValues.length; j += 2) {
+                    if (j != i) line.append(' ').append(AuditLogger.oneLine(keyValues[j])).append('=')
+                            .append(AuditLogger.oneLine(keyValues[j + 1]));
+                }
+                SECURITY_LOG.info(line.toString());
+                return;
+            }
+        }
+    }
+
+    private static final int CONSOLE_EVENTS_PER_MINUTE = 30;
+    private static final java.util.concurrent.ConcurrentHashMap<String, long[]> CONSOLE_BUDGET =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * A flood of one kind of event (a client hammering a rate limit) must not flood the console
+     * log: after {@value #CONSOLE_EVENTS_PER_MINUTE} lines of one event type per minute the rest is
+     * summarised once when the next minute starts. The span events are not limited.
+     */
+    private static boolean withinConsoleBudget(String event) {
+        long minute = System.currentTimeMillis() / 60_000L;
+        long[] state = CONSOLE_BUDGET.computeIfAbsent(event, k -> new long[] { minute, 0 });
+        synchronized (state) {
+            if (state[0] != minute) {
+                if (state[1] > CONSOLE_EVENTS_PER_MINUTE) {
+                    SECURITY_LOG.infof("SECURITY event=%s suppressed=%d (previous minute)", AuditLogger.oneLine(event),
+                            state[1] - CONSOLE_EVENTS_PER_MINUTE);
+                }
+                state[0] = minute;
+                state[1] = 0;
+            }
+            return ++state[1] <= CONSOLE_EVENTS_PER_MINUTE;
+        }
+    }
+
     /** Something unexpected but handled: recorded as a {@code warning} event. */
     public static void warn(String message, Object... keyValues) {
+        logSecurityEvent(message, keyValues);
         Span span = Span.current();
         if (!span.isRecording()) return;
         span.addEvent("warning", toAttributes(keyValues).toBuilder()
@@ -63,6 +113,7 @@ public final class Telemetry {
 
     /** A handled exception that did not fail the operation. */
     public static void warn(String message, Throwable error, Object... keyValues) {
+        logSecurityEvent(message, keyValues);
         Span span = Span.current();
         if (!span.isRecording()) return;
         span.recordException(error, toAttributes(keyValues).toBuilder()

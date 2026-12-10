@@ -19,6 +19,11 @@ You can run your application in dev mode that enables live coding using:
 ./mvnw compile quarkus:dev
 ```
 
+Dev mode signs login tokens with the key pair in `src/dev/resources/` (`devPrivateKey.pem`,
+`devPublicKey.pem`). Dev configuration reads these files directly from the checkout;
+neither JVM nor native packaged artifacts contain the development keys. Tests use their
+own key pair from `src/test/resources`.
+
 > **_NOTE:_**  Quarkus now ships with a Dev UI, which is available in dev mode only at http://localhost:8080/q/dev/.
 
 ## Packaging and running the application
@@ -104,6 +109,52 @@ target applies to new calendar links. Already linked events still use their
 original calendar and require a credential with access to it. An admin token
 can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
 
+## Security configuration
+
+* **Database user.** Run the backend as a dedicated database user that only has
+  `SELECT, INSERT, UPDATE, DELETE` on the application database, not as `root`. Give `CREATE, ALTER, INDEX`
+  only to the account that applies the SQL files in `migrations/` by hand (production validates the schema
+  and never changes it). Example:
+  `GRANT SELECT, INSERT, UPDATE, DELETE ON wildrovers.* TO 'wildrovers'@'%';`
+* **Keys.** In production `AUTH_SESSION_ENCRYPTION_KEY`, `NOTIFICATION_WEBHOOK_ENCRYPTION_KEY` and
+  `FORUM_IMAGE_SIGNING_KEY` must each be at least 32 characters and must not be a placeholder from
+  `.env.example`; otherwise the backend refuses to start. Generate them with `openssl rand -base64 48`.
+* **Authentik e-mail auto-linking.** `APP_OIDC_AUTO_LINK_BY_EMAIL` (default `true`) lets a first Authentik
+  login take over an unlinked local account with the same e-mail address. Keep it `true` **only if Authentik
+  verifies e-mail addresses** (no self-service e-mail change, no unverified enrollment); otherwise set it to
+  `false`: such a login is then refused with 409 and the user has to sign in with the password and ask the
+  board to link the account.
+* **SMTP.** In production a blank or unset `MAILER_START_TLS` means `REQUIRED`, unless `MAILER_SSL` or
+  `MAILER_TLS` is `true` (the connection is then encrypted from the start).
+* **Logins and mail.** Only failed password logins count towards the limit (10 per account and client address,
+  50 per account across all addresses, per 15 minutes). One address gets at most 2 mails of one type
+  (password reset, verification, "account exists", e-mail change) per hour.
+* **Passwords.** New password hashes use bcrypt cost 12; older hashes are upgraded at the next successful
+  password login. Signup verification codes are stored as a SHA-256 hash (plain six-digit values from before
+  the upgrade are still accepted until they expire).
+* **Logout.** Access tokens carry the id of their login session (`sid`); logging out revokes that id in
+  memory for the lifetime of an access token. Another instance honours the logout when the token expires.
+
+## Performance configuration
+
+* **Migration.** Apply `migrations/2026-12-10_audit_fixes.sql` before deploying: it adds the indexes the
+  notification jobs, the forum feed, the yearly fees and the packing-list match use, and trims
+  `PACKING_LIST.name` and `EVENT.title` (packing lists are matched to events by plain equality now).
+* **Database pool.** `DB_POOL_MAX` (default 16) is the largest number of database connections; the pool keeps
+  at least 2. bcrypt, image decoding, webhook DNS checks and calendar calls never hold a connection.
+* **Tracing.** `OTEL_SAMPLE_RATIO` (default `0.1`) is the share of requests whose traces are exported.
+* **Notification purge.** Every night at 04:30 (Europe/Berlin; `NOTIFICATION_PURGE_CRON`, Quartz syntax)
+  notifications older than `NOTIFICATION_RETENTION_DAYS` (default 180) are deleted in batches of 1000.
+  Webhook delivery now runs every 15 s by default (`NOTIFICATION_WEBHOOK_DELIVERY_INTERVAL`, was 5 s).
+* **Calendar sync.** Saving an event only queues the calendar update; one background worker sends it. The
+  scheduler still retries changes that failed.
+* **Memory.** The native image runs with `-Xmx640m` inside the 1 GB container limit (`BACKEND_MAX_HEAP` and
+  `BACKEND_MEM_LIMIT` in `.env`); OpenObserve is limited to `OPENOBSERVE_MEM_LIMIT` (default 512m).
+* **Images.** Photos, profile backgrounds and forum images are sent with `ETag` and `Last-Modified` and answer
+  conditional requests with 304. Large uploads are decoded subsampled. The forum image quota is a running
+  total kept in memory (re-read from disk by the nightly image cleanup), so run a single backend instance per
+  upload volume.
+
 # About this Project
 This is the backend for the www.wild-rovers.de homepage. It provides bunch of Rest endpoinst witch are secured by a role based system.
 
@@ -131,3 +182,10 @@ before deploying this backend: answer `editDate` is now epoch milliseconds and
 the unused `FORUM_PICTURE` table is archived and retired. Set
 `IMMICH_ALLOWED_HOST` to restrict album links to the exact Immich hostname.
 
+
+### Single backend instance
+
+Run exactly one backend instance (Java OR Rust, never both and never two replicas)
+against a given database and uploads directory at a time. Rate limits, the account
+snapshot cache, the revoked-session cache and forum image quota totals are
+per-process and are not coordinated between instances.

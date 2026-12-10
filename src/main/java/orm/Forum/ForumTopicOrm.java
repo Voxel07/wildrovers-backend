@@ -299,6 +299,13 @@ public class ForumTopicOrm {
 
         if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
 
+        // Creators who are not moderators may only remove their own topic while it holds no posts.
+        if (!model.Users.Roles.isModerator(user.getRole())
+                && em.createQuery("SELECT COUNT(p) FROM ForumPost p WHERE p.topic.id = :id", Long.class)
+                        .setParameter("id", topicId).getSingleResult() > 0) {
+            return Response.status(409).entity(ForumCategoryOrm.ONLY_EMPTY_CAN_BE_DELETED).build();
+        }
+
         try {
             Long categoryId = forumTopicAusDB.getCategory() != null ? forumTopicAusDB.getCategory().getId() : null;
             forumPostOrm.deleteAllPostsFromTopic(topicId);

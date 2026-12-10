@@ -11,7 +11,6 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
-import io.quarkus.elytron.security.common.BcryptUtil;
 import io.quarkus.cache.CacheResult;
 import io.quarkus.cache.CacheInvalidateAll;
 import org.wildfly.security.password.Password;
@@ -93,8 +92,32 @@ public class UserOrm {
     /** Same answer for a new sign-up and for an address that already has an account. */
     static final String SIGNUP_ACCEPTED = "Nutzer erfolgreich erstellt";
 
+    public static final String USERNAME_INVALID = "Der Benutzername muss 3–50 Zeichen lang sein und darf kein @ enthalten.";
+    public static final String NAME_TOO_LONG = "Vor- und Nachname dürfen höchstens 100 Zeichen lang sein.";
+    static final int USERNAME_MIN = 3;
+    static final int USERNAME_MAX = 50;
+    static final int PERSON_NAME_MAX = 100;
+
+    /**
+     * The trimmed user name, or null when it is not allowed: 3 to 50 characters, no {@code @}
+     * (that is how a login tells an e-mail address from a user name) and no control characters.
+     */
+    public static String normalizeUserName(String raw) {
+        if (raw == null) return null;
+        String name = raw.trim();
+        int length = name.codePointCount(0, name.length());
+        if (length < USERNAME_MIN || length > USERNAME_MAX || name.indexOf('@') >= 0) return null;
+        if (name.codePoints().anyMatch(Character::isISOControl)) return null;
+        return name;
+    }
+
+    /** First or last name: HTML stripped, entities decoded (plain text) and trimmed. */
+    public static String cleanPersonName(String raw) {
+        return tools.HtmlSanitizer.plainText(raw);
+    }
+
     /** Verified when the account does not exist, so a miss costs as much time as a wrong password. */
-    private static final String DUMMY_PASSWORD_HASH = BcryptUtil.bcryptHash(java.util.UUID.randomUUID().toString());
+    private static final String DUMMY_PASSWORD_HASH = tools.PasswordHasher.hash(java.util.UUID.randomUUID().toString());
 
     @ConfigProperty(name = "app.frontend-url", defaultValue = "http://localhost:5173")
     String frontendUrl;
@@ -441,6 +464,33 @@ public class UserOrm {
     @WithSpan
     public boolean isListed(Long id) {
         if (id == null) return false;
+        Boolean cached = LISTED.getIfPresent(id);
+        if (cached != null) return cached;
+        boolean listed = loadListed(id);
+        LISTED.put(id, listed);
+        return listed;
+    }
+
+    /**
+     * Photos and backgrounds are served very often; whether an account is listed (active and not
+     * blocked) is remembered per user id for 60 s. {@link #forgetListed} drops an entry as soon as
+     * the account changes in this process.
+     */
+    private static final com.github.benmanes.caffeine.cache.Cache<Long, Boolean> LISTED =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                    .expireAfterWrite(60, java.util.concurrent.TimeUnit.SECONDS)
+                    .maximumSize(10_000)
+                    .build();
+
+    public static void forgetListed(Long id) {
+        if (id != null) LISTED.invalidate(id);
+    }
+
+    public static void forgetAllListed() {
+        LISTED.invalidateAll();
+    }
+
+    private boolean loadListed(Long id) {
         return em.createQuery("SELECT COUNT(u) FROM User u WHERE u.id = :id AND u.isActive = true "
                 + "AND (u.isBlocked IS NULL OR u.isBlocked = false)", Long.class)
                 .setParameter("id", id).getSingleResult() > 0;
@@ -461,7 +511,22 @@ public class UserOrm {
             boolean emailVerified, String firstName, String lastName) { }
 
     /** Either the bound account or the reason why no account may be used. */
-    public record OidcResolution(User user, String problem) { }
+    public record OidcResolution(User user, String problem, int problemStatus) {
+        public OidcResolution(User user, String problem) {
+            this(user, problem, 403);
+        }
+    }
+
+    public static final String OIDC_LOCAL_ACCOUNT_EXISTS =
+            "Für diese E-Mail-Adresse existiert bereits ein lokales Konto. Bitte melde dich mit deinem Passwort an und wende dich an den Vorstand.";
+
+    /**
+     * Whether a first Authentik login may take over an unlinked local account with the same e-mail
+     * address. Only safe while Authentik verifies e-mail addresses (no self-service address change,
+     * no unverified enrollment); see the README.
+     */
+    @ConfigProperty(name = "app.oidc.auto-link-by-email", defaultValue = "true")
+    boolean autoLinkByEmail;
 
     /**
      * Resolves the account bound to an OIDC identity (issuer + subject).
@@ -474,9 +539,19 @@ public class UserOrm {
      * </ul>
      * The application role is synchronised from the identity provider's group mapping.
      */
-    @Transactional
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     @WithSpan
     public OidcResolution resolveOidcUser(OidcProfile profile, String mappedRole) {
+        boolean unbound = io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().call(
+                () -> findByOidcIdentity(profile.issuer(), profile.subject()) == null);
+        String passwordHash = unbound ? tools.PasswordHasher.hash(java.util.UUID.randomUUID().toString()) : null;
+        String secretHash = unbound ? tools.PasswordHasher.hash(java.util.UUID.randomUUID().toString()) : null;
+        return resolveOidcUserTransactional(profile, mappedRole, passwordHash, secretHash);
+    }
+
+    @Transactional
+    OidcResolution resolveOidcUserTransactional(OidcProfile profile, String mappedRole,
+            String passwordHash, String secretHash) {
         String role = mappedRole != null ? mappedRole : model.Users.Roles.VSISITOR;
         boolean changed = false;
         User user = findByOidcIdentity(profile.issuer(), profile.subject());
@@ -488,6 +563,11 @@ public class UserOrm {
                         "Dein Anmeldekonto liefert keine E-Mail-Adresse. Bitte wende dich an den Vorstand.");
             }
             User existing = findByEmail(email);
+            if (existing != null && existing.getOidcSubject() == null && !autoLinkByEmail) {
+                Telemetry.warn("OIDC auto-link by e-mail is disabled; refusing to link", "user.id", existing.getId(),
+                        "oidc.issuer", profile.issuer(), "security.event", "oidc_auto_link_refused");
+                return new OidcResolution(null, OIDC_LOCAL_ACCOUNT_EXISTS, 409);
+            }
             if (existing != null) {
                 if (existing.getOidcSubject() != null || !profile.emailVerified()) {
                     String reason = existing.getOidcSubject() != null
@@ -507,7 +587,7 @@ public class UserOrm {
                 // From now on Authentik vouches for this account, so that password and every session
                 // opened with it must stop working.
                 if (existing.getSecret() != null) {
-                    existing.getSecret().setPassword(BcryptUtil.bcryptHash(java.util.UUID.randomUUID().toString()));
+                    existing.getSecret().setPassword(secretHash);
                     existing.getSecret().clearPendingEmail();
                     existing.getSecret().setResetToken(null);
                     existing.getSecret().setResetTokenTimestamp(null);
@@ -518,7 +598,7 @@ public class UserOrm {
                 changed = true;
                 Telemetry.event("oidc.account_linked", "user.id", existing.getId(), "oidc.issuer", profile.issuer());
             } else {
-                user = createOidcUser(profile, email, role);
+                user = createOidcUser(profile, email, role, passwordHash, secretHash);
                 changed = true;
             }
         }
@@ -535,7 +615,7 @@ public class UserOrm {
         return new OidcResolution(user, null);
     }
 
-    private User createOidcUser(OidcProfile profile, String email, String role) {
+    private User createOidcUser(OidcProfile profile, String email, String role, String passwordHash, String secretHash) {
         String username = uniqueUsername(profile.preferredUsername(), profile.subject());
         Telemetry.event("oidc.account_created", "oidc.issuer", profile.issuer(), "user.role", role);
         User usr = new User();
@@ -548,13 +628,13 @@ public class UserOrm {
         usr.setOidcIssuer(profile.issuer());
         usr.setOidcSubject(profile.subject());
         // Local password login stays impossible until the user explicitly resets a password.
-        usr.setPassword(BcryptUtil.bcryptHash(java.util.UUID.randomUUID().toString()));
+        usr.setPassword(passwordHash);
         usr.setRegDate(Time.currentTimeInMillis());
         em.persist(usr);
 
         // Register secret for user, marked verified since they authenticated via OIDC
         String verificationId = secretOrm.generateVerificationId();
-        String dummyHash = BcryptUtil.bcryptHash(java.util.UUID.randomUUID().toString());
+        String dummyHash = secretHash;
         secretOrm.addSecret(usr.getId(), true, verificationId, dummyHash);
 
         recordSignupNotification(usr);
@@ -580,16 +660,36 @@ public class UserOrm {
         return candidate;
     }
 
-    @Transactional
     @CacheInvalidateAll(cacheName = "team-members")
     @WithSpan
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public Response addUser(model.Users.SignupRequest signup) {
-        String userName = signup.userName.trim();
+        String userName = normalizeUserName(signup.userName);
+        if (userName == null) {
+            return Response.status(Response.Status.BAD_REQUEST).entity(USERNAME_INVALID).build();
+        }
         String mail = signup.email.trim();
+        String firstName = cleanPersonName(signup.firstName);
+        String lastName = cleanPersonName(signup.lastName);
+        if (firstName == null || firstName.isEmpty()) {
+            return Response.status(Response.Status.BAD_REQUEST).entity("Der Vorname muss gesetzt sein.").build();
+        }
+        if (lastName == null || lastName.isEmpty()) {
+            return Response.status(Response.Status.BAD_REQUEST).entity("Der Nachname muss gesetzt sein.").build();
+        }
+        if (firstName.length() > PERSON_NAME_MAX || lastName.length() > PERSON_NAME_MAX) {
+            return Response.status(Response.Status.BAD_REQUEST).entity(NAME_TOO_LONG).build();
+        }
 
-        // Hash first so every branch below costs about the same time.
-        String passwordHash = BcryptUtil.bcryptHash(signup.password);
+        // Hash first so every branch below costs about the same time. It runs before the
+        // transaction is opened: bcrypt must never hold a database connection.
+        String passwordHash = tools.PasswordHasher.hash(signup.password);
+        return addUserTransactional(signup, userName, mail, firstName, lastName, passwordHash);
+    }
 
+    @Transactional
+    Response addUserTransactional(model.Users.SignupRequest signup, String userName, String mail, String firstName,
+            String lastName, String passwordHash) {
         // User names are public (forum, team page), so a taken one may be reported. It is checked
         // before the e-mail so the answer never depends on whether the address is registered.
         if (findByUsername(userName) != null) {
@@ -608,8 +708,8 @@ public class UserOrm {
         User usr = new User();
         usr.setUserName(userName);
         usr.setEmail(mail);
-        usr.setFirstName(signup.firstName.trim());
-        usr.setLastName(signup.lastName.trim());
+        usr.setFirstName(firstName);
+        usr.setLastName(lastName);
         usr.setPassword(passwordHash);
         usr.setRegDate(Time.currentTimeInMillis());
         usr.setActive(true);
@@ -643,10 +743,18 @@ public class UserOrm {
         }
     }
 
-    @Transactional
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     @CacheInvalidateAll(cacheName = "team-members")
     @WithSpan
     public Response updateUser(User u) {
+        String incoming = u.getPassword();
+        String passwordHash = incoming != null && !incoming.isBlank() && !incoming.startsWith("$2")
+                ? tools.PasswordHasher.hash(incoming) : null;
+        return updateUserTransactional(u, passwordHash);
+    }
+
+    @Transactional
+    Response updateUserTransactional(User u, String passwordHash) {
         User dbUser = em.find(User.class, u.getId());
         if (dbUser == null) {
             return Response.status(Response.Status.NOT_FOUND).entity("Keinen Nutzer mit diesen Daten gefunden").build();
@@ -654,15 +762,29 @@ public class UserOrm {
         if (u.getUserName() == null || u.getUserName().isBlank() || u.getEmail() == null || u.getEmail().isBlank()) {
             return Response.status(Response.Status.BAD_REQUEST).entity("Benutzername und E-Mail müssen gesetzt sein").build();
         }
+        // The rules apply when a name is set or changed; an old name that predates them stays editable around.
+        String newUserName = u.getUserName().trim();
+        if (!newUserName.equals(dbUser.getUserName())) {
+            newUserName = normalizeUserName(newUserName);
+            if (newUserName == null) {
+                return Response.status(Response.Status.BAD_REQUEST).entity(USERNAME_INVALID).build();
+            }
+        }
+        String newFirstName = u.getFirstName() != null && !u.getFirstName().isBlank() ? cleanPersonName(u.getFirstName()) : null;
+        String newLastName = u.getLastName() != null && !u.getLastName().isBlank() ? cleanPersonName(u.getLastName()) : null;
+        if ((newFirstName != null && newFirstName.length() > PERSON_NAME_MAX)
+                || (newLastName != null && newLastName.length() > PERSON_NAME_MAX)) {
+            return Response.status(Response.Status.BAD_REQUEST).entity(NAME_TOO_LONG).build();
+        }
 
         List<User> conflicts = em.createQuery(
                 "SELECT u FROM User u WHERE (u.userName = :userName OR u.email = :email) AND u.id <> :id", User.class)
-                .setParameter("userName", u.getUserName())
+                .setParameter("userName", newUserName)
                 .setParameter("email", u.getEmail())
                 .setParameter("id", u.getId())
                 .getResultList();
         for (User other : conflicts) {
-            String message = u.getUserName().equals(other.getUserName())
+            String message = newUserName.equals(other.getUserName())
                     ? "Username bereits vergeben" : "Email bereits vergeben";
             return Response.status(Response.Status.CONFLICT).entity(message).build();
         }
@@ -678,20 +800,20 @@ public class UserOrm {
             return Response.status(Response.Status.BAD_REQUEST).entity("Unbekannte Rolle").build();
         }
 
-        if (!u.getUserName().equals(dbUser.getUserName())) {
+        if (!newUserName.equals(dbUser.getUserName())) {
             forumCategoryOrm.invalidateCategoryCaches();
             // Topics, Posts, and Answers reference the User entity via JPA FK relations,
             // so they automatically reflect the updated username — no manual update needed.
         }
 
         // Update fields safely on dbUser
-        dbUser.setUserName(u.getUserName());
+        dbUser.setUserName(newUserName);
         dbUser.setEmail(u.getEmail());
-        if (u.getFirstName() != null && !u.getFirstName().isBlank()) {
-            dbUser.setFirstName(u.getFirstName());
+        if (newFirstName != null && !newFirstName.isEmpty()) {
+            dbUser.setFirstName(newFirstName);
         }
-        if (u.getLastName() != null && !u.getLastName().isBlank()) {
-            dbUser.setLastName(u.getLastName());
+        if (newLastName != null && !newLastName.isEmpty()) {
+            dbUser.setLastName(newLastName);
         }
         if (u.getRole() != null && !u.getRole().isBlank()) {
             dbUser.setRole(u.getRole());
@@ -727,7 +849,7 @@ public class UserOrm {
             String incoming = u.getPassword();
             if (!incoming.startsWith("$2")) {
                 if (dbUser.getSecret() != null) {
-                    dbUser.getSecret().setPassword(BcryptUtil.bcryptHash(incoming));
+                    dbUser.getSecret().setPassword(passwordHash);
                     dbUser.revokeTokens();
                 }
             }
@@ -740,26 +862,41 @@ public class UserOrm {
     }
 
     /** Outcome of a password login: either the account or the error response to return. */
-    public record LoginResult(User user, Response error) { }
+    public record LoginResult(User user, Response error, boolean credentialsRejected, AuthSessionOrm.Created session) {
+        public LoginResult(User user, Response error, boolean credentialsRejected) {
+            this(user, error, credentialsRejected, null);
+        }
+        public LoginResult(User user, Response error) {
+            this(user, error, false);
+        }
+    }
 
-    @Transactional
+    /** What the first, short login transaction read; the entity is detached once it ends. */
+    record LoginCandidate(User user, String passwordHash, boolean verified, int tokenVersion,
+            String oidcIssuer, String oidcSubject) { }
+
+    /**
+     * Local password login. bcrypt (verify and rehash) never runs while a transaction or database
+     * connection is held: the account is read in a short transaction, the password is checked
+     * outside of any transaction, and login time and a possible rehash are stored in a second short
+     * transaction.
+     */
     @WithSpan
-    public LoginResult authenticateLocal(User usr) {
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public LoginResult authenticateLocal(User usr, String userAgent) {
         if (usr == null || (usr.getUserName() == null && usr.getEmail() == null) || usr.getPassword() == null) {
             return new LoginResult(null, Response.status(Response.Status.BAD_REQUEST)
                     .entity("Bitte Benutzername/E-Mail und Passwort eingeben.").build());
         }
 
-        List<User> found = em.createQuery("SELECT u FROM User u WHERE u.userName = :val OR u.email = :val", User.class)
-                .setParameter("val", usr.getUserName() != null ? usr.getUserName() : usr.getEmail())
-                .setMaxResults(1)
-                .getResultList();
-        User user = found.isEmpty() ? null : found.get(0);
+        String identifier = (usr.getUserName() != null ? usr.getUserName() : usr.getEmail()).trim();
+        LoginCandidate candidate = loadLoginCandidate(identifier);
+        User user = candidate.user();
 
         // Always verify a password hash before revealing anything: unknown accounts are
         // checked against a dummy hash so the response time does not reveal them, and
         // account state is only disclosed to callers who know the password.
-        String storedPasswordHash = user != null && user.getSecret() != null ? user.getSecret().getPassword() : null;
+        String storedPasswordHash = candidate.passwordHash();
         boolean passwordMatches;
         try {
             passwordMatches = verifyBCryptPassword(
@@ -770,7 +907,7 @@ public class UserOrm {
             passwordMatches = false;
         }
         if (!passwordMatches) {
-            return new LoginResult(null, invalidCredentialsResponse());
+            return new LoginResult(null, invalidCredentialsResponse(), true);
         }
 
         // Authentik owns linked accounts: a local password would bypass a block or group change there.
@@ -782,7 +919,7 @@ public class UserOrm {
             return new LoginResult(null, Response.status(401).entity(response).build());
         }
 
-        if (!Boolean.TRUE.equals(user.getSecret().getIsVerifyed())) {
+        if (!candidate.verified()) {
             JsonObject response = jakarta.json.Json.createObjectBuilder()
                     .add("code", "ACCOUNT_NOT_VERIFIED")
                     .add("message", "Bitte verifiziere dein Konto")
@@ -796,8 +933,80 @@ public class UserOrm {
                     .entity(helper.AccountStatus.BLOCKED_MESSAGE).build());
         }
 
+        // Passwords hashed with an older, cheaper cost are upgraded now that the plain password is at hand.
+        String upgraded = tools.PasswordHasher.needsRehash(storedPasswordHash)
+                ? tools.PasswordHasher.hash(usr.getPassword()) : null;
+
+        return completeLoginSession(candidate, upgraded, userAgent);
+    }
+
+    @Transactional
+    LoginCandidate loadLoginCandidate(String identifier) {
+        User user = findForLogin(identifier);
+        String hash = user != null && user.getSecret() != null ? user.getSecret().getPassword() : null;
+        boolean verified = user != null && user.getSecret() != null
+                && Boolean.TRUE.equals(user.getSecret().getIsVerifyed());
+        return new LoginCandidate(user, hash, verified, user != null ? user.getTokenVersion() : 0,
+                user != null ? user.getOidcIssuer() : null, user != null ? user.getOidcSubject() : null);
+    }
+
+    @Inject AuthSessionOrm loginSessions;
+
+    @Transactional
+    LoginResult completeLoginSession(LoginCandidate candidate, String upgradedHash, String userAgent) {
+        User completed = completeLogin(candidate, upgradedHash);
+        if (completed == null) return new LoginResult(null, invalidCredentialsResponse(), true);
+        AuthSessionOrm.Created session = loginSessions.createSession(completed.getId(), completed.getTokenVersion(),
+                model.Users.AuthSession.METHOD_LOCAL, null, null, userAgent);
+        return new LoginResult(completed, null, false, session);
+    }
+
+    /**
+     * Second login transaction: stores login time/IP/country and, when the password was hashed
+     * with a lower cost, the upgraded hash (only if the stored hash is still the one that was
+     * verified, so a password change in between is never overwritten).
+     */
+    @Transactional
+    User completeLogin(LoginCandidate candidate, String upgradedHash) {
+        // Match password reset's SECRET -> USER lock order, then refresh both entities so a
+        // persistence-context snapshot cannot hide a concurrent reset or account change.
+        List<model.Users.Secret> secrets = em.createQuery(
+                "SELECT s FROM Secret s WHERE s.user.id = :id", model.Users.Secret.class)
+                .setParameter("id", candidate.user().getId())
+                .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList();
+        if (secrets.isEmpty()) return null;
+        model.Users.Secret secret = secrets.get(0);
+        em.refresh(secret, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        User user = em.find(User.class, candidate.user().getId(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (user == null) return null;
+        em.refresh(user, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (!java.util.Objects.equals(candidate.passwordHash(), secret.getPassword())
+                || candidate.tokenVersion() != user.getTokenVersion()
+                || !helper.AccountStatus.isUsable(user) || !Boolean.TRUE.equals(secret.getIsVerifyed())
+                || !java.util.Objects.equals(candidate.oidcIssuer(), user.getOidcIssuer())
+                || !java.util.Objects.equals(candidate.oidcSubject(), user.getOidcSubject())) return null;
+        if (upgradedHash != null) {
+            secret.setPassword(upgradedHash);
+            user.setPassword(upgradedHash);
+            Telemetry.event("auth.password_rehashed", "user.id", user.getId());
+        }
         recordLogin(user);
-        return new LoginResult(user, null);
+        return user;
+    }
+
+    /**
+     * The account for a login identifier: an identifier with an {@code @} is an e-mail address and
+     * only matches the e-mail column, anything else only matches the user name. One column per
+     * lookup keeps the result independent of row order (no {@code OR ... LIMIT 1}).
+     */
+    private User findForLogin(String identifier) {
+        if (identifier == null || identifier.isEmpty()) return null;
+        String column = identifier.indexOf('@') >= 0 ? "email" : "userName";
+        List<User> found = em.createQuery("SELECT u FROM User u WHERE u." + column + " = :val", User.class)
+                .setParameter("val", identifier)
+                .setMaxResults(1)
+                .getResultList();
+        return found.isEmpty() ? null : found.get(0);
     }
 
     /** Stores login time, IP and (when a local GeoIP database is configured) country. */
@@ -814,8 +1023,8 @@ public class UserOrm {
         }
     }
 
-    @Transactional
     @WithSpan
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public Response resendVerification(User credentials) {
         if (credentials == null || credentials.getPassword() == null
                 || (credentials.getUserName() == null && credentials.getEmail() == null)) {
@@ -829,20 +1038,17 @@ public class UserOrm {
             return invalidCredentialsResponse();
         }
 
-        User user = null;
+        // Short transaction for the lookup; bcrypt below runs without a transaction or connection.
+        LoginCandidate candidate = null;
         try {
-            List<User> found = em.createQuery(
-                    "SELECT u FROM User u WHERE u.userName = :identifier OR u.email = :identifier", User.class)
-                    .setParameter("identifier", identifier)
-                    .setMaxResults(1)
-                    .getResultList();
-            user = found.isEmpty() ? null : found.get(0);
+            candidate = loadLoginCandidate(identifier);
         } catch (Exception e) {
             Telemetry.warn("Login lookup failed", e);
         }
+        User user = candidate != null ? candidate.user() : null;
 
         // Unknown accounts are checked against a dummy hash, so the response time does not reveal them.
-        String storedPasswordHash = user != null && user.getSecret() != null ? user.getSecret().getPassword() : null;
+        String storedPasswordHash = candidate != null ? candidate.passwordHash() : null;
         boolean passwordMatches;
         try {
             passwordMatches = verifyBCryptPassword(
@@ -856,13 +1062,21 @@ public class UserOrm {
             return invalidCredentialsResponse();
         }
 
+        return issueVerificationCode(user.getId());
+    }
+
+    /** Second, short transaction of {@link #resendVerification}: new code, attempts reset, mail after commit. */
+    @Transactional
+    Response issueVerificationCode(Long userId) {
+        User user = em.find(User.class, userId);
+        if (user == null || user.getSecret() == null) return invalidCredentialsResponse();
         if (Boolean.TRUE.equals(user.getSecret().getIsVerifyed())) {
             return Response.status(Response.Status.CONFLICT)
                     .entity("Dieses Konto ist bereits verifiziert").build();
         }
 
         String verificationId = secretOrm.generateVerificationId();
-        user.getSecret().setVerificationId(verificationId);
+        user.getSecret().setVerificationId(SecretOrm.hashVerificationCode(verificationId));
         user.getSecret().setVerificationTimestamp(Time.currentTimeInMillis());
         user.getSecret().setVerificationAttempts(0);
         em.merge(user.getSecret());
@@ -917,7 +1131,8 @@ public class UserOrm {
     @WithSpan
     public List<User> getTeamMembers() {
         TypedQuery<User> query = em.createQuery(
-                "SELECT u FROM User u WHERE u.role IN ('Admin', 'Vorstand', 'Mitglied', 'Frischling') AND u.isActive = true",
+                "SELECT u FROM User u WHERE u.role IN ('Admin', 'Vorstand', 'Mitglied', 'Frischling') AND u.isActive = true "
+                        + "AND (u.isBlocked IS NULL OR u.isBlocked = false)",
                 User.class);
         List<User> users = query.getResultList();
         populateYearlyFees(users);
@@ -969,6 +1184,15 @@ public class UserOrm {
             Telemetry.event("profile.email_change_requested", "user.id", userId);
         }
         if (userName != null && !userName.isBlank()) {
+            // The rules apply to a new name; resending the current one (also an old one that predates them) is fine.
+            if (!userName.trim().equals(user.getUserName())) {
+                userName = normalizeUserName(userName);
+                if (userName == null) {
+                    throw new IllegalArgumentException(USERNAME_INVALID);
+                }
+            } else {
+                userName = userName.trim();
+            }
             User existing = findByUsername(userName);
             if (existing != null && !existing.getId().equals(userId)) {
                 throw new IllegalArgumentException(
@@ -984,10 +1208,14 @@ public class UserOrm {
             user.setUserName(userName);
         }
         if (firstName != null && !firstName.isBlank()) {
-            user.setFirstName(firstName);
+            String cleaned = cleanPersonName(firstName);
+            if (cleaned.length() > PERSON_NAME_MAX) throw new IllegalArgumentException(NAME_TOO_LONG);
+            if (!cleaned.isEmpty()) user.setFirstName(cleaned);
         }
         if (lastName != null && !lastName.isBlank()) {
-            user.setLastName(lastName);
+            String cleaned = cleanPersonName(lastName);
+            if (cleaned.length() > PERSON_NAME_MAX) throw new IllegalArgumentException(NAME_TOO_LONG);
+            if (!cleaned.isEmpty()) user.setLastName(cleaned);
         }
         user.setPhrase(phrase);
         user.setBirthday(birthday);
@@ -1015,8 +1243,14 @@ public class UserOrm {
     @CacheInvalidateAll(cacheName = "team-members")
     @WithSpan
     public String confirmEmailChange(Long userId, String code) {
-        User user = em.find(User.class, userId);
-        model.Users.Secret secret = user != null ? user.getSecret() : null;
+        // SELECT ... FOR UPDATE as the first read of the transaction: parallel guesses are counted one
+        // after the other, so at most five get through.
+        model.Users.Secret secret = em.createQuery("SELECT s FROM Secret s WHERE s.user.id = :id", model.Users.Secret.class)
+                .setParameter("id", userId)
+                .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+                .setMaxResults(1)
+                .getResultStream().findFirst().orElse(null);
+        User user = secret != null ? secret.getUser() : null;
         if (secret == null || secret.getPendingEmail() == null || secret.getPendingEmailCode() == null) {
             return "Es gibt keine offene Änderung der E-Mail-Adresse.";
         }

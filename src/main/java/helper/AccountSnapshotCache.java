@@ -47,10 +47,14 @@ public class AccountSnapshotCache {
     }
 
     public void invalidate(Long userId) {
-        if (userId != null) cache.invalidate(userId);
+        if (userId != null) {
+            cache.invalidate(userId);
+            UserOrm.forgetListed(userId);
+        }
     }
 
     public void invalidateAll() {
         cache.invalidateAll();
+        UserOrm.forgetAllListed();
     }
 }

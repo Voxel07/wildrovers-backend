@@ -240,9 +240,25 @@ public class ForumPostOrm {
      * @param userId
      * @return
      */
-    @Transactional
     @WithSpan
     public Response addPost(ForumPost forumPost, Long topicId, Long userId) {
+        // Decoding, resizing and saving embedded images, and sanitising, happen before the
+        // transaction is opened: a database connection must not be held during CPU-heavy work.
+        ForumImageStore.PreparedContent prepared = imageStore.prepareDetached(forumPost.getContent(), userId);
+        boolean created = false;
+        try {
+            Response response = addPostTransactional(forumPost, topicId, userId, prepared);
+            created = response.getStatus() == 201;
+            return response;
+        } finally {
+            // Rejected or rolled back: the images written for this request would stay orphaned.
+            if (!created) imageStore.discard(prepared);
+        }
+    }
+
+    @Transactional
+    Response addPostTransactional(ForumPost forumPost, Long topicId, Long userId,
+            ForumImageStore.PreparedContent prepared) {
         if (topicId == null)
             return Response.status(400).entity("Es muss ein Tehma angegeben werden").build();
         if (userId == null)
@@ -256,6 +272,13 @@ public class ForumPostOrm {
         // The Teamkasse topic has no posts; the Mitgliedsbeiträge topic is a normal topic.
         if (ForumTopic.TREASURY.equals(topic.getSpecialType())) {
             return Response.status(400).entity("In diesem Thema können keine Beiträge erstellt werden.").build();
+        }
+        // The Mitgliedsbeiträge topic holds the board's fee posts only (FeeOrm creates them as a board member).
+        if (ForumTopic.FEES.equals(topic.getSpecialType())) {
+            User poster = em.find(User.class, userId);
+            if (poster == null || !model.Users.Roles.isModerator(poster.getRole())) {
+                return Response.status(400).entity("In diesem Thema können keine Beiträge erstellt werden.").build();
+            }
         }
         String title = htmlSanitizer.sanitizeTitle(forumPost.getTitle());
         if (title == null || title.isBlank() || title.length() > 255) {
@@ -279,11 +302,14 @@ public class ForumPostOrm {
 
         // Sanitize user-submitted content before persisting
         forumPost.setTitle(title);
+        forumPost.setContent(prepared.html());
 
         forumPost.setCreationDate(Time.currentTimeInMillis());
 
         forumPost.setTopic(topic);
         forumPost.setCreator(user);
+        // Polls are created through the poll endpoints, which validate them; never cascade a client-supplied list.
+        forumPost.setPolls(new java.util.ArrayList<>());
         forumPost.setAnswerCount(0L);
         forumPost.setDislikes(0L);
         forumPost.setLikes(0L);
@@ -297,9 +323,9 @@ public class ForumPostOrm {
         }
         ForumCounters.adjust(em, "ForumTopic", "postCount", topicId, 1);
 
-        // Extract base64 images from the ORIGINAL content (before sanitization strips
-        // data: URIs), sanitize, and attach the author's editor uploads to this post.
-        forumPost.setContent(imageStore.prepareContent(forumPost.getContent(), forumPost.getId(), userId));
+        // The images were extracted and the HTML sanitised before the transaction; now that the
+        // post id exists, move them (and the author's editor uploads) into the post's directory.
+        forumPost.setContent(imageStore.attachPrepared(prepared, forumPost.getId(), userId));
         try {
             em.merge(forumPost);
         } catch (Exception e) {
@@ -320,9 +346,23 @@ public class ForumPostOrm {
      * @param userId
      * @return
      */
-    @Transactional
     @WithSpan
     public Response updatePost(ForumPost forumPost, Long userId) {
+        // Image work first, outside the transaction (see addPost).
+        ForumImageStore.PreparedContent prepared = forumPost.getContent() == null ? null
+                : imageStore.prepareDetached(forumPost.getContent(), userId);
+        boolean updated = false;
+        try {
+            Response response = updatePostTransactional(forumPost, userId, prepared);
+            updated = response.getStatus() == 200;
+            return response;
+        } finally {
+            if (!updated) imageStore.discard(prepared);
+        }
+    }
+
+    @Transactional
+    Response updatePostTransactional(ForumPost forumPost, Long userId, ForumImageStore.PreparedContent prepared) {
         User user = em.find(User.class, userId);
         if (user == null)
             return Response.status(401).entity("User nicht gefunden").build();
@@ -351,9 +391,8 @@ public class ForumPostOrm {
             }
             forumPostAusDB.setTitle(title);
         }
-        if (forumPost.getContent() != null) {
-            forumPostAusDB.setContent(
-                    imageStore.prepareContent(forumPost.getContent(), forumPostAusDB.getId(), userId));
+        if (prepared != null) {
+            forumPostAusDB.setContent(imageStore.attachPrepared(prepared, forumPostAusDB.getId(), userId));
         }
 
         forumPostAusDB.setEditDate(Time.currentTimeInMillis());

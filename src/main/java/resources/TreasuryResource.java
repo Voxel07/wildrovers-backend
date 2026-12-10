@@ -107,19 +107,8 @@ public class TreasuryResource {
             return Response.status(401).entity("Nicht eingeloggt").build();
         }
         List<TreasuryEntry> entries = treasuryOrm.list();
-        Map<String, BigDecimal> balances = new LinkedHashMap<>();
-        ACCOUNTS.forEach(a -> balances.put(a, BigDecimal.ZERO));
-        for (TreasuryEntry e : entries) {
-            switch (e.getDirection()) {
-                case TreasuryEntry.IN -> balances.merge(e.getAccount(), e.getAmount(), BigDecimal::add);
-                case TreasuryEntry.OUT -> balances.merge(e.getAccount(), e.getAmount().negate(), BigDecimal::add);
-                case TreasuryEntry.TRANSFER -> {
-                    balances.merge(e.getAccount(), e.getAmount().negate(), BigDecimal::add);
-                    balances.merge(e.getToAccount(), e.getAmount(), BigDecimal::add);
-                }
-                default -> { }
-            }
-        }
+        // Summed by the database: the balances do not depend on loading and adding up every booking.
+        Map<String, BigDecimal> balances = treasuryOrm.balances(ACCOUNTS);
         List<AccountBalance> accounts = balances.entrySet().stream()
                 .map(b -> new AccountBalance(b.getKey(), b.getValue())).toList();
         BigDecimal total = balances.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -479,9 +468,13 @@ public class TreasuryResource {
         return null;
     }
 
-    /** Trims and drops control characters. The frontend renders these fields as text. */
+    /**
+     * Trims, drops control characters and strips HTML (plain text, entities decoded). The frontend renders
+     * these fields as text; stripping keeps markup out of the stored data for any other consumer.
+     */
     static String clean(String value) {
         if (value == null) return "";
-        return value.replaceAll("\\p{Cntrl}", " ").trim();
+        String text = tools.HtmlSanitizer.plainText(value.replaceAll("\\p{Cntrl}", " "));
+        return text == null ? "" : text.trim();
     }
 }

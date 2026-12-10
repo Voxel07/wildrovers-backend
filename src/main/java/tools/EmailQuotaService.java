@@ -36,6 +36,8 @@ public class EmailQuotaService {
     @ConfigProperty(name = "notification.mail.max-per-hour.signup", defaultValue = "6") int maxSignupPerHour;
     @ConfigProperty(name = "notification.mail.max-per-hour.password-reset", defaultValue = "6") int maxResetPerHour;
     @ConfigProperty(name = "notification.mail.max-per-hour.email-change", defaultValue = "3") int maxEmailChangePerHour;
+    /** Account mails (everything but notifications) one address may get per mail type and hour. */
+    @ConfigProperty(name = "notification.mail.max-per-recipient-type-hour", defaultValue = "2") int maxPerRecipientTypeHour;
     @ConfigProperty(name = "notification.mail.log-retention", defaultValue = "2d") java.time.Duration logRetention;
 
     @Transactional(Transactional.TxType.REQUIRES_NEW)
@@ -51,9 +53,18 @@ public class EmailQuotaService {
         Long daily = em.createQuery("SELECT COUNT(l) FROM EmailSendLog l WHERE l.recipient = :recipient "
                 + "AND l.createdAt >= :since AND l.status IN ('RESERVED','SENT')", Long.class)
                 .setParameter("recipient", normalizedRecipient).setParameter("since", now - DAY_MS).getSingleResult();
-        if (hourlyOfType >= hourlyShare(mailType) || daily >= maxPerRecipientDay) {
+        // One address cannot be flooded with the same kind of account mail (reset, verification, ...),
+        // whoever asks for it. Skipped silently, like the global quota: the response never shows it.
+        long recipientTypeHourly = TYPE_NOTIFICATION.equals(mailType) ? 0 : em.createQuery(
+                "SELECT COUNT(l) FROM EmailSendLog l WHERE l.recipient = :recipient AND l.mailType = :type "
+                        + "AND l.createdAt >= :since AND l.status IN ('RESERVED','SENT')", Long.class)
+                .setParameter("recipient", normalizedRecipient).setParameter("type", mailType)
+                .setParameter("since", now - HOUR_MS).getSingleResult();
+        if (hourlyOfType >= hourlyShare(mailType) || daily >= maxPerRecipientDay
+                || (!TYPE_NOTIFICATION.equals(mailType) && recipientTypeHourly >= maxPerRecipientTypeHour)) {
             Telemetry.event("email.quota_reached", "email.quota.kind", mailType,
-                    "email.quota.hourly_of_type", hourlyOfType, "email.quota.recipient_daily", daily);
+                    "email.quota.hourly_of_type", hourlyOfType, "email.quota.recipient_daily", daily,
+                    "email.quota.recipient_type_hourly", recipientTypeHourly);
             return null;
         }
         EmailSendLog log = new EmailSendLog();

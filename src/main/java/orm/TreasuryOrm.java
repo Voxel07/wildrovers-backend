@@ -37,6 +37,36 @@ public class TreasuryOrm {
         return entries;
     }
 
+    /**
+     * Balance per account, summed by the database ({@code SUM ... GROUP BY account}) instead of
+     * adding up every booking in memory. Money in and transfers received add, money out and
+     * transfers sent subtract. {@code accounts} come first (with 0 when unused), as in the ledger.
+     */
+    @WithSpan
+    public java.util.Map<String, java.math.BigDecimal> balances(java.util.Collection<String> accounts) {
+        java.util.Map<String, java.math.BigDecimal> balances = new java.util.LinkedHashMap<>();
+        accounts.forEach(a -> balances.put(a, java.math.BigDecimal.ZERO));
+        List<Object[]> sums = em.createQuery(
+                "SELECT t.account, t.direction, SUM(t.amount) FROM TreasuryEntry t GROUP BY t.account, t.direction",
+                Object[].class).getResultList();
+        for (Object[] row : sums) {
+            String account = (String) row[0];
+            java.math.BigDecimal sum = (java.math.BigDecimal) row[2];
+            switch ((String) row[1]) {
+                case TreasuryEntry.IN -> balances.merge(account, sum, java.math.BigDecimal::add);
+                case TreasuryEntry.OUT, TreasuryEntry.TRANSFER -> balances.merge(account, sum.negate(), java.math.BigDecimal::add);
+                default -> { }
+            }
+        }
+        List<Object[]> received = em.createQuery(
+                "SELECT t.toAccount, SUM(t.amount) FROM TreasuryEntry t WHERE t.direction = :transfer GROUP BY t.toAccount",
+                Object[].class).setParameter("transfer", TreasuryEntry.TRANSFER).getResultList();
+        for (Object[] row : received) {
+            balances.merge((String) row[0], (java.math.BigDecimal) row[1], java.math.BigDecimal::add);
+        }
+        return balances;
+    }
+
     @WithSpan
     public TreasuryReceipt findReceipt(Long id) {
         return em.find(TreasuryReceipt.class, id);

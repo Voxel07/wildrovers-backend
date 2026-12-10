@@ -180,7 +180,7 @@ public class EventResource {
             return Response.status(500).entity("Fehler beim Erstellen des Events").build();
         }
 
-        calendarSync.sync(created.getId());
+        calendarSync.enqueueSync(created.getId());
         Event stored = eventOrm.getEventById(created.getId());
         notificationService.recordEvent(stored, "CREATED", user.getId(), frontendUrl);
         return Response.status(201).entity(forReader(stored)).build();
@@ -192,7 +192,7 @@ public class EventResource {
      * @return an error message for the client, or null if the input is valid
      */
     private String applyUserFields(Event target, Event input) {
-        target.setTitle(htmlSanitizer.sanitizeTitle(input.getTitle()));
+        target.setTitle(tools.HtmlSanitizer.plainText(input.getTitle()));
         target.setLocation(htmlSanitizer.sanitizeTitle(input.getLocation()));
         target.setEventDate(input.getEventDate());
         target.setEventEndDate(input.getEventEndDate());
@@ -286,7 +286,7 @@ public class EventResource {
             return Response.status(404).entity("Event nicht gefunden").build();
         }
 
-        calendarSync.sync(updated.getId());
+        calendarSync.enqueueSync(updated.getId());
         notificationService.recordEvent(updated, "UPDATED", user.getId(), frontendUrl);
         eventOrm.detach(existing);
         return Response.ok(forReader(eventOrm.getEventById(updated.getId()))).build();
@@ -323,7 +323,7 @@ public class EventResource {
             Telemetry.error("Deleting event failed", e, "event.id", id);
             return Response.status(500).entity("Fehler beim Löschen des Events").build();
         }
-        calendarSync.delete(id);
+        calendarSync.enqueueDelete(id);
         notificationService.recordEvent(existing, "DELETED", user.getId(), frontendUrl);
         return Response.ok().entity("Event gelöscht").build();
     }

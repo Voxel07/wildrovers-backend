@@ -248,6 +248,10 @@ public class ForumPostResource {
         if (postId == null) {
             return Response.status(400).entity("post parameter required").build();
         }
+        model.User viewer = userPrincipalResolver.resolveUser();
+        if (viewer == null || !forumPostOrm.isVisible(postId, Roles.visibleTo(viewer.getRole()))) {
+            return Response.status(404).entity("Post nicht gefunden").build();
+        }
         String myVote = forumPostOrm.getMyVote(postId, userId);
         jakarta.json.JsonObjectBuilder result = jakarta.json.Json.createObjectBuilder();
         if (myVote != null) result.add("myVote", myVote);
@@ -267,7 +271,11 @@ public class ForumPostResource {
             return Response.status(401).entity("Fehlender oder falscher Parameter").build();
         }
         model.User user = userPrincipalResolver.resolveUser();
-        AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
+        // Votes need the same visibility as reading the post; a hidden post looks like a missing one.
+        if (user == null || !forumPostOrm.isVisible(postId, Roles.visibleTo(user.getRole()))) {
+            return Response.status(404).entity("Post nicht gefunden").build();
+        }
+        AuditLogger.crud(user.getUserName(), userId,
                 "VOTE", "Post", postId, "type=" + type);
         return forumPostOrm.votePost(postId, type, userId);
     }

@@ -59,6 +59,9 @@ public class ForumImageStore {
      * keep post images cached for a day instead of refetching them every few hours.
      */
     static final long SIGNATURE_WINDOW_SECONDS = 24L * 60L * 60L;
+    /** Longest stored post or answer (HTML after image extraction and sanitising), in characters. */
+    public static final int MAX_CONTENT_CHARS = 200_000;
+    public static final String CONTENT_TOO_LONG = "Der Beitrag ist zu lang.";
     /** Longest side of stored full-size images; larger uploads are scaled down. */
     public static final int FULL_MAX_EDGE = 2560;
 
@@ -70,6 +73,9 @@ public class ForumImageStore {
 
     @ConfigProperty(name = "forum.images.signing-key")
     Optional<String> configuredSigningKey;
+
+    @Inject
+    jakarta.transaction.TransactionSynchronizationRegistry transactions;
 
     @Inject
     ImageExtractor imageExtractor;
@@ -112,15 +118,155 @@ public class ForumImageStore {
     // ── Content preparation (write path) ────────────────────────────────────────
 
     /**
-     * Turns user-submitted HTML into the stored representation: embedded base64 images are
-     * extracted (with decoding limits), the HTML is sanitised, image URLs are made canonical and
-     * the author's pending editor uploads are attached to the post.
+     * Content that went through the CPU- and IO-heavy part of saving (image decoding, resizing and
+     * writing, sanitising) before a database transaction was opened. Its images live in a temporary
+     * upload directory of the author; {@link #attachPrepared} moves them into the post's directory
+     * inside the (short) transaction. If the request fails, {@link #discard} deletes the files that
+     * were written for it.
+     */
+    private record UploadMove(Path source, Path target) { }
+
+    public static final class PreparedContent {
+        private final String html;
+        private final String tmpId;
+        private final java.util.List<String> extractedFiles;
+        private volatile Long attachedPostId;
+        private final java.util.List<UploadMove> moves = new java.util.ArrayList<>();
+
+        PreparedContent(String html, String tmpId, java.util.List<String> extractedFiles) {
+            this.html = html;
+            this.tmpId = tmpId;
+            this.extractedFiles = extractedFiles;
+        }
+
+        /** Sanitised content; embedded images already point at the (temporary) stored files. */
+        public String html() {
+            return html;
+        }
+
+        /** Files this request extracted from base64 images (empty when the content had none). */
+        public java.util.List<String> extractedFiles() {
+            return extractedFiles;
+        }
+    }
+
+
+    /**
+     * First half of saving content, to be run <em>before</em> a database transaction is opened:
+     * embedded base64 images are decoded, resized and saved (into a temporary directory of the
+     * author, because the post id is not known yet), then the HTML is sanitised and made canonical
+     * and the length limit is checked. Fails with 400/429/503/507 like {@link #prepareContent}.
+     */
+    public PreparedContent prepareDetached(String rawHtml, Long authorId) {
+        String tmpId = null;
+        java.util.List<String> saved = new java.util.ArrayList<>();
+        if (rawHtml != null && authorId != null && rawHtml.contains("data:image")) {
+            // Millisecond timestamp as everywhere else; the random file names keep parallel requests apart.
+            tmpId = "tmp_" + authorId + "_" + System.currentTimeMillis();
+        }
+        try {
+            String html = imageExtractor.extractAndSaveImages(rawHtml, tmpId, authorId, saved);
+            html = htmlSanitizer.sanitize(html);
+            html = canonicalize(html);
+            checkLength(html);
+            return new PreparedContent(html, tmpId, saved);
+        } catch (RuntimeException e) {
+            deleteExtracted(tmpId, saved, null);
+            throw e;
+        }
+    }
+
+    /**
+     * Second half, run inside the transaction once the post id is known: moves the author's
+     * temporary uploads (including the ones just extracted) into the post's directory and
+     * rewrites the URLs. Only cheap file moves happen here.
+     */
+    public String attachPrepared(PreparedContent prepared, Long postId, Long authorId) {
+        // Also cover a rollback of an enclosing transaction, including a failure at commit.
+        if (transactions.getTransactionKey() != null) {
+            transactions.registerInterposedSynchronization(new jakarta.transaction.Synchronization() {
+                public void beforeCompletion() { }
+                public void afterCompletion(int status) {
+                    if (status != jakarta.transaction.Status.STATUS_COMMITTED) discard(prepared);
+                }
+            });
+        }
+        prepared.attachedPostId = postId;
+        String html = attachUploads(prepared.html, postId, authorId, prepared.moves);
+        checkLength(html);
+        return html;
+    }
+
+    /** Deletes the files written for content whose transaction did not commit. */
+    public void discard(PreparedContent prepared) {
+        if (prepared == null) return;
+        // Restore editor uploads first; extracted files are then removed from their original tmp paths.
+        for (int i = prepared.moves.size() - 1; i >= 0; i--) {
+            UploadMove move = prepared.moves.get(i);
+            try {
+                if (Files.exists(move.target())) {
+                    Files.createDirectories(move.source().getParent());
+                    Files.move(move.target(), move.source(), StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (IOException e) {
+                Telemetry.warn("Could not restore upload after rollback", e, "forum.upload.path", move.target());
+            }
+        }
+        prepared.moves.clear();
+        deleteExtracted(prepared.tmpId, prepared.extractedFiles, prepared.attachedPostId);
+    }
+
+    private void deleteExtracted(String tmpId, java.util.List<String> files, Long attachedPostId) {
+        if (tmpId == null || files == null || files.isEmpty()) return;
+        Matcher tmp = TMP_ID.matcher(tmpId);
+        if (!tmp.matches()) return;
+        long freed = 0;
+        try {
+            Path root = postsRoot();
+            for (String file : files) {
+                for (String variant : new String[] { "full", "thumb" }) {
+                    freed += deleteCounting(root.resolve(tmpId).resolve(variant).resolve(file));
+                    if (attachedPostId != null) {
+                        freed += deleteCounting(root.resolve(String.valueOf(attachedPostId)).resolve(variant)
+                                .resolve(tmp.group(2) + "-" + file));
+                    }
+                }
+            }
+            for (String variant : new String[] { "full", "thumb" }) deleteIfEmpty(root.resolve(tmpId).resolve(variant));
+            deleteIfEmpty(root.resolve(tmpId));
+        } catch (IOException | RuntimeException e) {
+            Telemetry.warn("Could not delete images of a failed request", e, "forum.upload.id", tmpId);
+        } finally {
+            imageQuota.released(freed);
+        }
+    }
+
+    private static long deleteCounting(Path file) throws IOException {
+        if (!Files.isRegularFile(file)) return 0;
+        long size = Files.size(file);
+        return Files.deleteIfExists(file) ? size : 0;
+    }
+
+    private static void checkLength(String html) {
+        if (html != null && html.length() > MAX_CONTENT_CHARS) {
+            throw new jakarta.ws.rs.WebApplicationException(
+                    jakarta.ws.rs.core.Response.status(400).entity(CONTENT_TOO_LONG).build());
+        }
+    }
+
+    /**
+     * Turns user-submitted HTML into the stored representation in one go (for callers that are
+     * already inside a transaction and only handle generated content): extraction, sanitising,
+     * canonical URLs and attaching the author's uploads.
      */
     public String prepareContent(String rawHtml, Long postId, Long authorId) {
-        String html = imageExtractor.extractAndSaveImages(rawHtml, postId, authorId);
-        html = htmlSanitizer.sanitize(html);
-        html = canonicalize(html);
-        return attachUploads(html, postId, authorId);
+        PreparedContent prepared = prepareDetached(rawHtml, authorId);
+        try {
+            return attachPrepared(prepared, postId, authorId);
+        } catch (RuntimeException e) {
+            discard(prepared);
+            throw e;
+        }
     }
 
     /** Removes origin and signature from every forum image URL. */
@@ -142,6 +288,10 @@ public class ForumImageStore {
      * URLs. Uploads of other users are never moved.
      */
     String attachUploads(String html, Long postId, Long authorId) {
+        return attachUploads(html, postId, authorId, new java.util.ArrayList<>());
+    }
+
+    private String attachUploads(String html, Long postId, Long authorId, java.util.List<UploadMove> moves) {
         if (html == null || postId == null || authorId == null || !html.contains("/forum/img/tmp_")) return html;
         Map<String, String> moved = new HashMap<>();
         Matcher m = IMAGE_URL_ATTRIBUTE.matcher(html);
@@ -153,7 +303,7 @@ public class ForumImageStore {
             if (tmp.matches() && tmp.group(1).equals(String.valueOf(authorId))) {
                 String file = m.group(5);
                 String key = id + "/" + file;
-                String newName = moved.computeIfAbsent(key, k -> moveUpload(id, tmp.group(2), file, postId));
+                String newName = moved.computeIfAbsent(key, k -> moveUpload(id, tmp.group(2), file, postId, moves));
                 if (newName != null) {
                     replacement = m.group(1) + "=" + m.group(2)
                             + canonicalPath(String.valueOf(postId), m.group(4), newName) + m.group(2);
@@ -165,7 +315,7 @@ public class ForumImageStore {
         return sb.toString();
     }
 
-    private String moveUpload(String tmpId, String timestamp, String file, Long postId) {
+    private String moveUpload(String tmpId, String timestamp, String file, Long postId, java.util.List<UploadMove> moves) {
         String newName = timestamp + "-" + file;
         try {
             Path tmpDir = postsRoot().resolve(tmpId);
@@ -174,7 +324,9 @@ public class ForumImageStore {
                 Path source = tmpDir.resolve(variant).resolve(file);
                 if (!Files.isRegularFile(source)) continue;
                 Path targetDir = createDir(String.valueOf(postId), variant);
-                Files.move(source, targetDir.resolve(newName), StandardCopyOption.REPLACE_EXISTING);
+                Path target = targetDir.resolve(newName);
+                Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+                moves.add(new UploadMove(source, target));
                 any = true;
             }
             deleteIfEmpty(tmpDir.resolve("full"));

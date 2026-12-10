@@ -520,7 +520,9 @@ public class UserResouce {
     @Path("/photo/{userId}")
     @PermitAll
     @Produces("image/jpeg")
-    public Response getPhoto(@PathParam("userId") Long userId) {
+    public Response getPhoto(@PathParam("userId") Long userId,
+            @jakarta.ws.rs.HeaderParam("If-None-Match") String ifNoneMatch,
+            @jakarta.ws.rs.HeaderParam("If-Modified-Since") String ifModifiedSince) {
         Telemetry.attr("user.id", userId);
         if (!userOrm.isListed(userId)) {
             return Response.status(404).entity("Photo nicht gefunden").build();
@@ -530,16 +532,16 @@ public class UserResouce {
         if (!file.exists() || !file.isFile()) {
             return Response.status(404).entity("Photo nicht gefunden").build();
         }
-        return Response.ok(file)
-                .header("Cache-Control", "public, max-age=86400")
-                .build();
+        return helper.ConditionalFile.respond(file, "image/jpeg", "public, max-age=86400", ifNoneMatch, ifModifiedSince);
     }
 
     @GET
     @Path("/background/{userId}")
     @PermitAll
     @Produces("image/jpeg")
-    public Response getBackground(@PathParam("userId") Long userId) {
+    public Response getBackground(@PathParam("userId") Long userId,
+            @jakarta.ws.rs.HeaderParam("If-None-Match") String ifNoneMatch,
+            @jakarta.ws.rs.HeaderParam("If-Modified-Since") String ifModifiedSince) {
         Telemetry.attr("user.id", userId);
         if (!userOrm.isListed(userId)) {
             return Response.status(404).entity("Hintergrund nicht gefunden").build();
@@ -549,9 +551,7 @@ public class UserResouce {
         if (!file.exists() || !file.isFile()) {
             return Response.status(404).entity("Hintergrund nicht gefunden").build();
         }
-        return Response.ok(file)
-                .header("Cache-Control", "public, max-age=86400")
-                .build();
+        return helper.ConditionalFile.respond(file, "image/jpeg", "public, max-age=86400", ifNoneMatch, ifModifiedSince);
     }
 
     @GET

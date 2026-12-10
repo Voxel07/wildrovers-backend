@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Objects;
 import io.quarkus.cache.CacheResult;
 import io.quarkus.cache.CacheInvalidateAll;
+import tools.HtmlSanitizer;
 import tools.Telemetry;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 
@@ -22,8 +23,49 @@ public class ForumPollOrm {
     /** Upper limit for options per poll; the date generator can otherwise produce long lists. */
     public static final int MAX_OPTIONS = 60;
 
+    /** Longest question or option text. */
+    public static final int MAX_TEXT_LENGTH = 255;
+    public static final String TEXT_TOO_LONG = "Ein Text darf höchstens " + MAX_TEXT_LENGTH + " Zeichen lang sein.";
+    public static final String ANONYMITY_LOCKED = "Die Anonymität kann nach der ersten Stimme nicht mehr aufgehoben werden.";
+
     @Inject
     EntityManager em;
+
+    /**
+     * Strips HTML from the question and the option texts (plain text: tags stripped, entities decoded)
+     * and enforces {@link #MAX_TEXT_LENGTH}. Changes the objects in place.
+     *
+     * @return an error message for the client, or null if the texts are valid
+     */
+    static String cleanTexts(Polls poll) {
+        if (poll.getQuestion() != null) {
+            String question = HtmlSanitizer.plainText(poll.getQuestion());
+            if (question != null && question.length() > MAX_TEXT_LENGTH) {
+                return TEXT_TOO_LONG;
+            }
+            poll.setQuestion(question);
+        }
+        if (poll.getOptions() != null) {
+            for (PollOptions option : poll.getOptions()) {
+                if (option.getOptionText() == null) continue;
+                String text = HtmlSanitizer.plainText(option.getOptionText());
+                if (text != null && text.length() > MAX_TEXT_LENGTH) {
+                    return TEXT_TOO_LONG;
+                }
+                option.setOptionText(text);
+            }
+        }
+        return null;
+    }
+
+    /** Whether anybody has voted in the poll. */
+    private boolean hasVotes(Long pollId) {
+        Long pollVotes = em.createQuery("SELECT COUNT(u) FROM Polls p JOIN p.votedUsers u WHERE p.id = :id", Long.class)
+                .setParameter("id", pollId).getSingleResult();
+        if (pollVotes > 0) return true;
+        return em.createQuery("SELECT COUNT(u) FROM PollOptions o JOIN o.votedUsers u WHERE o.poll.id = :id", Long.class)
+                .setParameter("id", pollId).getSingleResult() > 0;
+    }
 
     /**
      * Checks the option list of a create or update request.
@@ -75,6 +117,7 @@ public class ForumPollOrm {
         }
 
         String optionError = validateOptions(poll.getOptions());
+        if (optionError == null) optionError = cleanTexts(poll);
         if (optionError != null) {
             return Response.status(Response.Status.BAD_REQUEST).entity(optionError).build();
         }
@@ -138,47 +181,43 @@ public class ForumPollOrm {
                     .entity("Mehrfachauswahl ist für diese Umfrage nicht erlaubt").build();
         }
 
-        List<PollOptions> allOptions = em.createQuery("SELECT o FROM PollOptions o WHERE o.poll.id = :pollId", PollOptions.class)
+        // Only ids and counts are read, never the voter list of any option: the vote is applied
+        // with direct statements on the join tables. The poll row lock above serialises voters.
+        List<Long> pollOptionIdList = em.createQuery("SELECT o.id FROM PollOptions o WHERE o.poll.id = :pollId", Long.class)
                                          .setParameter("pollId", pollId)
                                          .getResultList();
         // Validate before changing anything: returning an error does not roll back earlier changes.
-        java.util.Set<Long> pollOptionIds = new java.util.HashSet<>();
-        for (PollOptions option : allOptions) pollOptionIds.add(option.getId());
+        java.util.Set<Long> pollOptionIds = new java.util.HashSet<>(pollOptionIdList);
         if (!pollOptionIds.containsAll(optionIds)) {
             return Response.status(Response.Status.BAD_REQUEST).entity("Ungültige Option").build();
         }
 
         // Remove previous votes in this poll by this user
-        for (PollOptions option : allOptions) {
-            if (option.getVotedUsers().contains(user)) {
-                option.getVotedUsers().remove(user);
-                option.setVotes((long) option.getVotedUsers().size());
-                em.merge(option);
-            }
-        }
+        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE user_id = :userId AND option_id IN "
+                + "(SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id = :pollId)")
+                .setParameter("userId", userId).setParameter("pollId", pollId).executeUpdate();
 
         // Add user to new selected options
-        for (Long optionId : optionIds) {
-            PollOptions option = em.find(PollOptions.class, optionId);
-            if (option == null || !option.getPoll().getId().equals(pollId)) {
-                return Response.status(Response.Status.BAD_REQUEST).entity("Ungültige Option").build();
-            }
-            if (!option.getVotedUsers().contains(user)) {
-                option.getVotedUsers().add(user);
-                option.setVotes((long) option.getVotedUsers().size());
-                em.merge(option);
-            }
+        for (Long optionId : new java.util.LinkedHashSet<>(optionIds)) {
+            em.createNativeQuery("INSERT INTO FORUM_POLL_OPTION_VOTES (option_id, user_id) VALUES (:optionId, :userId)")
+                    .setParameter("optionId", optionId).setParameter("userId", userId).executeUpdate();
         }
+        // The stored counters follow the join table.
+        em.createNativeQuery("UPDATE FORUM_POLL_OPTIONS SET votes = (SELECT COUNT(*) FROM FORUM_POLL_OPTION_VOTES v "
+                + "WHERE v.option_id = FORUM_POLL_OPTIONS.id) WHERE poll_id = :pollId")
+                .setParameter("pollId", pollId).executeUpdate();
 
         // Ensure user is in votedUsers list of the poll
-        if (!poll.getVotedUsers().contains(user)) {
-            poll.getVotedUsers().add(user);
-            em.merge(poll);
+        Long pollVotes = em.createQuery("SELECT COUNT(u) FROM Polls p JOIN p.votedUsers u WHERE p.id = :pollId AND u.id = :userId",
+                Long.class).setParameter("pollId", pollId).setParameter("userId", userId).getSingleResult();
+        if (pollVotes == 0) {
+            em.createNativeQuery("INSERT INTO FORUM_POLL_VOTES (poll_id, user_id) VALUES (:pollId, :userId)")
+                    .setParameter("pollId", pollId).setParameter("userId", userId).executeUpdate();
         }
 
-        em.flush();
         // Return fresh poll details with updated vote counts. The options are serialised after the
-        // transaction, so they must be loaded here (LazyInitializationException otherwise).
+        // transaction, so they must be loaded here (LazyInitializationException otherwise); they have not
+        // been loaded in this session yet, so they carry the counters written above.
         Polls updatedPoll = em.find(Polls.class, pollId);
         org.hibernate.Hibernate.initialize(updatedPoll.getOptions());
         return Response.ok(updatedPoll).build();
@@ -187,13 +226,9 @@ public class ForumPollOrm {
     @CacheResult(cacheName = "poll-has-voted")
     @WithSpan
     public boolean hasVoted(Long pollId, Long userId) {
-        Polls poll = em.find(Polls.class, pollId);
-        if (poll == null)
-            return false;
-        User user = em.find(User.class, userId);
-        if (user == null)
-            return false;
-        return poll.getVotedUsers().contains(user);
+        // One COUNT on the join table instead of loading the whole voter list of the poll.
+        return em.createQuery("SELECT COUNT(u) FROM Polls p JOIN p.votedUsers u WHERE p.id = :pollId AND u.id = :userId",
+                Long.class).setParameter("pollId", pollId).setParameter("userId", userId).getSingleResult() > 0;
     }
 
     @CacheResult(cacheName = "poll-voted-options")
@@ -327,8 +362,14 @@ public class ForumPollOrm {
 
         // Validate before changing anything: returning an error does not roll back earlier changes.
         String optionError = validateOptions(updatedPoll.getOptions());
+        if (optionError == null) optionError = cleanTexts(updatedPoll);
         if (optionError != null) {
             return Response.status(Response.Status.BAD_REQUEST).entity(optionError).build();
+        }
+        // Voters of an anonymous poll were promised anonymity: it cannot be lifted once there are votes.
+        if (Boolean.TRUE.equals(poll.getAnonymous()) && !Boolean.TRUE.equals(updatedPoll.getAnonymous())
+                && hasVotes(pollId)) {
+            return Response.status(409).entity(ANONYMITY_LOCKED).build();
         }
 
         // Update poll fields

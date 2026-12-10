@@ -31,8 +31,20 @@ public class NotificationPreferenceService {
         return result.isEmpty() ? null : result.get(0);
     }
 
-    @Transactional
+    /**
+     * Stores the notification choices and, when given, the webhook URL. The URL check resolves the
+     * host name (DNS), which can take seconds, so it runs before the transaction is opened and
+     * never holds a database connection.
+     */
     public String save(Long userId, Map<String, ChannelSelection> selections, String webhookUrl) {
+        if (webhookUrl != null && !webhookUrl.isBlank()) {
+            webhookSender.validateUrl(webhookUrl.trim());
+        }
+        return saveValidated(userId, selections, webhookUrl);
+    }
+
+    @Transactional
+    String saveValidated(Long userId, Map<String, ChannelSelection> selections, String webhookUrl) {
         User user = em.find(User.class, userId);
         if (user == null) throw new IllegalArgumentException("Benutzer nicht gefunden");
         List<String> allowedTypes = resourceTypesFor(user);
@@ -42,7 +54,6 @@ public class NotificationPreferenceService {
         UserWebhook webhook = getWebhook(userId);
         String newSecret = null;
         if (webhookUrl != null && !webhookUrl.isBlank()) {
-            webhookSender.validateUrl(webhookUrl.trim());
             String currentUrl = webhook == null ? null : crypto.decrypt(webhook.getUrlEncrypted());
             if (webhook == null) {
                 webhook = new UserWebhook();
@@ -124,8 +135,9 @@ public class NotificationPreferenceService {
         } else {
             webhook.setLastFailureAt(now);
             webhook.setFailureCount(webhook.getFailureCount() + 1);
-            String safeError = error == null ? "Webhook fehlgeschlagen" : error;
-            webhook.setLastError(safeError.substring(0, Math.min(500, safeError.length())));
+            // Only an HTTP status or a fixed text is shown to the user, never a library error with
+            // resolved addresses or host names (those go to the server log by the caller).
+            webhook.setLastError(error != null && error.matches("HTTP [0-9]{3}") ? error : WebhookSender.CONNECTION_FAILED);
             if (webhook.getFailureCount() >= 6) webhook.setDisabledUntil(now + 86_400_000L);
         }
     }

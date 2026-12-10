@@ -15,8 +15,8 @@ public class SignupRequest {
     @Size(max = 254)
     public String email;
 
+    // Length and characters are checked (with the one message for all of them) when the account is created.
     @NotBlank(message = "Der Benutzername muss gesetzt sein.")
-    @Size(max = 50)
     public String userName;
 
     @NotBlank(message = "Das Passwort muss gesetzt sein.")
@@ -24,10 +24,8 @@ public class SignupRequest {
     public String password;
 
     @NotBlank(message = "Der Vorname muss gesetzt sein.")
-    @Size(max = 100)
     public String firstName;
 
     @NotBlank(message = "Der Nachname muss gesetzt sein.")
-    @Size(max = 100)
     public String lastName;
 }

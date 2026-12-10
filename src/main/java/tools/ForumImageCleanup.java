@@ -4,7 +4,7 @@ import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
-import jakarta.transaction.Transactional;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -35,6 +35,9 @@ public class ForumImageCleanup {
     ForumImageStore imageStore;
 
     @Inject
+    ForumImageQuota imageQuota;
+
+    @Inject
     EntityManager em;
 
     @Scheduled(cron = "${forum.images.cleanup-cron:0 30 3 * * ?}", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
@@ -47,15 +50,20 @@ public class ForumImageCleanup {
         }
     }
 
-    /** Runs one sweep and returns the number of deleted files. */
-    @Transactional
+    /**
+     * Runs one sweep and returns the number of deleted files. The references are read in a short
+     * transaction, page by page (never the whole content of the forum in memory); the file sweep
+     * itself runs outside any transaction.
+     */
     public int cleanup(Instant now) throws IOException {
         Path root = imageStore.postsRoot();
         if (!Files.isDirectory(root)) return 0;
 
         Map<String, Set<String>> referenced = new HashMap<>();
-        collect("SELECT p.content FROM ForumPost p WHERE p.content LIKE '%/forum/img/%'", referenced);
-        collect("SELECT a.content FROM ForumAnswer a WHERE a.content LIKE '%/forum/img/%'", referenced);
+        QuarkusTransaction.requiringNew().run(() -> {
+            collect("ForumPost p", "p", referenced);
+            collect("ForumAnswer a", "a", referenced);
+        });
 
         int removed = 0;
         try (DirectoryStream<Path> dirs = Files.newDirectoryStream(root)) {
@@ -83,13 +91,28 @@ public class ForumImageCleanup {
                 deleteIfEmpty(dir);
             }
         }
+        // The sweep changed the disk; bring the running quota total in line with it.
+        imageQuota.recompute(root);
         return removed;
     }
 
-    private void collect(String jpql, Map<String, Set<String>> into) {
-        List<String> contents = em.createQuery(jpql, String.class).getResultList();
-        for (String html : contents) {
-            ForumImageStore.collectReferences(html, into);
+    private static final int PAGE_SIZE = 200;
+
+    /** Reads the contents that mention forum images in id-ordered pages and keeps only the file references. */
+    private void collect(String from, String alias, Map<String, Set<String>> into) {
+        long lastId = 0;
+        while (true) {
+            List<Object[]> page = em.createQuery("SELECT " + alias + ".id, " + alias + ".content FROM " + from
+                    + " WHERE " + alias + ".content LIKE '%/forum/img/%' AND " + alias + ".id > :last ORDER BY "
+                    + alias + ".id", Object[].class)
+                    .setParameter("last", lastId)
+                    .setMaxResults(PAGE_SIZE)
+                    .getResultList();
+            for (Object[] row : page) {
+                lastId = (Long) row[0];
+                ForumImageStore.collectReferences((String) row[1], into);
+            }
+            if (page.size() < PAGE_SIZE) return;
         }
     }
 

@@ -6,8 +6,6 @@ import jakarta.inject.Inject;
 import java.awt.image.BufferedImage;
 import java.util.Base64;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 
 /**
@@ -32,10 +30,69 @@ public class ImageExtractor {
     /** Base64 inflates by 4/3; reject oversized payloads before decoding them. */
     private static final int MAX_BASE64_CHARS = (MAX_IMAGE_BYTES / 3 + 1) * 4;
 
-    /** Pattern matching <img src="data:image/TYPE;base64,DATA"> */
-    private static final Pattern BASE64_IMG_PATTERN =
-        Pattern.compile("<img[^>]+src=\"(data:image/([a-zA-Z+]+);base64,([^\"]+))\"[^>]*>",
-                        Pattern.CASE_INSENSITIVE);
+    private static final String IMG_OPEN = "<img";
+    private static final String DATA_SRC = "src=\"data:image/";
+    private static final String BASE64_MARKER = ";base64,";
+
+    /** An {@code <img ... src="data:image/TYPE;base64,DATA" ...>} tag: where it is and what it carries. */
+    record DataImageTag(int start, int end, String type, String data) { }
+
+    /**
+     * Finds the next {@code <img>} tag at or after {@code from} that embeds a base64 image. A linear
+     * replacement for the former regex {@code <img[^>]+src="data:image/TYPE;base64,DATA"[^>]*>}, whose
+     * backtracking made input such as a megabyte of {@code "<img "} take minutes (ReDoS). Every
+     * {@code <img} is looked at once: its tag ends at the next {@code '>'} (no {@code '>'} left: no
+     * more tags), and inside that tag the last well-formed {@code src="data:image/..."} wins, as it
+     * did with the greedy {@code [^>]+}.
+     *
+     * @return the tag, or null when there is none
+     */
+    static DataImageTag findDataImageTag(String html, int from) {
+        int pos = from;
+        while (true) {
+            int start = indexOfIgnoreCase(html, IMG_OPEN, pos);
+            if (start < 0) return null;
+            int end = html.indexOf('>', start + IMG_OPEN.length());
+            if (end < 0) return null;
+
+            String type = null;
+            String data = null;
+            // At least one character must sit between "<img" and "src".
+            int search = start + IMG_OPEN.length() + 1;
+            while (search < end) {
+                int src = indexOfIgnoreCase(html, DATA_SRC, search);
+                if (src < 0 || src >= end) break;
+                int typeStart = src + DATA_SRC.length();
+                int typeEnd = typeStart;
+                while (typeEnd < end && isTypeChar(html.charAt(typeEnd))) typeEnd++;
+                int dataStart = typeEnd + BASE64_MARKER.length();
+                if (typeEnd > typeStart && html.regionMatches(true, typeEnd, BASE64_MARKER, 0, BASE64_MARKER.length())
+                        && dataStart <= end) {
+                    int quote = html.indexOf('"', dataStart);
+                    if (quote > dataStart && quote < end) {
+                        type = html.substring(typeStart, typeEnd);
+                        data = html.substring(dataStart, quote);
+                    }
+                }
+                search = src + 1;
+            }
+            if (type != null) return new DataImageTag(start, end, type, data);
+            pos = end + 1;
+        }
+    }
+
+    private static boolean isTypeChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '+';
+    }
+
+    /** Like {@code String.indexOf}, ignoring case, in time linear in the text length. */
+    private static int indexOfIgnoreCase(String text, String needle, int from) {
+        int last = text.length() - needle.length();
+        for (int i = Math.max(0, from); i <= last; i++) {
+            if (text.regionMatches(true, i, needle, 0, needle.length())) return i;
+        }
+        return -1;
+    }
 
     @Inject
     ForumImageStore imageStore;
@@ -50,18 +107,30 @@ public class ImageExtractor {
      */
     @WithSpan
     public String extractAndSaveImages(String html, Long postId, Long authorId) {
-        if (html == null || postId == null || !html.contains("data:image")) {
+        return extractAndSaveImages(html, postId == null ? null : String.valueOf(postId), authorId, null);
+    }
+
+    /**
+     * Like {@link #extractAndSaveImages(String, Long, Long)} for any image directory id (a post id
+     * or a {@code tmp_{user}_{ts}} id). The file name of every saved image is added to
+     * {@code savedFiles} when it is not null, so a caller can delete them again if the request fails.
+     */
+    @WithSpan
+    public String extractAndSaveImages(String html, String dirId, Long authorId, java.util.List<String> savedFiles) {
+        if (html == null || dirId == null || !html.contains("data:image")) {
             return html;
         }
+        String postId = dirId;
 
-        Matcher matcher = BASE64_IMG_PATTERN.matcher(html);
         StringBuilder sb = new StringBuilder();
         int imgIndex = 0;
+        int copied = 0;
         java.util.Map<Integer, String> savedNames = new java.util.HashMap<>();
 
-        while (matcher.find()) {
-            String b64data = matcher.group(3);
-            String format = SafeImageReader.outputFormat(matcher.group(2));
+        DataImageTag tag;
+        while ((tag = findDataImageTag(html, copied)) != null) {
+            String b64data = tag.data();
+            String format = SafeImageReader.outputFormat(tag.type());
             String replacement = "";
             if (imgIndex >= MAX_IMAGES) {
                 Telemetry.warn("Dropping embedded image beyond the limit", "forum.post.id", postId, "image.index", imgIndex, "image.limit", MAX_IMAGES);
@@ -76,8 +145,9 @@ public class ImageExtractor {
                         if (decoded != null) {
                             // Saved while the slot is held: encoding the scaled copies needs memory too.
                             String name = "b64-" + UUID.randomUUID() + "." + format;
-                            imageStore.saveImage(decoded, format, String.valueOf(postId), name, authorId);
+                            imageStore.saveImage(decoded, format, dirId, name, authorId);
                             savedNames.put(index, name);
+                            if (savedFiles != null) savedFiles.add(name);
                         }
                         return decoded;
                     });
@@ -86,10 +156,10 @@ public class ImageExtractor {
                     } else {
                         String filename = savedNames.get(imgIndex);
 
-                        String fullUrl = ForumImageStore.canonicalPath(String.valueOf(postId), "full", filename);
-                        String thumbUrl = ForumImageStore.canonicalPath(String.valueOf(postId), "thumb", filename);
+                        String fullUrl = ForumImageStore.canonicalPath(dirId, "full", filename);
+                        String thumbUrl = ForumImageStore.canonicalPath(dirId, "thumb", filename);
                         replacement = "<a href=\"" + fullUrl + "\" target=\"_blank\">"
-                            + "<img src=\"" + thumbUrl + "\" alt=\"Beitragsbild\" style=\"max-width:100%;height:auto;\">"
+                            + "<img src=\"" + thumbUrl + "\" alt=\"Beitragsbild\">"
                             + "</a>";
                         Telemetry.event("image.saved", "forum.post.id", postId, "image.index", imgIndex, "image.format", format,
                                 "image.width", original.getWidth(), "image.height", original.getHeight());
@@ -101,9 +171,10 @@ public class ImageExtractor {
                 }
             }
             imgIndex++;
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+            sb.append(html, copied, tag.start()).append(replacement);
+            copied = tag.end() + 1;
         }
-        matcher.appendTail(sb);
+        sb.append(html, copied, html.length());
         return sb.toString();
     }
 }

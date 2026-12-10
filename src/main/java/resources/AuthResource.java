@@ -49,6 +49,7 @@ public class AuthResource {
     @Inject UserPrincipalResolver userPrincipalResolver;
     @Inject SecurityIdentity identity;
     @Inject tools.RateLimiter rateLimiter;
+    @Inject helper.RequestIpCapture ipCapture;
 
     public static class OidcCallback {
         public String code;
@@ -61,22 +62,26 @@ public class AuthResource {
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     public Response login(User credentials, @HeaderParam("User-Agent") String userAgent) {
+        // Only failed attempts count towards the limit: a successful login never consumes it.
+        String identifier = null;
         if (credentials != null) {
-            long retryAfter = rateLimiter.consumeLoginAttempt(
-                    credentials.getUserName() != null ? credentials.getUserName() : credentials.getEmail());
+            identifier = credentials.getUserName() != null ? credentials.getUserName() : credentials.getEmail();
+            long retryAfter = rateLimiter.loginRetryAfter(identifier, ipCapture.getClientIp());
             if (retryAfter > 0) {
                 return helper.RateLimitFilter.tooManyRequests(retryAfter);
             }
         }
-        UserOrm.LoginResult result = userOrm.authenticateLocal(credentials);
+        UserOrm.LoginResult result = userOrm.authenticateLocal(credentials, userAgent);
         if (result.error() != null) {
+            if (result.credentialsRejected()) {
+                rateLimiter.recordLoginFailure(identifier, ipCapture.getClientIp());
+            }
             return result.error();
         }
         User user = result.user();
         AuditLogger.crud(user.getUserName(), user.getId(), "LOGIN", "Session", user.getId(), "method=local");
-        String refreshToken = sessions.create(user.getId(), user.getTokenVersion(), AuthSession.METHOD_LOCAL,
-                null, null, userAgent);
-        return withSession(user, refreshToken);
+        AuthSessionOrm.Created created = result.session();
+        return withSession(user, created.refreshToken(), created.sessionId());
     }
 
     @POST
@@ -104,16 +109,16 @@ public class AuthResource {
         UserOrm.OidcResolution resolution = userOrm.resolveOidcUser(profile(tokens), roleMapper.mapToRole(tokens.groups()));
         User user = resolution.user();
         if (user == null) {
-            return Response.status(Response.Status.FORBIDDEN).entity(resolution.problem()).build();
+            return Response.status(resolution.problemStatus()).entity(resolution.problem()).build();
         }
         if (!AccountStatus.isUsable(user)) {
             return denied();
         }
         userOrm.recordLogin(user);
         AuditLogger.crud(user.getUserName(), user.getId(), "LOGIN", "Session", user.getId(), "method=oidc");
-        String refreshToken = sessions.create(user.getId(), user.getTokenVersion(), AuthSession.METHOD_OIDC,
-                tokens.refreshToken(), tokens.accessExpiresAt(), userAgent);
-        return withSession(user, refreshToken);
+        AuthSessionOrm.Created created = sessions.createSession(user.getId(), user.getTokenVersion(),
+                AuthSession.METHOD_OIDC, tokens.refreshToken(), tokens.accessExpiresAt(), userAgent);
+        return withSession(user, created.refreshToken(), created.sessionId());
     }
 
     /**
@@ -155,7 +160,8 @@ public class AuthResource {
             return denied();
         }
         // In the grace window another tab already received the rotated refresh cookie.
-        return withSession(user, refresh.outcome() == AuthSessionOrm.Outcome.ROTATED ? refresh.newToken() : null);
+        return withSession(user, refresh.outcome() == AuthSessionOrm.Outcome.ROTATED ? refresh.newToken() : null,
+                session.getId());
     }
 
     /**
@@ -167,10 +173,10 @@ public class AuthResource {
     @PermitAll
     public Response logout(@CookieParam(AuthCookies.REFRESH_COOKIE) String refreshToken,
             @QueryParam("all") @DefaultValue("false") boolean all) {
-        Long userId = sessions.revokeByToken(refreshToken);
-        if (all && userId != null) {
-            userOrm.revokeAllSessions(userId);
-            sessions.revokeAllForUser(userId);
+        AuthSessionOrm.Revoked ended = sessions.revokeByToken(refreshToken);
+        if (all && ended != null) {
+            userOrm.revokeAllSessions(ended.userId());
+            sessions.revokeAllForUser(ended.userId());
         }
         return Response.noContent().cookie(cookies.clearAccess(), cookies.clearRefresh()).build();
     }
@@ -236,8 +242,8 @@ public class AuthResource {
         }
     }
 
-    private Response withSession(User user, String refreshToken) {
-        String accessToken = JWT.generator(user, cookies.accessTokenTtl());
+    private Response withSession(User user, String refreshToken, Long sessionId) {
+        String accessToken = JWT.generator(user, cookies.accessTokenTtl(), sessionId);
         long expiresAt = System.currentTimeMillis() + cookies.accessTokenTtl().toMillis();
         Response.ResponseBuilder response = Response.ok(sessionJson(user, expiresAt)).cookie(cookies.access(accessToken));
         if (refreshToken != null) {
