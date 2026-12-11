@@ -52,7 +52,8 @@ public class NotificationService {
             Long eventStartAt, boolean requiresResponse, Long actorUserId, String requiredRole) {
         String audience = requiredRole == null || requiredRole.isBlank() ? Roles.VSISITOR : requiredRole;
         long now = System.currentTimeMillis();
-        String key = resourceType + ":" + action + ":" + entityId + ("UPDATED".equals(action) ? ":" + now : "");
+        // Every change of the same thing is news of its own (e.g. UPDATED, TREASURY_UPDATED).
+        String key = resourceType + ":" + action + ":" + entityId + (action.endsWith("UPDATED") ? ":" + now : "");
         Long existing = em
                 .createQuery("SELECT COUNT(i) FROM NotificationItem i WHERE i.idempotencyKey = :key", Long.class)
                 .setParameter("key", key).getSingleResult();

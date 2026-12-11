@@ -702,7 +702,18 @@ public class ForumPostOrm {
         query.setParameter("userId", userId);
         query.setParameter("postId", postId);
         // Most calls are re-reads: an existing marker implies user and post exist (foreign keys).
-        if (query.getSingleResult() > 0) return true;
+        if (query.getSingleResult() > 0) {
+            // Content shown with the post changed since (e.g. the fee list): renew the marker,
+            // without counting another view.
+            em.createQuery("UPDATE ForumPostView pv SET pv.viewedAt = :now WHERE pv.user.id = :userId "
+                    + "AND pv.post.id = :postId AND (pv.viewedAt IS NULL OR pv.viewedAt < "
+                    + "(SELECT p.contentChangedAt FROM ForumPost p WHERE p.id = :postId))")
+                    .setParameter("now", Time.currentTimeInMillis())
+                    .setParameter("userId", userId)
+                    .setParameter("postId", postId)
+                    .executeUpdate();
+            return true;
+        }
         User user = em.find(User.class, userId);
         ForumPost post = em.find(ForumPost.class, postId);
         if (user == null || post == null) return false;
@@ -726,7 +737,8 @@ public class ForumPostOrm {
             return java.util.Collections.emptySet();
         }
         TypedQuery<Long> query = em.createQuery(
-            "SELECT pv.post.id FROM ForumPostView pv WHERE pv.user.id = :userId AND pv.post.id IN :postIds",
+            "SELECT pv.post.id FROM ForumPostView pv WHERE pv.user.id = :userId AND pv.post.id IN :postIds "
+                + "AND (pv.post.contentChangedAt IS NULL OR pv.viewedAt >= pv.post.contentChangedAt)",
             Long.class
         );
         query.setParameter("userId", userId);

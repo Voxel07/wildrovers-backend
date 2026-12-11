@@ -51,6 +51,15 @@ public class ForumPost {
     @Column(name = "views")
     private Long views;
 
+    /**
+     * When content shown with the post changed without the post itself being edited, e.g. the fee
+     * list of a Mitgliedsbeiträge post (epoch ms). Read markers older than this count as unread.
+     */
+    @JsonIgnore
+    @JsonbTransient
+    @Column(name = "content_changed_at")
+    private Long contentChangedAt;
+
     @Column(name = "likes", columnDefinition = "bigint default '0'")
     private Long likes;
 
@@ -251,6 +260,16 @@ public class ForumPost {
 
     public void setViews(Long views) {
         this.views = views;
+    }
+
+    @JsonIgnore
+    @JsonbTransient
+    public Long getContentChangedAt() {
+        return contentChangedAt;
+    }
+
+    public void setContentChangedAt(Long contentChangedAt) {
+        this.contentChangedAt = contentChangedAt;
     }
 
     @jakarta.json.bind.annotation.JsonbTypeSerializer(tools.ForumPollsSerializer.class)

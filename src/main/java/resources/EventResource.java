@@ -350,6 +350,11 @@ public class EventResource {
         if (event == null) {
             return Response.status(404).entity("Event nicht gefunden").build();
         }
+        if (eventOrm.hasPassed(event)) {
+            return Response.status(409)
+                    .entity("Das Event ist vorbei. Teilnahmen können nur noch Vorstand und Admins über „Teilnehmer“ ändern.")
+                    .build();
+        }
 
         String status = attendanceInput.getStatus().toUpperCase();
         if (!"YES".equals(status) && !"NO".equals(status) && !"MAYBE".equals(status)) {

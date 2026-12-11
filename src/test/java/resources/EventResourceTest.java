@@ -213,4 +213,41 @@ class EventResourceTest {
         assertEquals("Event: Test Event (25.12.2026, 18:00 Uhr)",
                 EventResource.formatEventTitleForPost(event));
     }
+
+    @Transactional
+    Long createEventOn(java.time.LocalDateTime start, java.time.LocalDateTime end) {
+        if (em.find(model.User.class, 202L) == null) {
+            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (202,'evboard@t.l','evBoard','test1234','Ev','Board','Vorstand',true,0,false,false)").executeUpdate();
+        }
+        model.Event event = new model.Event();
+        event.setTitle("Past or present");
+        event.setLocation("Home");
+        event.setEventDate(start);
+        event.setEventEndDate(end);
+        em.persist(event);
+        return event.getId();
+    }
+
+    @Test @TestSecurity(user="evTest", roles={"Frischling"})
+    void membersCannotAnswerAPastEvent() {
+        java.time.LocalDateTime lastWeek = java.time.LocalDateTime.now().minusDays(7);
+        Long past = createEventOn(lastWeek, null);
+        given().contentType(ContentType.JSON).body("{\"status\":\"YES\"}")
+                .post("/event/" + past + "/attendance").then().statusCode(409);
+
+        // A trip that started last week and ends tomorrow is still running.
+        Long running = createEventOn(lastWeek, java.time.LocalDateTime.now().plusDays(1));
+        given().contentType(ContentType.JSON).body("{\"status\":\"YES\"}")
+                .post("/event/" + running + "/attendance").then().statusCode(200);
+    }
+
+    @Test @TestSecurity(user="evBoard", roles={"Vorstand"})
+    void boardStillCorrectsParticipantsOfAPastEvent() {
+        Long past = createEventOn(java.time.LocalDateTime.now().minusDays(7), null);
+        given().contentType(ContentType.JSON).body("{\"status\":\"YES\"}")
+                .post("/event/" + past + "/attendance").then().statusCode(409);
+        given().contentType(ContentType.JSON).body("{\"status\":\"YES\"}")
+                .post("/event/" + past + "/attendance/200").then().statusCode(200)
+                .body("attendances.find { it.userName == 'evTest' }.status", is("YES"));
+    }
 }

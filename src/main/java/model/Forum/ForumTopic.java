@@ -67,6 +67,15 @@ public class ForumTopic {
     @Column(name = "special_type", length = 20, unique = true)
     private String specialType;
 
+    /**
+     * Teamkasse topic only: when its bookings last changed (epoch ms). Readers whose topic read
+     * marker ({@link ForumTopicView}) is older see the topic as unread. Null: never changed.
+     */
+    @JsonIgnore
+    @JsonbTransient
+    @Column(name = "content_changed_at")
+    private Long contentChangedAt;
+
     //relationships
     @ManyToOne(fetch=FetchType.EAGER)
     @JoinColumn(name ="user_id", referencedColumnName="id")
@@ -207,6 +216,16 @@ public class ForumTopic {
 
     public void setSpecialType(String specialType) {
         this.specialType = specialType;
+    }
+
+    @JsonIgnore
+    @JsonbTransient
+    public Long getContentChangedAt() {
+        return contentChangedAt;
+    }
+
+    public void setContentChangedAt(Long contentChangedAt) {
+        this.contentChangedAt = contentChangedAt;
     }
 
     public Long getViews() {

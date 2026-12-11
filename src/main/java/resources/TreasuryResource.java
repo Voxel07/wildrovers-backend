@@ -61,6 +61,9 @@ public class TreasuryResource {
     @Inject
     tools.ImageDecodeGate decodeGate;
 
+    @Inject
+    orm.Forum.SpecialTopicTracker specialTopics;
+
     /** Receipts per booking. A booking is usually one purchase; a few pages or photos are plenty. */
     static final int MAX_RECEIPTS = 10;
     static final long MAX_RECEIPT_BYTES = 10L * 1024L * 1024L;
@@ -143,6 +146,31 @@ public class TreasuryResource {
                 topic.getCategoryId(), topic.getCategoryName())).build();
     }
 
+    /**
+     * Marks the Teamkasse as read by the current user (the topic list shows it as unread after
+     * bookings change). Kept out of GET so reloads and refetches change no state.
+     */
+    @POST
+    @Path("/seen")
+    @RolesAllowed({ Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
+    public Response markSeen() {
+        User user = userPrincipalResolver.resolveUser();
+        if (user == null) {
+            return Response.status(401).entity("Nicht eingeloggt").build();
+        }
+        model.Forum.ForumTopic topic = forumTopicOrm.findSpecialTopic(model.Forum.ForumTopic.TREASURY);
+        if (topic == null) {
+            return Response.noContent().build();
+        }
+        try {
+            forumTopicOrm.recordTopicView(topic.getId(), user.getId());
+        } catch (Exception e) {
+            // A parallel request created the marker first (unique key); nothing to do.
+            Telemetry.event("treasury.seen_already_recorded", "forum.topic.id", topic.getId());
+        }
+        return Response.noContent().build();
+    }
+
     /** Accounts to pick as payer or recipient in the booking form. */
     @GET
     @Path("/members")
@@ -184,6 +212,7 @@ public class TreasuryResource {
                     direction + " " + created.getAmount() + " " + created.getAccount()
                             + (transfer ? " -> " + created.getToAccount() : " " + created.getCategory() + " " + partyName)
                             + (created.isFeeMarked() ? " (Beitrag " + feeYear + " als bezahlt markiert)" : ""));
+            changed(user, "CREATED", created, feeYear);
             return Response.status(201).entity(created).build();
         } catch (Exception e) {
             Telemetry.error("Creating treasury entry failed", e);
@@ -215,6 +244,7 @@ public class TreasuryResource {
         }
         // Read before the change: the audit log keeps the old values.
         String before = summary(existing);
+        Integer feeYearBefore = existing.getFeeYear();
         TreasuryEntry changes = new TreasuryEntry();
         Response invalid = fill(changes, req);
         if (invalid != null) {
@@ -227,10 +257,37 @@ public class TreasuryResource {
             }
             AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "TreasuryEntry", id,
                     before + " => " + summary(updated));
+            changed(user, "UPDATED", updated, feeYearBefore);
+            if (updated.getFeeYear() != null && !updated.getFeeYear().equals(feeYearBefore)) {
+                feeListChanged(updated.getFeeYear(), user);
+            }
             return Response.ok(updated).build();
         } catch (Exception e) {
             Telemetry.error("Updating treasury entry failed", e);
             return Response.status(500).entity("Fehler beim Speichern der Buchung").build();
+        }
+    }
+
+    /**
+     * The Teamkasse changed: unread for the others, and bookings ({@code action} set) go into the
+     * forum news. A member fee booking also changes the fee list of {@code feeYear}.
+     */
+    private void changed(User user, String action, TreasuryEntry entry, Integer feeYear) {
+        try {
+            specialTopics.treasuryChanged(user, action, entry);
+        } catch (Exception e) {
+            Telemetry.warn("Recording a Teamkasse change failed", e);
+        }
+        feeListChanged(feeYear, user);
+    }
+
+    /** The fee list of {@code feeYear} changed (nothing when it is null). */
+    private void feeListChanged(Integer feeYear, User user) {
+        if (feeYear == null) return;
+        try {
+            specialTopics.feeListChanged(feeYear, user);
+        } catch (Exception e) {
+            Telemetry.warn("Recording a fee list change failed", e);
         }
     }
 
@@ -270,6 +327,7 @@ public class TreasuryResource {
             List<String> files = treasuryOrm.receiptFiles(id);
             treasuryOrm.delete(id);
             files.forEach(receiptStore::delete);
+            changed(user, "DELETED", existing, existing.getFeeYear());
             return Response.noContent().build();
         } catch (Exception e) {
             Telemetry.error("Deleting treasury entry failed", e);
@@ -342,6 +400,7 @@ public class TreasuryResource {
             }
             AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "TreasuryReceipt", saved.getId(),
                     "Beleg zu Buchung " + id);
+            changed(user, null, null, null);
             return Response.status(201).entity(saved.info()).build();
         } catch (IllegalStateException e) {
             receiptStore.delete(stored.fileName());
@@ -395,6 +454,7 @@ public class TreasuryResource {
             receiptStore.delete(fileName);
             AuditLogger.crud(user.getUserName(), user.getId(), "DELETE", "TreasuryReceipt", receiptId,
                     "Beleg von Buchung " + entryId + " (hochgeladen von " + receipt.getUploadedByName() + ")");
+            changed(user, null, null, null);
             return Response.noContent().build();
         } catch (Exception e) {
             Telemetry.error("Deleting treasury receipt failed", e);

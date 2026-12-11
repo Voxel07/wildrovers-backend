@@ -40,6 +40,16 @@ public class EventOrm {
     @ConfigProperty(name = "notification.time-zone", defaultValue = "Europe/Berlin")
     ZoneId timeZone;
 
+    /**
+     * True once the event is over: the day it ends (or starts, without an end) lies before today
+     * in the team's time zone. Members can no longer answer it themselves then; Vorstand and
+     * Admin still correct the participants.
+     */
+    public boolean hasPassed(Event event) {
+        java.time.LocalDateTime last = event.getEventEndDate() != null ? event.getEventEndDate() : event.getEventDate();
+        return last != null && last.toLocalDate().isBefore(java.time.LocalDate.now(timeZone));
+    }
+
     /** Thrown inside a transaction to roll back an event whose forum post could not be written. */
     public static class ForumPostFailedException extends RuntimeException {
         public final int status;

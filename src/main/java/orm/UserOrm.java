@@ -139,6 +139,25 @@ public class UserOrm {
         return byYear;
     }
 
+    /** The events the user attended (YES), newest first. */
+    @WithSpan
+    public List<User.AttendedEvent> getAttendedEvents(Long userId) {
+        try {
+            return em.createQuery(
+                    "SELECT DISTINCT e.id, e.title, e.eventDate FROM EventAttendance ea JOIN ea.event e "
+                            + "WHERE ea.user.id = :userId AND ea.status = 'YES' AND e.eventDate IS NOT NULL "
+                            + "ORDER BY e.eventDate DESC, e.id DESC", Object[].class)
+                    .setParameter("userId", userId)
+                    .getResultList().stream()
+                    .map(row -> new User.AttendedEvent((Long) row[0], (String) row[1],
+                            ((java.time.LocalDateTime) row[2]).toLocalDate().toString()))
+                    .toList();
+        } catch (Exception e) {
+            Telemetry.warn("Failed to load attended events", e, "user.id", userId);
+            return List.of();
+        }
+    }
+
     @WithSpan
     public Long getForumPostCount(Long userId) {
         try {
@@ -717,6 +736,14 @@ public class UserOrm {
                         .setParameter("year", currentYear)
                         .executeUpdate();
             }
+            if (u.getHasPaidCurrentYear() != currentlyPaid) {
+                // The fee list of the year changed: its Mitgliedsbeiträge post is unread again.
+                em.createQuery("UPDATE ForumPost p SET p.contentChangedAt = :now WHERE p.id IN "
+                        + "(SELECT r.forumPostId FROM FeeRound r WHERE r.feeYear = :year)")
+                        .setParameter("now", System.currentTimeMillis())
+                        .setParameter("year", currentYear)
+                        .executeUpdate();
+            }
         }
         if (u.getCanCreateCategory() != null) {
             dbUser.setCanCreateCategory(u.getCanCreateCategory());
@@ -806,7 +833,9 @@ public class UserOrm {
     public void recordLogin(User user) {
         User managed = em.contains(user) ? user : em.find(User.class, user.getId());
         if (managed == null) return;
-        managed.setLastLogin(Time.currentTimeInMillis());
+        long now = Time.currentTimeInMillis();
+        managed.setLastLogin(now);
+        managed.setLastSeen(now);
         String clientIp = ipCapture.getClientIp();
         managed.setLastLoginIp(clientIp);
         if (clientIp != null && !"unknown".equals(clientIp)) {
@@ -1197,6 +1226,8 @@ public class UserOrm {
                         .setParameter("uid", userId).executeUpdate();
                 em.createNativeQuery("DELETE FROM FORUM_POST_VIEWS WHERE user_id = :uid")
                         .setParameter("uid", userId).executeUpdate();
+                em.createQuery("DELETE FROM ForumTopicView v WHERE v.userId = :uid")
+                        .setParameter("uid", userId).executeUpdate();
 
                 // 3. Smart cascade for topics: delete empty ones, nullify others
                 @SuppressWarnings("unchecked")
@@ -1293,6 +1324,8 @@ public class UserOrm {
                 em.createQuery("DELETE FROM ForumPostVote v WHERE v.user.id = :uid")
                         .setParameter("uid", userId).executeUpdate();
                 em.createQuery("DELETE FROM ForumPostView v WHERE v.user.id = :uid")
+                        .setParameter("uid", userId).executeUpdate();
+                em.createQuery("DELETE FROM ForumTopicView v WHERE v.userId = :uid")
                         .setParameter("uid", userId).executeUpdate();
 
                 // Nullify creator/editor on remaining forum entities

@@ -87,6 +87,13 @@ public class User {
     @Column(name = "lastLoginIp", length = 45)
     private String lastLoginIp;
 
+    /**
+     * Last sign of activity (epoch ms): a login or a session refresh, which an open tab does
+     * every few minutes. Shown as "zuletzt online" in the user management.
+     */
+    @Column(name = "lastSeen")
+    private Long lastSeen;
+
     @Column(name = "lastLoginCountry", length = 100)
     private String lastLoginCountry;
 
@@ -185,6 +192,14 @@ public class User {
     /** Events attended (YES) per year; only filled for the profile statistics. */
     @jakarta.persistence.Transient
     private java.util.Map<Integer, Long> eventsAttendedByYear;
+
+    /** One attended event in the profile statistics; {@code date} is the ISO day of the event. */
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record AttendedEvent(Long id, String title, String date) { }
+
+    /** Events attended (YES), newest first; only filled for the profile statistics. */
+    @jakarta.persistence.Transient
+    private List<AttendedEvent> attendedEvents;
 
     @jakarta.persistence.Transient
     private Long forumPostCount = 0L;
@@ -376,6 +391,14 @@ public class User {
 
     public void setLastLogin(Long lastLogin) {
         this.lastLogin = lastLogin;
+    }
+
+    public Long getLastSeen() {
+        return lastSeen;
+    }
+
+    public void setLastSeen(Long lastSeen) {
+        this.lastSeen = lastSeen;
     }
 
     public String getLastLoginIp() {
@@ -670,6 +693,14 @@ public class User {
 
     public void setEventsAttendedByYear(java.util.Map<Integer, Long> eventsAttendedByYear) {
         this.eventsAttendedByYear = eventsAttendedByYear;
+    }
+
+    public List<AttendedEvent> getAttendedEvents() {
+        return attendedEvents;
+    }
+
+    public void setAttendedEvents(List<AttendedEvent> attendedEvents) {
+        this.attendedEvents = attendedEvents;
     }
 
     public Long getEventsAttended() {

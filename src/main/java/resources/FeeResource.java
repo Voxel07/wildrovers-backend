@@ -48,6 +48,9 @@ public class FeeResource {
     @Inject
     orm.Forum.ForumTopicOrm forumTopicOrm;
 
+    @Inject
+    orm.Forum.SpecialTopicTracker specialTopics;
+
     /** Body of POST /fees/rounds. */
     @io.quarkus.runtime.annotations.RegisterForReflection
     public static class RoundRequest {
@@ -164,6 +167,7 @@ public class FeeResource {
         }
         FeeRound round = feeOrm.updateAmount(id, req.amount);
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "FeeRound", id, "Betrag " + req.amount);
+        feeListChanged(round, user);
         return Response.ok(feeOrm.view(round, user)).build();
     }
 
@@ -192,6 +196,7 @@ public class FeeResource {
         feeOrm.claim(id, user, req.account, req.paidOn, note.isEmpty() ? null : note);
         AuditLogger.crud(user.getUserName(), user.getId(), "CLAIM", "YearlyFee", user.getId(),
                 "Jahr " + round.getFeeYear() + " " + req.account + " " + req.paidOn);
+        feeListChanged(round, user);
         return Response.ok(feeOrm.view(feeOrm.findRound(id), user)).build();
     }
 
@@ -202,7 +207,9 @@ public class FeeResource {
     public Response withdraw(@PathParam("id") Long id) {
         User user = currentUser();
         feeOrm.withdraw(id, user);
-        return Response.ok(feeOrm.view(feeOrm.findRound(id), user)).build();
+        FeeRound round = feeOrm.findRound(id);
+        feeListChanged(round, user);
+        return Response.ok(feeOrm.view(round, user)).build();
     }
 
     /**
@@ -241,6 +248,12 @@ public class FeeResource {
         TreasuryEntry entry = feeOrm.approve(id, userId, user, amount, account, date);
         AuditLogger.crud(user.getUserName(), user.getId(), "APPROVE", "YearlyFee", userId,
                 "Jahr " + round.getFeeYear() + ", Buchung " + entry.getId() + " " + entry.getAmount() + " " + account);
+        try {
+            specialTopics.treasuryChanged(user, "CREATED", entry);
+        } catch (Exception e) {
+            Telemetry.warn("Recording a Teamkasse change failed", e);
+        }
+        feeListChanged(round, user);
         return Response.ok(feeOrm.view(feeOrm.findRound(id), user)).build();
     }
 
@@ -257,7 +270,19 @@ public class FeeResource {
         }
         feeOrm.reject(id, userId, user, reason);
         AuditLogger.crud(user.getUserName(), user.getId(), "REJECT", "YearlyFee", userId, "Runde " + id + ": " + reason);
-        return Response.ok(feeOrm.view(feeOrm.findRound(id), user)).build();
+        FeeRound round = feeOrm.findRound(id);
+        feeListChanged(round, user);
+        return Response.ok(feeOrm.view(round, user)).build();
+    }
+
+    /** The year's list changed: its post is unread again for everyone but {@code user}. */
+    private void feeListChanged(FeeRound round, User user) {
+        if (round == null) return;
+        try {
+            specialTopics.feeListChanged(round.getFeeYear(), user);
+        } catch (Exception e) {
+            Telemetry.warn("Recording a fee list change failed", e);
+        }
     }
 
     static String checkAmount(BigDecimal amount) {

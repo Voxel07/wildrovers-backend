@@ -149,10 +149,13 @@ public class ForumTopicOrm {
         }
 
         java.util.Map<Long, Long> unread = new HashMap<>();
+        java.util.Map<Long, Long> topicViews = new HashMap<>();
         if (userId != null) {
+            // A read marker older than the post's content change (e.g. the fee list) is stale.
             List<Object[]> counts = em.createQuery(
                     "SELECT p.topic.id, COUNT(p) FROM ForumPost p WHERE p.topic.id IN :ids AND NOT EXISTS "
-                            + "(SELECT v FROM ForumPostView v WHERE v.post = p AND v.user.id = :userId) "
+                            + "(SELECT v FROM ForumPostView v WHERE v.post = p AND v.user.id = :userId "
+                            + "AND (p.contentChangedAt IS NULL OR v.viewedAt >= p.contentChangedAt)) "
                             + "GROUP BY p.topic.id", Object[].class)
                     .setParameter("ids", ids)
                     .setParameter("userId", userId)
@@ -160,13 +163,56 @@ public class ForumTopicOrm {
             for (Object[] row : counts) {
                 unread.put((Long) row[0], (Long) row[1]);
             }
+            List<Long> changed = topics.stream().filter(t -> t.getContentChangedAt() != null)
+                    .map(ForumTopic::getId).toList();
+            if (!changed.isEmpty()) {
+                for (Object[] row : em.createQuery(
+                        "SELECT v.topicId, v.viewedAt FROM ForumTopicView v WHERE v.userId = :userId AND v.topicId IN :ids",
+                        Object[].class)
+                        .setParameter("userId", userId)
+                        .setParameter("ids", changed)
+                        .getResultList()) {
+                    topicViews.put((Long) row[0], (Long) row[1]);
+                }
+            }
         }
 
         for (ForumTopic topic : topics) {
             ForumTopic.LatestPost post = latest.get(topic.getId());
             topic.setLatestPost(post);
-            topic.setAllViewed(userId != null ? unread.getOrDefault(topic.getId(), 0L) == 0 : post == null);
+            if (ForumTopic.TREASURY.equals(topic.getSpecialType())) {
+                // No posts: read when the reader opened it after its last change.
+                Long changedAt = topic.getContentChangedAt();
+                Long viewedAt = topicViews.get(topic.getId());
+                topic.setAllViewed(userId != null && (changedAt == null || (viewedAt != null && viewedAt >= changedAt)));
+            } else {
+                topic.setAllViewed(userId != null ? unread.getOrDefault(topic.getId(), 0L) == 0 : post == null);
+            }
         }
+    }
+
+    /**
+     * Records that the user opened a topic without posts (the Teamkasse). The first time counts
+     * as a view of the topic.
+     */
+    @Transactional
+    @WithSpan
+    public void recordTopicView(Long topicId, Long userId) {
+        long now = Time.currentTimeInMillis();
+        int updated = em.createQuery(
+                "UPDATE ForumTopicView v SET v.viewedAt = :now WHERE v.userId = :userId AND v.topicId = :topicId")
+                .setParameter("now", now)
+                .setParameter("userId", userId)
+                .setParameter("topicId", topicId)
+                .executeUpdate();
+        if (updated > 0) return;
+        model.Forum.ForumTopicView view = new model.Forum.ForumTopicView();
+        view.setUserId(userId);
+        view.setTopicId(topicId);
+        view.setViewedAt(now);
+        em.persist(view);
+        em.flush();
+        ForumCounters.adjust(em, "ForumTopic", "views", topicId, 1);
     }
 
     //CRUD operations for Forum Categories
@@ -302,6 +348,7 @@ public class ForumTopicOrm {
         try {
             Long categoryId = forumTopicAusDB.getCategory() != null ? forumTopicAusDB.getCategory().getId() : null;
             forumPostOrm.deleteAllPostsFromTopic(topicId);
+            em.createQuery("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topicId).executeUpdate();
             em.remove(forumTopicAusDB);
             ForumCounters.adjust(em, "ForumCategory", "topicCount", categoryId, -1);
         } catch (Exception e) {
@@ -332,6 +379,7 @@ public class ForumTopicOrm {
                map.put(u, 1L);
            }
            forumPostOrm.deleteAllPostsFromTopic(forumTopic.getId());
+           em.createQuery("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", forumTopic.getId()).executeUpdate();
         }
         try {
             em.createQuery("DELETE FROM ForumTopic ft WHERE ft.category.id = :val").setParameter("val", categoryId).executeUpdate();

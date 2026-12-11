@@ -101,6 +101,7 @@ public class UserResouce {
         }
         user.setEventsAttended(userOrm.getEventsAttendedCount(user.getId()));
         user.setEventsAttendedByYear(userOrm.getEventsAttendedByYear(user.getId()));
+        user.setAttendedEvents(userOrm.getAttendedEvents(user.getId()));
         user.setForumPostCount(userOrm.getForumPostCount(user.getId()));
         user.setForumAnswerCount(userOrm.getForumAnswerCount(user.getId()));
         user.setForumTopicCount(userOrm.getForumTopicCount(user.getId()));

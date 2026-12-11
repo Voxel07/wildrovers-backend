@@ -102,6 +102,11 @@ public class AuthSessionOrm {
         session.setTokenHash(SecretOrm.hashResetToken(token));
         session.setRotatedAt(now);
         session.setLastUsedAt(now);
+        // A refresh means the account is in use: "zuletzt online" in the user management.
+        em.createQuery("UPDATE User u SET u.lastSeen = :now WHERE u.id = :id")
+                .setParameter("now", now)
+                .setParameter("id", session.getUserId())
+                .executeUpdate();
         return new Refresh(Outcome.ROTATED, session, token);
     }
 
