@@ -99,6 +99,33 @@ class AuthResourceTest {
         assertFalse(refresh.getValue().contains("."));
     }
 
+    @Inject helper.LastSeenFilter lastSeenFilter;
+
+    @Transactional
+    Long lastSeen(long userId) {
+        return ((Number) em.createNativeQuery("SELECT lastSeen FROM \"USER\" WHERE id = :id")
+                .setParameter("id", userId).getSingleResult()).longValue();
+    }
+
+    @Transactional
+    void setLastSeen(long userId, long value) {
+        em.createNativeQuery("UPDATE \"USER\" SET lastSeen = :v WHERE id = :id")
+                .setParameter("v", value).setParameter("id", userId).executeUpdate();
+    }
+
+    /** "Zuletzt online" follows any authenticated request, not only logins and refreshes. */
+    @Test
+    void anyAuthenticatedRequestUpdatesLastSeen() throws InterruptedException {
+        String access = login("authMember").getCookie("wr_at");
+        setLastSeen(960, 1000L);
+        lastSeenFilter.forget(960L);
+        long before = System.currentTimeMillis();
+        given().cookie("wr_at", access).get("/auth/session").then().statusCode(200);
+        // Written off the request thread.
+        for (int i = 0; i < 50 && lastSeen(960) < before; i++) Thread.sleep(50);
+        assertTrue(lastSeen(960) >= before, "last seen follows the request");
+    }
+
     @Test
     void accessCookieAuthenticatesRequests() {
         String access = login("authMember").getCookie("wr_at");

@@ -827,6 +827,20 @@ public class UserOrm {
         return new LoginResult(user, null);
     }
 
+    /**
+     * Records activity for "zuletzt online" (see helper.LastSeenFilter). Runs outside a request,
+     * hence its own request context; never moves the time backwards.
+     */
+    @Transactional
+    @jakarta.enterprise.context.control.ActivateRequestContext
+    public void touchLastSeen(Long userId, long now) {
+        em.createQuery("UPDATE User u SET u.lastSeen = :now WHERE u.id = :id "
+                + "AND (u.lastSeen IS NULL OR u.lastSeen < :now)")
+                .setParameter("now", now)
+                .setParameter("id", userId)
+                .executeUpdate();
+    }
+
     /** Stores login time, IP and (when a local GeoIP database is configured) country. */
     @Transactional
     @WithSpan

@@ -3,6 +3,14 @@
 All notable changes to the Wild Rovers backend. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- "Zuletzt online" (`lastSeen`) now follows any authenticated request, including Authentik (OIDC)
+  sign-ins, whose bearer tokens never use the app's own session refresh. Before, it stayed at the
+  last login for those accounts. Written at most once a minute per account, off the request
+  thread.
+
 ## [0.3.9] 11.12.2026
 
 ### Upgrade notes
