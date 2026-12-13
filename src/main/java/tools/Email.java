@@ -156,7 +156,7 @@ public class Email {
     }
 
     @WithSpan
-    public boolean trySendNotificationMail(String recipient, String subject, String htmlBody) {
+    public boolean trySendNotificationMail(String recipient, String subject, String htmlBody, String textBody) {
         if (recipient == null || recipient.isBlank()) {
             Telemetry.warn("Notification e-mail has no recipient address");
             return false;
@@ -167,7 +167,10 @@ public class Email {
             return false;
         }
         try {
-            mailer.send(Mail.withHtml(recipient, subject, htmlBody));
+            Mail mail = Mail.withHtml(recipient, subject, htmlBody);
+            if (textBody != null)
+                mail.setText(textBody);
+            mailer.send(mail);
             quotaService.complete(reservation, true);
             return true;
         } catch (RuntimeException e) {

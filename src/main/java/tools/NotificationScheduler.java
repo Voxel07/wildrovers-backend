@@ -35,17 +35,17 @@ public class NotificationScheduler {
         }
         java.util.List<NotificationService.DeliveryBatch> emailEvents = notifications.dueEventBatches("EMAIL");
         if (!emailEvents.isEmpty()) {
-            deliver(emailEvents.subList(0, 1), "EMAIL", "Wild Rovers - Event-Benachrichtigung", "event.notification");
+            deliver(emailEvents.subList(0, 1), "EMAIL", "event.notification");
         } else {
             java.util.List<NotificationService.DeliveryBatch> digests = notifications.dueDigestBatches("EMAIL");
-            if (!digests.isEmpty()) deliver(digests.subList(0, 1), "EMAIL", "Wild Rovers - Verpasste Neuigkeiten", "notification.digest");
+            if (!digests.isEmpty()) deliver(digests.subList(0, 1), "EMAIL", "notification.digest");
         }
     }
 
     @Scheduled(every = "${notification.webhook.delivery-interval:5s}", concurrentExecution = SKIP)
     void deliverWebhooks() {
-        deliver(notifications.dueEventBatches("WEBHOOK"), "WEBHOOK", null, "event.notification");
-        deliver(notifications.dueDigestBatches("WEBHOOK"), "WEBHOOK", null, "notification.immediate");
+        deliver(notifications.dueEventBatches("WEBHOOK"), "WEBHOOK", "event.notification");
+        deliver(notifications.dueDigestBatches("WEBHOOK"), "WEBHOOK", "notification.immediate");
     }
 
     @Scheduled(cron = "${notification.digest.cron:0 0 6 * * ?}", timeZone = "${notification.time-zone:Europe/Berlin}", concurrentExecution = SKIP)
@@ -54,14 +54,17 @@ public class NotificationScheduler {
         // a 06:00 burst. This trigger remains as an explicit scheduler/health marker.
     }
 
-    private void deliver(java.util.List<NotificationService.DeliveryBatch> batches, String channel, String subject, String eventType) {
+    private void deliver(java.util.List<NotificationService.DeliveryBatch> batches, String channel, String eventType) {
         for (NotificationService.DeliveryBatch batch : batches) {
             try {
                 boolean sent;
                 if ("EMAIL".equals(channel)) {
                     Telemetry.event("notification.delivery_attempt", "notification.channel", channel,
                             "user.id", batch.userId(), "notification.items", batch.items().size(), "notification.attempts", batch.attempts());
-                    sent = email.trySendNotificationMail(batch.email(), subject, html(batch));
+                    NotificationMail.Rendered mail = "event.notification".equals(eventType)
+                            ? NotificationMail.event(batch, frontendUrl)
+                            : NotificationMail.digest(batch, frontendUrl);
+                    sent = email.trySendNotificationMail(batch.email(), mail.subject(), mail.html(), mail.text());
                 } else {
                     NotificationPreferenceService.WebhookTarget target = preferences.target(batch.userId());
                     if (target == null) continue;
@@ -87,18 +90,6 @@ public class NotificationScheduler {
         }
     }
 
-    private String html(NotificationService.DeliveryBatch batch) {
-        StringBuilder rows = new StringBuilder();
-        for (NotificationService.DeliveryItem item : batch.items()) {
-            rows.append("<li><strong>").append(escape(item.title())).append("</strong>");
-            if (item.url() != null) rows.append(" - <a href=\"").append(escape(item.url())).append("\">Ansehen</a>");
-            rows.append("</li>");
-        }
-        return "<!doctype html><html><body><h2>Wild Rovers</h2><p>Hallo " + escape(batch.username())
-                + ",</p><p>du hast folgende Neuigkeiten:</p><ul>" + rows + "</ul><p><a href=\"" + escape(frontendUrl)
-                + "/Profil\">Benachrichtigungen verwalten und als gelesen markieren</a></p></body></html>";
-    }
-
     private String json(NotificationService.DeliveryBatch batch, String deliveryId, String type) {
         StringBuilder items = new StringBuilder();
         for (NotificationService.DeliveryItem item : batch.items()) {
@@ -112,9 +103,6 @@ public class NotificationScheduler {
                 + System.currentTimeMillis() + ",\"notifications\":[" + items + "]}";
     }
 
-    private String escape(String value) {
-        return value == null ? "" : value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
-    }
     private String jsonEscape(String value) {
         return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "");
     }

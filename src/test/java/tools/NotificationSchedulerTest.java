@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -97,10 +98,50 @@ class NotificationSchedulerTest {
         assertEquals(0L, receiptsOf(970L));
     }
 
+    @Test
+    @Transactional
+    void digestNewsIsSentOnlyOnceEvenWithoutAcknowledging() {
+        subscribe(970L, "FORUM");
+        notificationService.record("FORUM", "CREATED", 880001L, "Bollerwagen", "/Forum/Post/880001", null, false, 971L);
+        em.flush();
+        makeMorningRunDue();
+        scheduler.deliverEmails();
+        em.flush();
+
+        var mails = mailbox.getMailsSentTo("mail-subscriber@test.local");
+        assertEquals(1, mails.size());
+        assertTrue(mails.get(0).getHtml().contains("Bollerwagen"));
+        assertNotNull(mails.get(0).getText());
+
+        // The next day brings new news; the digest must not repeat yesterday's item.
+        notificationService.record("FORUM", "CREATED", 880002L, "Spass in Veckring", "/Forum/Post/880002", null, false, 971L);
+        em.flush();
+        makeMorningRunDue();
+        scheduler.deliverEmails();
+        em.flush();
+
+        mails = mailbox.getMailsSentTo("mail-subscriber@test.local");
+        assertEquals(2, mails.size());
+        assertTrue(mails.get(1).getHtml().contains("Spass in Veckring"));
+        assertFalse(mails.get(1).getHtml().contains("Bollerwagen"));
+
+        // A week later, unacknowledged news is not sent again either.
+        em.createQuery("UPDATE NotificationReceipt r SET r.emailLastSentAt = :old")
+                .setParameter("old", System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000).executeUpdate();
+        em.clear();
+        scheduler.deliverEmails();
+        em.flush();
+        assertEquals(2, mailbox.getMailsSentTo("mail-subscriber@test.local").size());
+    }
+
     private void subscribe(Long userId) {
+        subscribe(userId, "EVENT");
+    }
+
+    private void subscribe(Long userId, String resourceType) {
         NotificationPreference preference = new NotificationPreference();
         preference.setUser(em.find(User.class, userId));
-        preference.setResourceType("EVENT");
+        preference.setResourceType(resourceType);
         preference.setEmailEnabled(true);
         preference.setWebhookEnabled(false);
         preference.setUpdatedAt(System.currentTimeMillis());

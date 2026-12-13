@@ -249,24 +249,26 @@ public class NotificationService {
         return result;
     }
 
+    /**
+     * News (forum, gallery, sign-ups) is delivered exactly once per channel: a receipt that was
+     * already sent never appears in a later digest, whether or not the user acknowledged it.
+     */
     @Transactional
     public List<DeliveryBatch> dueDigestBatches(String channel) {
         long now = System.currentTimeMillis();
         String lastField = "EMAIL".equals(channel) ? "r.emailLastSentAt" : "r.webhookLastSentAt";
         String nextField = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
         String requested = "EMAIL".equals(channel) ? "r.emailRequested" : "r.webhookRequested";
-        String jpql = "SELECT DISTINCT r.user.id FROM NotificationReceipt r WHERE r.item.resourceType IN ('FORUM','GALLERY','SIGNUP') "
-                + "AND r.acknowledgedAt IS NULL AND " + requested + " = true AND (" + nextField + " IS NULL OR "
-                + nextField + " <= :now) "
-                + "AND (" + lastField + " IS NULL OR " + lastField + " <= :weekly)";
-        List<Long> userIds = em.createQuery(jpql, Long.class).setParameter("now", now)
-                .setParameter("weekly", now - WEEK).getResultList();
+        String unsent = "r.item.resourceType IN ('FORUM','GALLERY','SIGNUP') AND r.acknowledgedAt IS NULL AND "
+                + requested + " = true AND " + lastField + " IS NULL AND (" + nextField + " IS NULL OR "
+                + nextField + " <= :now)";
+        List<Long> userIds = em.createQuery("SELECT DISTINCT r.user.id FROM NotificationReceipt r WHERE " + unsent,
+                Long.class).setParameter("now", now).getResultList();
         List<DeliveryBatch> result = new ArrayList<>();
         for (Long userId : userIds) {
             List<NotificationReceipt> receipts = em.createQuery(
-                    "SELECT r FROM NotificationReceipt r JOIN FETCH r.user JOIN FETCH r.item i WHERE r.user.id = :userId AND i.resourceType IN ('FORUM','GALLERY','SIGNUP') AND r.acknowledgedAt IS NULL AND "
-                            + requested + " = true AND (" + lastField + " IS NOT NULL OR " + nextField
-                            + " <= :now) ORDER BY i.occurredAt",
+                    "SELECT r FROM NotificationReceipt r JOIN FETCH r.user JOIN FETCH r.item i WHERE r.user.id = :userId AND "
+                            + unsent + " ORDER BY i.occurredAt, i.id",
                     NotificationReceipt.class).setParameter("userId", userId).setParameter("now", now).getResultList();
             receipts.removeIf(r -> {
                 if (!mayReceive(r)) {
@@ -349,7 +351,7 @@ public class NotificationService {
                 .map(r -> new DeliveryItem(r.getItem().getId(), r.getItem().getResourceType(),
                         r.getItem().getActionType(), r.getItem().getEntityId(), r.getItem().getTitle(),
                         r.getItem().getTargetUrl(),
-                        r.getItem().getOccurredAt(), r.getItem().isRequiresResponse()))
+                        r.getItem().getOccurredAt(), r.getItem().getEventStartAt(), r.getItem().isRequiresResponse()))
                 .toList();
         return new DeliveryBatch(user.getId(), user.getEmail(), user.getUserName(),
                 receipts.stream().map(NotificationReceipt::getId).toList(), items,
@@ -370,6 +372,6 @@ public class NotificationService {
     }
 
     public record DeliveryItem(Long id, String resource, String action, Long entityId, String title, String url,
-            long occurredAt, boolean requiresResponse) {
+            long occurredAt, Long eventStartAt, boolean requiresResponse) {
     }
 }
