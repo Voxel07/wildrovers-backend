@@ -25,6 +25,7 @@ import java.time.ZoneId;
 @Table(name = "FORUM_POLLS")
 public class Polls {
     private static final ZoneId POLL_TIME_ZONE = ZoneId.of("Europe/Berlin");
+    public static final int LINK_MAX_LENGTH = 2048;
     @Id
     @SequenceGenerator(name = "forumPollSeq", sequenceName = "ZSEQ_fPoll_ID", allocationSize = 1, initialValue = 1)
     @GeneratedValue(generator = "forumPollSeq")
@@ -53,6 +54,14 @@ public class Polls {
 
     @Column(name = "anonymous", columnDefinition = "boolean default false")
     private Boolean anonymous = false;
+
+    /** Most options one user may choose in a multiple-choice poll; null means no limit. */
+    @Column(name = "max_votes")
+    private Integer maxVotes;
+
+    /** Optional http(s) link with more information about the poll. */
+    @Column(name = "link", length = LINK_MAX_LENGTH)
+    private String link;
 
     @Column(name = "creator_id")
     private Long creatorId;
@@ -132,6 +141,22 @@ public class Polls {
 
     public void setAnonymous(Boolean anonymous) {
         this.anonymous = anonymous;
+    }
+
+    public Integer getMaxVotes() {
+        return maxVotes;
+    }
+
+    public void setMaxVotes(Integer maxVotes) {
+        this.maxVotes = maxVotes;
+    }
+
+    public String getLink() {
+        return link;
+    }
+
+    public void setLink(String link) {
+        this.link = link;
     }
 
     public void setQuestion(String question) {

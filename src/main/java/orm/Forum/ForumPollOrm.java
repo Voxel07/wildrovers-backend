@@ -46,6 +46,41 @@ public class ForumPollOrm {
         return null;
     }
 
+    /**
+     * Checks and normalises the vote limit and link of a create or update request: a limit only
+     * applies to multiple-choice polls, a blank link is no link.
+     *
+     * @return an error message for the client, or null if the settings are valid
+     */
+    static String validateSettings(Polls poll) {
+        if (!Boolean.TRUE.equals(poll.getAllowMultiple())) {
+            poll.setMaxVotes(null);
+        } else if (poll.getMaxVotes() != null && poll.getMaxVotes() < 2) {
+            return "Bei Mehrfachauswahl müssen mindestens 2 Stimmen erlaubt sein.";
+        }
+
+        String link = poll.getLink() == null ? null : poll.getLink().trim();
+        if (link == null || link.isEmpty()) {
+            poll.setLink(null);
+            return null;
+        }
+        if (link.length() > Polls.LINK_MAX_LENGTH) {
+            return "Der Link darf höchstens " + Polls.LINK_MAX_LENGTH + " Zeichen lang sein.";
+        }
+        try {
+            java.net.URI uri = new java.net.URI(link);
+            String scheme = uri.getScheme();
+            if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
+                    || uri.getHost() == null) {
+                return "Der Link muss mit http:// oder https:// beginnen.";
+            }
+        } catch (java.net.URISyntaxException e) {
+            return "Der Link ist keine gültige Adresse.";
+        }
+        poll.setLink(link);
+        return null;
+    }
+
     @Transactional
     @CacheInvalidateAll.List({
         @CacheInvalidateAll(cacheName = "poll-has-voted"),
@@ -75,6 +110,7 @@ public class ForumPollOrm {
         }
 
         String optionError = validateOptions(poll.getOptions());
+        if (optionError == null) optionError = validateSettings(poll);
         if (optionError != null) {
             return Response.status(Response.Status.BAD_REQUEST).entity(optionError).build();
         }
@@ -136,6 +172,12 @@ public class ForumPollOrm {
         if (!Boolean.TRUE.equals(poll.getAllowMultiple()) && optionIds.size() > 1) {
             return Response.status(Response.Status.BAD_REQUEST)
                     .entity("Mehrfachauswahl ist für diese Umfrage nicht erlaubt").build();
+        }
+        Integer maxVotes = poll.getMaxVotes();
+        if (Boolean.TRUE.equals(poll.getAllowMultiple()) && maxVotes != null
+                && new java.util.HashSet<>(optionIds).size() > maxVotes) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity("Du kannst höchstens " + maxVotes + " Optionen wählen.").build();
         }
 
         List<PollOptions> allOptions = em.createQuery("SELECT o FROM PollOptions o WHERE o.poll.id = :pollId", PollOptions.class)
@@ -278,7 +320,7 @@ public class ForumPollOrm {
     }
 
     /**
-     * Updates an existing poll: question, allowMultiple, anonymous, and options.
+     * Updates an existing poll: question, allowMultiple, maxVotes, anonymous, link and options.
      * Options with an ID are updated (text change, votes preserved).
      * Options without an ID are created as new.
      * Existing options not present in the update are deleted along with their votes.
@@ -327,6 +369,7 @@ public class ForumPollOrm {
 
         // Validate before changing anything: returning an error does not roll back earlier changes.
         String optionError = validateOptions(updatedPoll.getOptions());
+        if (optionError == null) optionError = validateSettings(updatedPoll);
         if (optionError != null) {
             return Response.status(Response.Status.BAD_REQUEST).entity(optionError).build();
         }
@@ -337,6 +380,9 @@ public class ForumPollOrm {
         }
         poll.setAllowMultiple(updatedPoll.getAllowMultiple());
         poll.setAnonymous(updatedPoll.getAnonymous());
+        // A lower limit keeps votes already cast; it applies when a user votes again.
+        poll.setMaxVotes(updatedPoll.getMaxVotes());
+        poll.setLink(updatedPoll.getLink());
         if (updatedPoll.closingDateProvided()) poll.setClosingDate(updatedPoll.getClosingDate());
 
         // Collect IDs of options that should remain

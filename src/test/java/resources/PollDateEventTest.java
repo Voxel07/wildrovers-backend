@@ -206,6 +206,62 @@ class PollDateEventTest {
                 .post("/forum/poll/create").then().statusCode(400);
     }
 
+    // ── Vote limit and link ──
+
+    private static final String THREE_OPTIONS = "[{\"optionText\":\"A\"},{\"optionText\":\"B\"},{\"optionText\":\"C\"}]";
+
+    @Test @TestSecurity(user = "pollOwner", roles = {"Mitglied"})
+    void voteLimitAndLinkAreStoredAndEnforced() {
+        String body = "{\"question\":\"Was mitnehmen?\",\"allowMultiple\":true,\"maxVotes\":2,"
+                + "\"link\":\"  https://example.org/liste  \",\"options\":" + THREE_OPTIONS + "}";
+        var created = given().contentType(ContentType.JSON).queryParam("post", POST_ID).body(body)
+                .post("/forum/poll/create").then().statusCode(201)
+                .body("maxVotes", is(2))
+                .body("link", is("https://example.org/liste"))
+                .extract();
+        Number pollId = created.path("id");
+        List<Number> ids = created.path("options.id");
+
+        given().queryParam("poll", pollId).queryParam("option", ids.get(0), ids.get(1), ids.get(2))
+                .post("/forum/poll/vote").then().statusCode(400);
+        // Repeating an option does not count twice.
+        given().queryParam("poll", pollId).queryParam("option", ids.get(0), ids.get(1), ids.get(1))
+                .post("/forum/poll/vote").then().statusCode(200)
+                .body("options.find { it.id == " + ids.get(1) + " }.votes", is(1));
+
+        String update = "{\"question\":\"Was mitnehmen?\",\"allowMultiple\":true,\"maxVotes\":null,\"link\":\"\",\"options\":["
+                + "{\"id\":" + ids.get(0) + ",\"optionText\":\"A\"},{\"id\":" + ids.get(1) + ",\"optionText\":\"B\"},"
+                + "{\"id\":" + ids.get(2) + ",\"optionText\":\"C\"}]}";
+        given().contentType(ContentType.JSON).queryParam("poll", pollId).body(update)
+                .post("/forum/poll/update").then().statusCode(200)
+                .body("maxVotes", nullValue())
+                .body("link", nullValue());
+        given().queryParam("poll", pollId).queryParam("option", ids.get(0), ids.get(1), ids.get(2))
+                .post("/forum/poll/vote").then().statusCode(200);
+    }
+
+    @Test @TestSecurity(user = "pollOwner", roles = {"Mitglied"})
+    void voteLimitIsDroppedForSingleChoice() {
+        String body = "{\"question\":\"Eins?\",\"allowMultiple\":false,\"maxVotes\":3,\"options\":" + THREE_OPTIONS + "}";
+        given().contentType(ContentType.JSON).queryParam("post", POST_ID).body(body)
+                .post("/forum/poll/create").then().statusCode(201)
+                .body("maxVotes", nullValue());
+    }
+
+    @Test @TestSecurity(user = "pollOwner", roles = {"Mitglied"})
+    void invalidVoteLimitOrLinkIs400() {
+        for (String settings : List.of(
+                "\"allowMultiple\":true,\"maxVotes\":1",
+                "\"link\":\"javascript:alert(1)\"",
+                "\"link\":\"ftp://example.org/x\"",
+                "\"link\":\"example.org\"",
+                "\"link\":\"https://example.org/" + "x".repeat(model.Forum.Polls.Polls.LINK_MAX_LENGTH) + "\"")) {
+            given().contentType(ContentType.JSON).queryParam("post", POST_ID)
+                    .body("{\"question\":\"Ungültig?\"," + settings + ",\"options\":" + THREE_OPTIONS + "}")
+                    .post("/forum/poll/create").then().statusCode(400);
+        }
+    }
+
     // ── Event from a poll option ──
 
     @Test @TestSecurity(user = "pollOwner", roles = {"Mitglied"})
