@@ -137,7 +137,7 @@ can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
 
 ## Performance configuration
 
-* **Migration.** Apply `migrations/2026-12-10_audit_fixes.sql` before deploying: it adds the indexes the
+* **Migration.** Apply `migrations/2026-12-14_audit_fixes.sql` before deploying: it adds the indexes the
   notification jobs, the forum feed, the yearly fees and the packing-list match use, and trims
   `PACKING_LIST.name` and `EVENT.title` (packing lists are matched to events by plain equality now).
 * **Database pool.** `DB_POOL_MAX` (default 16) is the largest number of database connections; the pool keeps

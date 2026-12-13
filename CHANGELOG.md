@@ -8,12 +8,12 @@ All notable changes to the Wild Rovers backend. The format follows
 ### Upgrade notes
 - Apply all three migrations before deploying. Production uses schema validation, so the backend
   does not start without them. All are safe to re-run.
-  - `migrations/2026-12-10_audit_fixes.sql` adds indexes and trims packing-list names and event
-    titles.
   - `migrations/2026-12-12_poll_max_votes_link.sql` adds `FORUM_POLLS.max_votes` and
     `FORUM_POLLS.link`.
   - `migrations/2026-12-13_forum_collective_orders.sql` adds the tables `FORUM_ORDERS`,
     `FORUM_ORDER_ITEMS` and `FORUM_ORDER_ENTRIES`.
+  - `migrations/2026-12-14_audit_fixes.sql` adds indexes and trims packing-list names and event
+    titles.
 - Production refuses to start if `AUTH_SESSION_ENCRYPTION_KEY`, `NOTIFICATION_WEBHOOK_ENCRYPTION_KEY` or
   `FORUM_IMAGE_SIGNING_KEY` is shorter than 32 characters or still the `.env.example` placeholder.
 - `MAILER_START_TLS` now defaults to `REQUIRED` in production, unless SSL/TLS is used.
@@ -100,7 +100,8 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ### Other
 - Plain-text fields are stored as text, not HTML-encoded, so `&` no longer shows as `&amp;`. These
-  fields are names, category names, poll texts, notes, packing names and event titles.
+  fields are names, category names, poll texts, notes, packing names, event titles and the texts
+  of collective orders (tags are stripped there too).
 - Poll texts are limited to 255 characters. Forum posts are limited to 200,000 characters.
 
 ## [0.3.9] 11.12.2026

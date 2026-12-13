@@ -474,10 +474,15 @@ public class ForumOrderOrm {
         return null;
     }
 
-    /** Trimmed text without control characters (line breaks stay); null when blank. */
+    /**
+     * Plain text like every other non-HTML field (see {@link tools.HtmlSanitizer#plainText}): tags
+     * stripped, control characters removed (line breaks stay), trimmed; null when blank.
+     */
     private static String clean(String text) {
         if (text == null) return null;
-        String cleaned = text.replaceAll("[\\p{Cntrl}&&[^\\r\\n\\t]]", "").strip();
+        String cleaned = tools.HtmlSanitizer.plainText(text.replaceAll("[\\p{Cntrl}&&[^\\r\\n\\t]]", ""));
+        if (cleaned == null) return null;
+        cleaned = cleaned.strip();
         return cleaned.isEmpty() ? null : cleaned;
     }
 
