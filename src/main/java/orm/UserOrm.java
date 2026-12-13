@@ -1216,6 +1216,7 @@ public class UserOrm {
                             .setParameter("pids", postsToDelete).executeUpdate();
                     em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE post_id IN (:pids)")
                             .setParameter("pids", postsToDelete).executeUpdate();
+                    orm.Forum.ForumOrderOrm.deleteForPosts(em, postsToDelete);
                     em.createNativeQuery("DELETE FROM FORUM_POST_VOTES WHERE post_id IN (:pids)")
                             .setParameter("pids", postsToDelete).executeUpdate();
                     em.createNativeQuery("DELETE FROM FORUM_POST_VIEWS WHERE post_id IN (:pids)")
@@ -1307,6 +1308,9 @@ public class UserOrm {
                 em.createQuery("DELETE FROM Secret s WHERE s.user.id = :uid")
                         .setParameter("uid", userId).executeUpdate();
                 em.createQuery("DELETE FROM AuthSession s WHERE s.userId = :uid")
+                        .setParameter("uid", userId).executeUpdate();
+                // Entries in collective orders
+                em.createQuery("DELETE FROM OrderEntry e WHERE e.user.id = :uid")
                         .setParameter("uid", userId).executeUpdate();
                 // Unapproved yearly-fee reports (approved ones live on as Teamkasse bookings)
                 em.createQuery("DELETE FROM FeeClaim c WHERE c.user.id = :uid")

@@ -64,6 +64,19 @@ public class ForumPollOrm {
             poll.setLink(null);
             return null;
         }
+        String linkError = linkError(link);
+        if (linkError != null) return linkError;
+        poll.setLink(link);
+        return null;
+    }
+
+    /**
+     * Checks a trimmed, non-empty link: an http(s) address of at most {@link Polls#LINK_MAX_LENGTH}
+     * characters. Also used by collective orders.
+     *
+     * @return an error message for the client, or null if the link is valid
+     */
+    static String linkError(String link) {
         if (link.length() > Polls.LINK_MAX_LENGTH) {
             return "Der Link darf höchstens " + Polls.LINK_MAX_LENGTH + " Zeichen lang sein.";
         }
@@ -77,7 +90,6 @@ public class ForumPollOrm {
         } catch (java.net.URISyntaxException e) {
             return "Der Link ist keine gültige Adresse.";
         }
-        poll.setLink(link);
         return null;
     }
 

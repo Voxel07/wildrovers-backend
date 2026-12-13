@@ -1,0 +1,252 @@
+package resources;
+
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.elytron.security.common.BcryptUtil;
+import io.restassured.http.ContentType;
+import io.restassured.specification.RequestSpecification;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+import jakarta.transaction.Transactional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static io.restassured.RestAssured.given;
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+/** Collective orders (Sammelbestellungen) in forum posts. */
+@QuarkusTest
+class ForumOrderResourceTest {
+
+    /** Post of orderOwner in a category for Besucher. */
+    private static final long POST_ID = 720;
+    /** Post in a category only Vorstand can read. */
+    private static final long HIDDEN_POST_ID = 721;
+    private static final long OTHER_ID = 721;
+
+    @Inject EntityManager em;
+
+    @BeforeEach @Transactional
+    void setup() {
+        Number existing = (Number) em.createNativeQuery("SELECT COUNT(*) FROM \"USER\" WHERE id = 720").getSingleResult();
+        if (existing.intValue() > 0) return;
+        insertUser(720, "orderOwner", "Mitglied");
+        insertUser(721, "orderOther", "Mitglied");
+        insertUser(722, "orderVisitor", "Besucher");
+        insertUser(723, "orderMod", "Vorstand");
+        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (720,'OrderCat',0,1,72,'Besucher',720)").executeUpdate();
+        em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (720,'OrderTopic',0,1,0,720,720)").executeUpdate();
+        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (720,'Hoodies','<p>C</p>',0,0,0,0,720,720)").executeUpdate();
+        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (721,'OrderBoard',0,1,73,'Vorstand',723)").executeUpdate();
+        em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (721,'BoardTopic',0,1,0,723,721)").executeUpdate();
+        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (721,'Intern','<p>C</p>',0,0,0,0,723,721)").executeUpdate();
+    }
+
+    private void insertUser(long id, String name, String role) {
+        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
+                + id + ",'" + name + "@t.l','" + name + "','test1234','Order','Test','" + role + "',true,0,false,false)").executeUpdate();
+        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES ("
+                + id + ",:pw,true,'v-" + name + "'," + id + ")").setParameter("pw", BcryptUtil.bcryptHash("test1234")).executeUpdate();
+    }
+
+    private static final String HOODIE_ORDER = "{\"title\":\"Hoodies\",\"description\":\"Bis Freitag\",\"items\":["
+            + "{\"name\":\"Hoodie M\",\"price\":\"35.5\"},{\"name\":\"Hoodie L\",\"price\":35.50},{\"name\":\"Aufnäher\"}]}";
+
+    private static io.restassured.path.json.JsonPath createOrder() {
+        return owner().queryParam("post", POST_ID).body(HOODIE_ORDER)
+                .post("/forum/order/create").then().statusCode(201).extract().jsonPath();
+    }
+
+    private static String entry(Object itemId, int quantity) {
+        return "{\"itemId\":" + itemId + ",\"quantity\":" + quantity + "}";
+    }
+
+    private static String entryFor(Object itemId, int quantity, long userId) {
+        return "{\"itemId\":" + itemId + ",\"quantity\":" + quantity + ",\"userId\":" + userId + "}";
+    }
+
+    @Transactional
+    long entryCount(long orderId) {
+        return em.createQuery("SELECT COUNT(e) FROM OrderEntry e WHERE e.collectiveOrder.id = :id", Long.class)
+                .setParameter("id", orderId).getSingleResult();
+    }
+
+    @Test
+    void ownerCreatesOrderWithItemsInGivenOrder() {
+        var created = createOrder();
+        assertEquals("Hoodies", created.getString("title"));
+        assertEquals("Hoodie M", created.getString("items[0].name"));
+        assertEquals(35.5f, created.getFloat("items[0].price"));
+        assertEquals("Aufnäher", created.getString("items[2].name"));
+        assertNull(created.get("items[2].price"));
+        assertEquals(true, created.getBoolean("canManage"));
+        assertEquals(false, created.getBoolean("closed"));
+        assertEquals("orderOwner", created.getString("creatorName"));
+        assertEquals(POST_ID, created.getLong("postId"));
+    }
+
+    @Test
+    void othersCannotCreateOrdersInSomeoneElsesPost() {
+        other().queryParam("post", POST_ID).body(HOODIE_ORDER).post("/forum/order/create").then().statusCode(403);
+        as("orderMod").queryParam("post", POST_ID).body(HOODIE_ORDER).post("/forum/order/create").then().statusCode(201);
+    }
+
+    @Test
+    void invalidOrdersAreRejected() {
+        for (String body : new String[] {
+                "{\"title\":\" \",\"items\":[{\"name\":\"A\"}]}",
+                "{\"title\":\"T\",\"items\":[]}",
+                "{\"title\":\"T\",\"items\":[{\"name\":\" \"}]}",
+                "{\"title\":\"T\",\"items\":[{\"name\":\"A\",\"price\":1.005}]}",
+                "{\"title\":\"T\",\"items\":[{\"name\":\"A\",\"price\":-1}]}",
+                "{\"title\":\"T\",\"link\":\"javascript:alert(1)\",\"items\":[{\"name\":\"A\"}]}",
+                "{\"title\":\"T\",\"closingDate\":\"2020-01-01\",\"items\":[{\"name\":\"A\"}]}" }) {
+            owner().queryParam("post", POST_ID).body(body).post("/forum/order/create").then().statusCode(400);
+        }
+    }
+
+    @Test
+    void membersSignUpAndOrganizerMarksPayment() {
+        var created = createOrder();
+        long orderId = created.getLong("id");
+        long hoodieM = created.getLong("items[0].id");
+        long patch = created.getLong("items[2].id");
+
+        // A member signs up for 2, then changes to 3.
+        other().queryParam("order", orderId).body(entry(hoodieM, 2)).put("/forum/order/entry").then().statusCode(200);
+        other().queryParam("order", orderId).body(entry(hoodieM, 3)).put("/forum/order/entry").then().statusCode(200)
+                .body("items[0].quantity", is(3))
+                .body("items[0].entries", hasSize(1))
+                .body("items[0].entries[0].userName", is("orderOther"))
+                .body("items[0].entries[0].quantity", is(3))
+                .body("items[0].entries[0].paid", is(false))
+                .body("canManage", is(false));
+        other().queryParam("order", orderId).body(entry(hoodieM, 100)).put("/forum/order/entry").then().statusCode(400);
+
+        // Members cannot mark payments; the organizer can.
+        String paid = "{\"userId\":" + OTHER_ID + ",\"paid\":true}";
+        other().queryParam("order", orderId).body(paid).put("/forum/order/paid").then().statusCode(403);
+        owner().queryParam("order", orderId).body(paid).put("/forum/order/paid").then().statusCode(200)
+                .body("items[0].entries[0].paid", is(true));
+
+        // A paid entry is locked for the member, but another item can still be added (unpaid).
+        other().queryParam("order", orderId).body(entry(hoodieM, 1)).put("/forum/order/entry").then().statusCode(409);
+        other().queryParam("order", orderId).body(entry(patch, 1)).put("/forum/order/entry").then().statusCode(200)
+                .body("items[2].entries[0].paid", is(false));
+
+        // The organizer changes the paid entry and orders for someone else.
+        owner().queryParam("order", orderId).body(entryFor(hoodieM, 1, OTHER_ID)).put("/forum/order/entry")
+                .then().statusCode(200).body("items[0].quantity", is(1));
+        owner().queryParam("order", orderId).body(entryFor(hoodieM, 2, 722)).put("/forum/order/entry")
+                .then().statusCode(200).body("items[0].quantity", is(3)).body("items[0].entries", hasSize(2));
+        // Members cannot order for others.
+        other().queryParam("order", orderId).body(entryFor(hoodieM, 2, 720)).put("/forum/order/entry").then().statusCode(403);
+
+        // Quantity 0 removes the entry; everyone who can read the post sees the list.
+        other().queryParam("order", orderId).body(entry(patch, 0)).put("/forum/order/entry").then().statusCode(200)
+                .body("items[2].entries", hasSize(0));
+        as("orderVisitor").queryParam("post", POST_ID).get("/forum/order").then().statusCode(200)
+                .body("find { it.id == " + orderId + " }.items[0].quantity", is(3));
+    }
+
+    @Test
+    void closedOrdersOnlyAcceptChangesFromTheOrganizer() {
+        var created = createOrder();
+        long orderId = created.getLong("id");
+        long item = created.getLong("items[0].id");
+        owner().queryParam("order", orderId).post("/forum/order/close").then().statusCode(200).body("closed", is(true));
+        other().queryParam("order", orderId).body(entry(item, 1)).put("/forum/order/entry").then().statusCode(409);
+        other().queryParam("order", orderId).post("/forum/order/close").then().statusCode(403);
+        owner().queryParam("order", orderId).body(entryFor(item, 1, OTHER_ID)).put("/forum/order/entry").then().statusCode(200);
+        owner().queryParam("order", orderId).post("/forum/order/reopen").then().statusCode(200).body("closed", is(false));
+        other().queryParam("order", orderId).body(entry(item, 2)).put("/forum/order/entry").then().statusCode(200)
+                .body("items[0].quantity", is(2));
+    }
+
+    @Test
+    void updateKeepsEntriesOfKeptItemsAndDeletesRemovedOnes() {
+        var created = createOrder();
+        long orderId = created.getLong("id");
+        long keep = created.getLong("items[0].id");
+        long drop = created.getLong("items[1].id");
+        other().queryParam("order", orderId).body(entry(keep, 1)).put("/forum/order/entry").then().statusCode(200);
+        other().queryParam("order", orderId).body(entry(drop, 1)).put("/forum/order/entry").then().statusCode(200);
+        assertEquals(2, entryCount(orderId));
+
+        String update = "{\"title\":\"Hoodies 2027\",\"items\":[{\"name\":\"Mütze\",\"price\":12},"
+                + "{\"id\":" + keep + ",\"name\":\"Hoodie M (blau)\",\"price\":36}]}";
+        other().queryParam("order", orderId).body(update).post("/forum/order/update").then().statusCode(403);
+        owner().queryParam("order", orderId).body(update).post("/forum/order/update").then().statusCode(200)
+                .body("title", is("Hoodies 2027"))
+                .body("items", hasSize(2))
+                .body("items[0].name", is("Mütze"))
+                .body("items[1].name", is("Hoodie M (blau)"))
+                .body("items[1].quantity", is(1));
+        assertEquals(1, entryCount(orderId));
+
+        // Items of another order cannot be taken over.
+        long foreign = createOrder().getLong("items[0].id");
+        owner().queryParam("order", orderId).body("{\"title\":\"X\",\"items\":[{\"id\":" + foreign + ",\"name\":\"X\"}]}")
+                .post("/forum/order/update").then().statusCode(400);
+    }
+
+    @Test
+    void deleteRemovesOrderWithEntries() {
+        var created = createOrder();
+        long orderId = created.getLong("id");
+        other().queryParam("order", orderId).body(entry(created.getLong("items[0].id"), 1))
+                .put("/forum/order/entry").then().statusCode(200);
+        other().queryParam("order", orderId).delete("/forum/order/delete").then().statusCode(403);
+        owner().queryParam("order", orderId).delete("/forum/order/delete").then().statusCode(204);
+        assertEquals(0, entryCount(orderId));
+        owner().queryParam("order", orderId).delete("/forum/order/delete").then().statusCode(404);
+    }
+
+    @Test
+    void hiddenPostsLookMissing() {
+        other().queryParam("post", HIDDEN_POST_ID).get("/forum/order").then().statusCode(404);
+        other().queryParam("post", HIDDEN_POST_ID).body(HOODIE_ORDER).post("/forum/order/create").then().statusCode(404);
+    }
+
+    @Transactional
+    void insertPost(long id) {
+        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES ("
+                + id + ",'Weg','<p>C</p>',0,0,0,0,720,720)").executeUpdate();
+    }
+
+    @Test
+    void deletingThePostDeletesItsOrders() {
+        insertPost(722);
+        var created = owner().queryParam("post", 722).body(HOODIE_ORDER)
+                .post("/forum/order/create").then().statusCode(201).extract().jsonPath();
+        long orderId = created.getLong("id");
+        other().queryParam("order", orderId).body(entry(created.getLong("items[0].id"), 1))
+                .put("/forum/order/entry").then().statusCode(200);
+        owner().body("{\"id\":722}").delete("/forum/post").then().statusCode(200);
+        assertEquals(0, entryCount(orderId));
+        owner().queryParam("order", orderId).post("/forum/order/close").then().statusCode(404);
+    }
+
+    @Test
+    void anonymousUsersSeeNothing() {
+        given().queryParam("post", POST_ID).get("/forum/order").then().statusCode(401);
+    }
+
+    // ── Requests as a signed-in user ──
+
+    private static final java.util.Map<String, String> TOKENS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Request of a signed-in user (one login per user and run). */
+    private static RequestSpecification as(String user) {
+        String token = TOKENS.computeIfAbsent(user, u -> given().contentType(ContentType.JSON)
+                .header("X-Requested-With", "test")
+                .body("{\"userName\":\"" + u + "\",\"password\":\"test1234\"}")
+                .post("/auth/login").then().statusCode(200).extract().cookie("wr_at"));
+        return given().cookie("wr_at", token).header("X-Requested-With", "test").contentType(ContentType.JSON);
+    }
+
+    private static RequestSpecification owner() { return as("orderOwner"); }
+    private static RequestSpecification other() { return as("orderOther"); }
+}

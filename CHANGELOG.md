@@ -5,6 +5,39 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+- Apply both migrations before deploying. Production uses schema validation, so the backend does
+  not start without them. Both are safe to re-run.
+  - `migrations/2026-12-12_poll_max_votes_link.sql` adds `FORUM_POLLS.max_votes` and
+    `FORUM_POLLS.link`.
+  - `migrations/2026-12-13_forum_collective_orders.sql` adds the tables `FORUM_ORDERS`,
+    `FORUM_ORDER_ITEMS` and `FORUM_ORDER_ENTRIES`.
+
+### Added
+- Polls can limit how many options one person picks (`maxVotes`, multiple choice only, at least
+  2). Leaving it empty means no limit. A vote with more options is rejected with 400. Lowering
+  the limit keeps votes already cast; it applies the next time that person votes.
+- Polls can carry an optional http(s) `link` with more information (at most 2048 characters).
+- Collective orders (Sammelbestellungen) on forum posts, under `/forum/order`:
+  - `GET ?post=` lists the orders of a post with items, everyone's quantities and payment
+    status. It needs a signed-in user who can see the post (Besucher and up); a hidden post
+    answers 404.
+  - `POST /create?post=` (post author, Vorstand, Admin), `POST /update`, `DELETE /delete`,
+    `POST /close` and `POST /reopen` (`?order=`). Managing an order is allowed to the order's
+    creator, the post author, Vorstand and Admin. An order has a title, description, shop link,
+    optional deadline and up to 50 items with an optional price. Editing keeps the entries of
+    items that stay; removing an item removes its entries.
+  - `PUT /entry?order=` sets the caller's quantity for an item (0–99, 0 removes it). Managers can
+    also set it for other members.
+  - `PUT /paid?order=` marks all of one member's entries as paid or unpaid (managers only).
+  - Members cannot change their order after the deadline or after the order was closed (409),
+    or change an entry that is already paid (409). Managers still can.
+  - Every change is written to the audit log.
+
+### Changed
+- Deleting a post, all posts of a topic, or a user account also deletes the related collective
+  orders and order entries.
+
 ### Fixed
 - "Zuletzt online" (`lastSeen`) now follows any authenticated request, including Authentik (OIDC)
   sign-ins, whose bearer tokens never use the app's own session refresh. Before, it stayed at the

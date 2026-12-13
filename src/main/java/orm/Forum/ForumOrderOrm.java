@@ -1,0 +1,487 @@
+package orm.Forum;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+import io.opentelemetry.instrumentation.annotations.WithSpan;
+import io.quarkus.runtime.annotations.RegisterForReflection;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.transaction.Transactional;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
+import model.User;
+import model.Forum.ForumPost;
+import model.Forum.Orders.CollectiveOrder;
+import model.Forum.Orders.OrderEntry;
+import model.Forum.Orders.OrderItem;
+import model.Users.Roles;
+import tools.Telemetry;
+
+/**
+ * Collective orders (Sammelbestellungen) in forum posts. Everyone who can read the post signs up
+ * for items with a quantity while the order is open. The organizer (creator of the order or of the
+ * post) and moderators edit the order, close it, change any entry and mark who has paid.
+ */
+@ApplicationScoped
+public class ForumOrderOrm {
+
+    public static final int MAX_ITEMS = 50;
+    public static final int MAX_QUANTITY = 99;
+    static final int TITLE_MAX = 200;
+    static final int DESCRIPTION_MAX = 1000;
+    static final int ITEM_NAME_MAX = 200;
+    static final BigDecimal PRICE_MAX = new BigDecimal("100000");
+
+    @Inject
+    EntityManager em;
+
+    /** One item of a create or update request; items with an id keep their entries. */
+    @RegisterForReflection
+    public static class ItemRequest {
+        public Long id;
+        public String name;
+        public BigDecimal price;
+    }
+
+    /** Body of POST /forum/order/create and /forum/order/update. */
+    @RegisterForReflection
+    public static class OrderRequest {
+        public String title;
+        public String description;
+        public String link;
+        public LocalDate closingDate;
+        public List<ItemRequest> items;
+    }
+
+    /** Body of PUT /forum/order/entry. Without userId the entry is the caller's own. */
+    @RegisterForReflection
+    public static class EntryRequest {
+        public Long itemId;
+        public Integer quantity;
+        public Long userId;
+    }
+
+    /** Body of PUT /forum/order/paid: marks all entries of one member. */
+    @RegisterForReflection
+    public static class PaidRequest {
+        public Long userId;
+        public Boolean paid;
+    }
+
+    @RegisterForReflection
+    public record EntryView(Long id, Long userId, String userName, int quantity, boolean paid) { }
+
+    @RegisterForReflection
+    public record ItemView(Long id, String name, BigDecimal price, int quantity, List<EntryView> entries) { }
+
+    /** An order as the viewer sees it; the overview (totals per item and member) is built from the items. */
+    @RegisterForReflection
+    public record OrderView(Long id, Long postId, String title, String description, String link,
+            LocalDate closingDate, boolean closed, Long closedAt, Long creatorId, String creatorName,
+            boolean canManage, boolean canJoin, List<ItemView> items) { }
+
+    // ── Reads ──────────────────────────────────────────────────────────────
+
+    /** The orders of a post, oldest first; 404 when the post is missing or hidden from the viewer. */
+    @WithSpan
+    public List<OrderView> forPost(Long postId, User viewer) {
+        Telemetry.attrs("forum.post.id", postId, "user.id", viewer.getId());
+        ForumPost post = postId == null ? null : em.find(ForumPost.class, postId);
+        if (post == null || !canView(post, viewer.getRole())) {
+            throw error(404, "Post nicht gefunden");
+        }
+        List<CollectiveOrder> orders = em.createQuery(
+                "SELECT o FROM CollectiveOrder o WHERE o.post.id = :postId ORDER BY o.id", CollectiveOrder.class)
+                .setParameter("postId", postId).getResultList();
+        return views(orders, viewer);
+    }
+
+    private List<OrderView> views(List<CollectiveOrder> orders, User viewer) {
+        if (orders.isEmpty()) return List.of();
+        List<Long> orderIds = orders.stream().map(CollectiveOrder::getId).toList();
+
+        Map<Long, List<OrderItem>> itemsByOrder = new HashMap<>();
+        for (OrderItem item : em.createQuery(
+                "SELECT i FROM OrderItem i WHERE i.collectiveOrder.id IN :ids ORDER BY i.position, i.id", OrderItem.class)
+                .setParameter("ids", orderIds).getResultList()) {
+            itemsByOrder.computeIfAbsent(item.getCollectiveOrder().getId(), k -> new ArrayList<>()).add(item);
+        }
+
+        // Entries without loading whole users: id, item, user id, user name, quantity, paid.
+        Map<Long, List<EntryView>> entriesByItem = new HashMap<>();
+        for (Object[] row : em.createQuery(
+                "SELECT e.id, e.item.id, u.id, u.userName, e.quantity, e.paid FROM OrderEntry e JOIN e.user u "
+                        + "WHERE e.collectiveOrder.id IN :ids ORDER BY LOWER(u.userName), e.id", Object[].class)
+                .setParameter("ids", orderIds).getResultList()) {
+            entriesByItem.computeIfAbsent((Long) row[1], k -> new ArrayList<>()).add(new EntryView(
+                    (Long) row[0], (Long) row[2], (String) row[3], (Integer) row[4], Boolean.TRUE.equals(row[5])));
+        }
+
+        Set<Long> creatorIds = new HashSet<>();
+        for (CollectiveOrder order : orders) if (order.getCreatorId() != null) creatorIds.add(order.getCreatorId());
+        Map<Long, String> creatorNames = new HashMap<>();
+        if (!creatorIds.isEmpty()) {
+            for (Object[] row : em.createQuery("SELECT u.id, u.userName FROM User u WHERE u.id IN :ids", Object[].class)
+                    .setParameter("ids", creatorIds).getResultList()) {
+                creatorNames.put((Long) row[0], (String) row[1]);
+            }
+        }
+
+        List<OrderView> result = new ArrayList<>();
+        for (CollectiveOrder order : orders) {
+            List<ItemView> items = new ArrayList<>();
+            for (OrderItem item : itemsByOrder.getOrDefault(order.getId(), List.of())) {
+                List<EntryView> entries = entriesByItem.getOrDefault(item.getId(), List.of());
+                int quantity = entries.stream().mapToInt(EntryView::quantity).sum();
+                items.add(new ItemView(item.getId(), item.getName(), item.getPrice(), quantity, entries));
+            }
+            boolean closed = order.isClosed();
+            result.add(new OrderView(order.getId(), order.getPost().getId(), order.getTitle(),
+                    order.getDescription(), order.getLink(), order.getClosingDate(), closed, order.getClosedAt(),
+                    order.getCreatorId(), creatorNames.get(order.getCreatorId()), canManage(order, viewer),
+                    !closed, items));
+        }
+        return result;
+    }
+
+    private OrderView view(CollectiveOrder order, User viewer) {
+        em.flush();
+        return views(List.of(order), viewer).get(0);
+    }
+
+    // ── Organizer actions ──────────────────────────────────────────────────
+
+    /** Creates an order in a post: the creator of the post or a moderator. */
+    @Transactional
+    @WithSpan
+    public OrderView create(Long postId, OrderRequest req, User user) {
+        Telemetry.attrs("forum.post.id", postId, "user.id", user.getId());
+        ForumPost post = postId == null ? null : em.find(ForumPost.class, postId);
+        if (post == null || !canView(post, user.getRole())) {
+            throw error(404, "Post nicht gefunden");
+        }
+        if (!isPostCreator(post, user.getId()) && !Roles.isModerator(user.getRole())) {
+            throw error(403, "Nur der Ersteller des Beitrags kann eine Sammelbestellung anlegen.");
+        }
+        String validationError = validate(req);
+        if (validationError != null) throw error(400, validationError);
+        if (req.closingDate != null && req.closingDate.isBefore(CollectiveOrder.today())) {
+            throw error(400, "Der Bestellschluss liegt in der Vergangenheit.");
+        }
+
+        CollectiveOrder order = new CollectiveOrder();
+        order.setPost(post);
+        order.setCreatorId(user.getId());
+        order.setCreatedAt(System.currentTimeMillis());
+        applyFields(order, req);
+        int position = 0;
+        for (ItemRequest incoming : req.items) {
+            order.getItems().add(newItem(order, incoming, position++));
+        }
+        em.persist(order);
+        return view(order, user);
+    }
+
+    /**
+     * Changes title, description, link, deadline and items. Items with an id are renamed or
+     * repriced and keep their entries; items left out are deleted with their entries.
+     */
+    @Transactional
+    @WithSpan
+    public OrderView update(Long orderId, OrderRequest req, User user) {
+        CollectiveOrder order = lockManaged(orderId, user);
+        String validationError = validate(req);
+        if (validationError != null) throw error(400, validationError);
+        if (!Objects.equals(req.closingDate, order.getClosingDate()) && req.closingDate != null
+                && req.closingDate.isBefore(CollectiveOrder.today())) {
+            throw error(400, "Der Bestellschluss liegt in der Vergangenheit.");
+        }
+        Map<Long, OrderItem> existing = new LinkedHashMap<>();
+        for (OrderItem item : order.getItems()) existing.put(item.getId(), item);
+        for (ItemRequest incoming : req.items) {
+            if (incoming.id != null && !existing.containsKey(incoming.id)) {
+                throw error(400, "Ungültiger Artikel");
+            }
+        }
+
+        applyFields(order, req);
+        Set<Long> kept = new HashSet<>();
+        List<OrderItem> ordered = new ArrayList<>();
+        int position = 0;
+        for (ItemRequest incoming : req.items) {
+            if (incoming.id != null) {
+                OrderItem item = existing.get(incoming.id);
+                item.setName(incoming.name);
+                item.setPrice(incoming.price);
+                item.setPosition(position++);
+                kept.add(item.getId());
+                ordered.add(item);
+            } else {
+                ordered.add(newItem(order, incoming, position++));
+            }
+        }
+        List<Long> removed = existing.keySet().stream().filter(id -> !kept.contains(id)).toList();
+        if (!removed.isEmpty()) {
+            em.createQuery("DELETE FROM OrderEntry e WHERE e.item.id IN :ids")
+                    .setParameter("ids", removed).executeUpdate();
+        }
+        // orphanRemoval deletes the items that are no longer in the list.
+        order.getItems().clear();
+        order.getItems().addAll(ordered);
+        return view(order, user);
+    }
+
+    /** Deletes the order with its items and entries. */
+    @Transactional
+    @WithSpan
+    public void delete(Long orderId, User user) {
+        CollectiveOrder order = lockManaged(orderId, user);
+        em.createQuery("DELETE FROM OrderEntry e WHERE e.collectiveOrder.id = :id")
+                .setParameter("id", order.getId()).executeUpdate();
+        em.remove(order);
+    }
+
+    /** Closes the order: members can no longer sign up or change their entries. */
+    @Transactional
+    @WithSpan
+    public OrderView close(Long orderId, User user) {
+        CollectiveOrder order = lockManaged(orderId, user);
+        if (order.getClosedAt() == null) order.setClosedAt(System.currentTimeMillis());
+        return view(order, user);
+    }
+
+    /** Opens a closed order again; a deadline that has passed is removed. */
+    @Transactional
+    @WithSpan
+    public OrderView reopen(Long orderId, User user) {
+        CollectiveOrder order = lockManaged(orderId, user);
+        order.setClosedAt(null);
+        if (order.getClosingDate() != null && order.getClosingDate().isBefore(CollectiveOrder.today())) {
+            order.setClosingDate(null);
+        }
+        return view(order, user);
+    }
+
+    /** Marks all entries of one member as paid or unpaid. */
+    @Transactional
+    @WithSpan
+    public OrderView setPaid(Long orderId, PaidRequest req, User user) {
+        CollectiveOrder order = lockManaged(orderId, user);
+        if (req == null || req.userId == null || req.paid == null) {
+            throw error(400, "Mitglied und Zahlungsstatus angeben.");
+        }
+        List<OrderEntry> entries = em.createQuery(
+                "SELECT e FROM OrderEntry e WHERE e.collectiveOrder.id = :orderId AND e.user.id = :userId", OrderEntry.class)
+                .setParameter("orderId", order.getId()).setParameter("userId", req.userId).getResultList();
+        if (entries.isEmpty()) {
+            throw error(404, "Dieses Mitglied hat nichts bestellt.");
+        }
+        long now = System.currentTimeMillis();
+        for (OrderEntry entry : entries) {
+            if (!req.paid.equals(entry.getPaid())) {
+                entry.setPaid(req.paid);
+                entry.setPaidAt(req.paid ? now : null);
+            }
+        }
+        return view(order, user);
+    }
+
+    // ── Member actions ─────────────────────────────────────────────────────
+
+    /**
+     * Sets how many pieces of an item a member orders; 0 removes the entry. Members change their
+     * own entries while the order is open and not yet paid; the organizer changes any entry,
+     * also for other members and after closing.
+     */
+    @Transactional
+    @WithSpan
+    public OrderView setEntry(Long orderId, EntryRequest req, User user) {
+        Telemetry.attrs("forum.order.id", orderId, "user.id", user.getId());
+        // Row lock: changes to one order run one after the other (unique item + member entry).
+        CollectiveOrder order = orderId == null ? null : em.find(CollectiveOrder.class, orderId, LockModeType.PESSIMISTIC_WRITE);
+        if (order == null || !canView(order.getPost(), user.getRole())) {
+            throw error(404, "Sammelbestellung nicht gefunden");
+        }
+        if (req == null || req.itemId == null || req.quantity == null) {
+            throw error(400, "Artikel und Menge angeben.");
+        }
+        if (req.quantity < 0 || req.quantity > MAX_QUANTITY) {
+            throw error(400, "Die Menge muss zwischen 0 und " + MAX_QUANTITY + " liegen.");
+        }
+        boolean manager = canManage(order, user);
+        User target = user;
+        if (req.userId != null && !req.userId.equals(user.getId())) {
+            if (!manager) throw error(403, "Nur der Organisator kann für andere bestellen.");
+            target = em.find(User.class, req.userId);
+            if (target == null || !canView(order.getPost(), target.getRole())) {
+                throw error(404, "Mitglied nicht gefunden");
+            }
+        }
+        if (!manager && order.isClosed()) {
+            throw error(409, "Die Sammelbestellung ist geschlossen.");
+        }
+        OrderItem item = em.find(OrderItem.class, req.itemId);
+        if (item == null || !item.getCollectiveOrder().getId().equals(order.getId())) {
+            throw error(400, "Ungültiger Artikel");
+        }
+
+        OrderEntry entry = em.createQuery(
+                "SELECT e FROM OrderEntry e WHERE e.item.id = :itemId AND e.user.id = :userId", OrderEntry.class)
+                .setParameter("itemId", item.getId()).setParameter("userId", target.getId())
+                .getResultStream().findFirst().orElse(null);
+        if (entry != null && !manager && Boolean.TRUE.equals(entry.getPaid())
+                && !entry.getQuantity().equals(req.quantity)) {
+            throw error(409, "Dieser Artikel ist schon bezahlt. Für Änderungen wende dich bitte an den Organisator.");
+        }
+
+        long now = System.currentTimeMillis();
+        if (req.quantity == 0) {
+            if (entry != null) em.remove(entry);
+        } else if (entry == null) {
+            entry = new OrderEntry();
+            entry.setCollectiveOrder(order);
+            entry.setItem(item);
+            entry.setUser(target);
+            entry.setQuantity(req.quantity);
+            entry.setPaid(false);
+            entry.setUpdatedAt(now);
+            em.persist(entry);
+        } else if (!entry.getQuantity().equals(req.quantity)) {
+            entry.setQuantity(req.quantity);
+            entry.setUpdatedAt(now);
+        }
+        return view(order, user);
+    }
+
+    // ── Helpers ────────────────────────────────────────────────────────────
+
+    /** Loads and row-locks an order the user may manage: 404 when hidden, 403 when not the organizer. */
+    private CollectiveOrder lockManaged(Long orderId, User user) {
+        Telemetry.attrs("forum.order.id", orderId, "user.id", user.getId());
+        CollectiveOrder order = orderId == null ? null : em.find(CollectiveOrder.class, orderId, LockModeType.PESSIMISTIC_WRITE);
+        if (order == null || !canView(order.getPost(), user.getRole())) {
+            throw error(404, "Sammelbestellung nicht gefunden");
+        }
+        if (!canManage(order, user)) {
+            throw error(403, "Nur der Organisator kann die Sammelbestellung verwalten.");
+        }
+        return order;
+    }
+
+    private static OrderItem newItem(CollectiveOrder order, ItemRequest incoming, int position) {
+        OrderItem item = new OrderItem();
+        item.setCollectiveOrder(order);
+        item.setName(incoming.name);
+        item.setPrice(incoming.price);
+        item.setPosition(position);
+        return item;
+    }
+
+    private static void applyFields(CollectiveOrder order, OrderRequest req) {
+        order.setTitle(req.title);
+        order.setDescription(req.description);
+        order.setLink(req.link);
+        order.setClosingDate(req.closingDate);
+    }
+
+    /**
+     * Deletes the orders of posts that are about to be deleted, with their items and entries.
+     * The foreign keys cascade as well; this keeps post deletion independent of that.
+     */
+    public static void deleteForPosts(EntityManager em, java.util.Collection<Long> postIds) {
+        if (postIds == null || postIds.isEmpty()) return;
+        em.createQuery("DELETE FROM OrderEntry e WHERE e.collectiveOrder.id IN "
+                + "(SELECT o.id FROM CollectiveOrder o WHERE o.post.id IN :ids)")
+                .setParameter("ids", postIds).executeUpdate();
+        em.createQuery("DELETE FROM OrderItem i WHERE i.collectiveOrder.id IN "
+                + "(SELECT o.id FROM CollectiveOrder o WHERE o.post.id IN :ids)")
+                .setParameter("ids", postIds).executeUpdate();
+        em.createQuery("DELETE FROM CollectiveOrder o WHERE o.post.id IN :ids")
+                .setParameter("ids", postIds).executeUpdate();
+    }
+
+    /** Creator of the order or of its post, or a moderator. */
+    static boolean canManage(CollectiveOrder order, User user) {
+        return user.getId().equals(order.getCreatorId())
+                || isPostCreator(order.getPost(), user.getId())
+                || Roles.isModerator(user.getRole());
+    }
+
+    private static boolean isPostCreator(ForumPost post, Long userId) {
+        User creator = post.getCreatorObj();
+        return creator != null && creator.getId().equals(userId);
+    }
+
+    /** Same rule as post reads: the category's visibility, Besucher when unset. */
+    private static boolean canView(ForumPost post, String role) {
+        if (post == null || post.getTopic() == null || post.getTopic().getCategory() == null) return false;
+        String visibility = post.getTopic().getCategory().getVisibility();
+        if (visibility == null || visibility.isBlank()) visibility = Roles.VSISITOR;
+        return Roles.hasRequiredRole(role, visibility);
+    }
+
+    /**
+     * Checks and normalises a create or update request in place: trimmed texts, blank optional
+     * texts become null, prices get two decimals.
+     *
+     * @return an error message for the client, or null if the request is valid
+     */
+    static String validate(OrderRequest req) {
+        if (req == null) return "Keine Daten übermittelt.";
+        req.title = clean(req.title);
+        if (req.title == null) return "Bitte einen Titel angeben.";
+        if (req.title.length() > TITLE_MAX) return "Der Titel darf höchstens " + TITLE_MAX + " Zeichen lang sein.";
+        req.description = clean(req.description);
+        if (req.description != null && req.description.length() > DESCRIPTION_MAX) {
+            return "Die Beschreibung darf höchstens " + DESCRIPTION_MAX + " Zeichen lang sein.";
+        }
+        req.link = req.link == null || req.link.isBlank() ? null : req.link.trim();
+        if (req.link != null) {
+            String linkError = ForumPollOrm.linkError(req.link);
+            if (linkError != null) return linkError;
+        }
+        if (req.items == null || req.items.isEmpty()) return "Bitte mindestens einen Artikel angeben.";
+        if (req.items.size() > MAX_ITEMS) return "Eine Sammelbestellung darf höchstens " + MAX_ITEMS + " Artikel haben.";
+        Set<Long> ids = new HashSet<>();
+        for (ItemRequest item : req.items) {
+            if (item == null) return "Ungültiger Artikel";
+            if (item.id != null && !ids.add(item.id)) return "Ungültiger Artikel";
+            item.name = clean(item.name);
+            if (item.name == null) return "Jeder Artikel braucht einen Namen.";
+            if (item.name.length() > ITEM_NAME_MAX) {
+                return "Ein Artikelname darf höchstens " + ITEM_NAME_MAX + " Zeichen lang sein.";
+            }
+            if (item.price != null) {
+                if (item.price.signum() < 0 || item.price.compareTo(PRICE_MAX) > 0) {
+                    return "Der Preis muss zwischen 0 und " + PRICE_MAX.toPlainString() + " € liegen.";
+                }
+                if (item.price.stripTrailingZeros().scale() > 2) return "Preise haben höchstens zwei Nachkommastellen.";
+                item.price = item.price.setScale(2, RoundingMode.UNNECESSARY);
+            }
+        }
+        return null;
+    }
+
+    /** Trimmed text without control characters (line breaks stay); null when blank. */
+    private static String clean(String text) {
+        if (text == null) return null;
+        String cleaned = text.replaceAll("[\\p{Cntrl}&&[^\\r\\n\\t]]", "").strip();
+        return cleaned.isEmpty() ? null : cleaned;
+    }
+
+    private static WebApplicationException error(int status, String message) {
+        return new WebApplicationException(Response.status(status).entity(message).build());
+    }
+}

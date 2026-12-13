@@ -483,6 +483,9 @@ public class ForumPostOrm {
         em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE post_id = :postId")
                 .setParameter("postId", postId).executeUpdate();
 
+        // G2. Delete collective orders with their items and entries
+        ForumOrderOrm.deleteForPosts(em, List.of(postId));
+
         // H. Delete post votes
         em.createNativeQuery("DELETE FROM FORUM_POST_VOTES WHERE post_id = :postId")
                 .setParameter("postId", postId).executeUpdate();
@@ -558,6 +561,8 @@ public class ForumPostOrm {
             em.createQuery("DELETE FROM ForumPostVote v WHERE v.post.id = :postId").setParameter("postId", forumPost.getId()).executeUpdate();
             em.createQuery("DELETE FROM ForumPostView v WHERE v.post.id = :postId").setParameter("postId", forumPost.getId()).executeUpdate();
 
+
+            ForumOrderOrm.deleteForPosts(em, List.of(forumPost.getId()));
 
             // Delete polls
             List<model.Forum.Polls.Polls> polls = em.createQuery("SELECT p FROM Polls p WHERE p.post.id = :postId", model.Forum.Polls.Polls.class)
