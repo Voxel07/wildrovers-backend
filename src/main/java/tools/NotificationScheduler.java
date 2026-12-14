@@ -117,7 +117,7 @@ public class NotificationScheduler {
         }
     }
 
-    private void deliverOne(NotificationService.DeliveryBatch batch, String channel, String eventType) {
+    void deliverOne(NotificationService.DeliveryBatch batch, String channel, String eventType) {
         try {
             boolean sent;
             if ("EMAIL".equals(channel)) {
@@ -131,7 +131,20 @@ public class NotificationScheduler {
                 NotificationPreferenceService.WebhookTarget target = preferences.target(batch.userId());
                 if (target == null) return;
                 String deliveryId = UUID.randomUUID().toString();
-                int status = webhookSender.send(target.url(), target.secret(), eventType, json(batch, deliveryId, eventType), deliveryId);
+                int status;
+                try {
+                    status = webhookSender.send(target.url(), target.secret(), eventType, json(batch, deliveryId, eventType), deliveryId);
+                } catch (Exception e) {
+                    // A refused address, DNS failure, timeout or broken connection is a failed attempt
+                    // just like a non-2xx answer: it counts towards disabling the webhook. Only the
+                    // send is covered here, so an error after a successful send is never counted.
+                    try {
+                        preferences.recordWebhookResult(target.id(), false, WebhookSender.CONNECTION_FAILED);
+                    } catch (Exception recordError) {
+                        e.addSuppressed(recordError);
+                    }
+                    throw e;
+                }
                 sent = status >= 200 && status < 300;
                 preferences.recordWebhookResult(target.id(), sent, "HTTP " + status);
             }

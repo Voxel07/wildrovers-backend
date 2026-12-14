@@ -66,7 +66,9 @@ All notable changes to the Wild Rovers backend. The format follows
 - Logout revokes the access token immediately: a new `sid` claim, checked against a revoked-session
   cache.
 - Webhook errors no longer reveal DNS or IP details. Webhook delivery has a 15 s overall deadline and
-  runs in parallel per user.
+  runs in parallel per user. A delivery that fails without an HTTP answer (refused address, DNS
+  failure, timeout, broken connection) now counts as a failed attempt too, so such a webhook is
+  paused for a day after 6 failures in a row, like one that keeps answering with an error.
 - JSON responses are sent with `Cache-Control: private, no-store`.
 - Album URLs are shown only to Frischling and above.
 - Creators who are not moderators can delete only empty categories and topics.
