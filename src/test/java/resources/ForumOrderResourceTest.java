@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -190,6 +191,27 @@ class ForumOrderResourceTest {
         long foreign = createOrder().getLong("items[0].id");
         owner().queryParam("order", orderId).body("{\"title\":\"X\",\"items\":[{\"id\":" + foreign + ",\"name\":\"X\"}]}")
                 .post("/forum/order/update").then().statusCode(400);
+    }
+
+    @Test
+    void updateReordersItemsAndKeepsTheirEntries() {
+        var created = createOrder();
+        long orderId = created.getLong("id");
+        long hoodieM = created.getLong("items[0].id");
+        long hoodieL = created.getLong("items[1].id");
+        long patch = created.getLong("items[2].id");
+        other().queryParam("order", orderId).body(entry(hoodieM, 2)).put("/forum/order/entry").then().statusCode(200);
+
+        String reordered = "{\"title\":\"Hoodies\",\"items\":[{\"id\":" + patch + ",\"name\":\"Aufnäher\"},"
+                + "{\"id\":" + hoodieM + ",\"name\":\"Hoodie M\",\"price\":35.5},"
+                + "{\"id\":" + hoodieL + ",\"name\":\"Hoodie L\",\"price\":35.5}]}";
+        owner().queryParam("order", orderId).body(reordered).post("/forum/order/update").then().statusCode(200)
+                .body("items.id", contains((int) patch, (int) hoodieM, (int) hoodieL));
+        // The new order is stored, not only returned, and entries stay with their item.
+        other().queryParam("post", POST_ID).get("/forum/order").then().statusCode(200)
+                .body("find { it.id == " + orderId + " }.items.name", contains("Aufnäher", "Hoodie M", "Hoodie L"))
+                .body("find { it.id == " + orderId + " }.items[1].quantity", is(2));
+        assertEquals(1, entryCount(orderId));
     }
 
     @Test
