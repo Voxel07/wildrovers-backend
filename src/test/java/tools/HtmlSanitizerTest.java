@@ -34,6 +34,16 @@ class HtmlSanitizerTest {
     }
 
     @Test
+    void quillRgbColoursSurvive() {
+        // Quill serialises colours as rgb(), not hex; they must survive create and every later edit.
+        String out = sanitizer.sanitize("<p><span style=\"color: rgb(230, 0, 0);\">rot</span>"
+                + "<span style=\"background-color: rgba(255, 255, 0, 0.5);\">gelb</span></p>");
+        assertTrue(out.contains("color:rgb( 230 , 0 , 0 )"), out);
+        assertTrue(out.contains("background-color:rgba( 255 , 255 , 0 , 0.5 )"), out);
+        assertEquals(out, sanitizer.sanitize(out));
+    }
+
+    @Test
     void styleValuesWithUrlsOrExpressionsAreDropped() {
         for (String style : new String[] { "color:url(http://evil.test/x)", "background-color:url(javascript:alert(1))",
                 "color:expression(alert(1))", "background-color:expression(alert(1))" }) {

@@ -39,8 +39,13 @@ public class HtmlSanitizer {
      * The only CSS the editor needs: text colour, background colour and alignment. Everything else
      * (position, z-index, inset, top, left, size, margins, url(...) values, ...) is dropped, so a
      * post can never overlay or restyle the page around it.
+     * <p>
+     * "rgb()" and "rgba()" are the colour functions: {@link CssSchema#withProperties} keeps a function
+     * value only when the function is listed too. Quill writes every colour as {@code rgb(r, g, b)}
+     * (the browser normalises the picker's hex value), so without them all colours were dropped.
      */
-    static final java.util.List<String> ALLOWED_STYLE_PROPERTIES = java.util.List.of("color", "background-color", "text-align");
+    static final java.util.List<String> ALLOWED_STYLE_PROPERTIES =
+            java.util.List.of("color", "background-color", "text-align", "rgb()", "rgba()");
 
     private static final PolicyFactory STYLES = new HtmlPolicyBuilder()
             .allowStyling(CssSchema.withProperties(ALLOWED_STYLE_PROPERTIES))
