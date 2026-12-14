@@ -250,7 +250,7 @@ public class EventOrm {
             postId = pollOption.getPoll().getPost().getId();
             event.setReusesForumPost(true);
         } else {
-            Response postResponse = forumPostOrm.addPost(post, topicId, userId);
+            Response postResponse = forumPostOrm.addPost(post, topicId, userId, true);
             if (postResponse.getStatus() != 201 || !(postResponse.getEntity() instanceof Long createdPostId)) {
                 throw new ForumPostFailedException(postResponse.getStatus(),
                         "Der Forenbeitrag zum Event konnte nicht erstellt werden: " + postResponse.getEntity());

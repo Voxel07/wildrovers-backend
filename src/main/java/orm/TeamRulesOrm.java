@@ -1,0 +1,157 @@
+package orm;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.json.bind.Jsonb;
+import jakarta.json.bind.JsonbBuilder;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.transaction.Transactional;
+
+import io.opentelemetry.instrumentation.annotations.WithSpan;
+import model.Rules.TeamRulesContent;
+import model.Rules.TeamRulesVersion;
+import tools.HtmlSanitizer;
+
+/** Stores and reads the versions of the team rules. Published versions are never changed. */
+@ApplicationScoped
+public class TeamRulesOrm {
+    static final int MAX_ENTRIES = 100;
+    static final int MAX_PARAGRAPHS = 30;
+    static final int MAX_TITLE = 200;
+    static final int MAX_TEXT = 5000;
+    static final int MAX_NOTE = 2000;
+
+    private static final Jsonb JSONB = JsonbBuilder.create();
+
+    @Inject
+    EntityManager em;
+
+    /** A version without its text, for the version list. */
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record VersionSummary(Long id, Integer versionNumber, String label, String changeNote,
+            java.time.LocalDate effectiveFrom, Long createdAt, String createdByName, boolean current) { }
+
+    /** A version with its text. */
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record VersionDetail(Long id, Integer versionNumber, String label, String changeNote,
+            java.time.LocalDate effectiveFrom, Long createdAt, String createdByName, boolean current,
+            TeamRulesContent content) { }
+
+    /** Request body for a new version. */
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record NewVersion(String label, String changeNote, java.time.LocalDate effectiveFrom,
+            TeamRulesContent content) { }
+
+    /** All versions, newest first. */
+    @WithSpan
+    public List<VersionSummary> listVersions() {
+        List<TeamRulesVersion> versions = em.createQuery(
+                "SELECT v FROM TeamRulesVersion v ORDER BY v.versionNumber DESC", TeamRulesVersion.class)
+                .getResultList();
+        Integer newest = versions.isEmpty() ? null : versions.get(0).getVersionNumber();
+        return versions.stream().map(v -> new VersionSummary(v.getId(), v.getVersionNumber(), v.getLabel(),
+                v.getChangeNote(), v.getEffectiveFrom(), v.getCreatedAt(), v.getCreatedByName(),
+                v.getVersionNumber().equals(newest))).toList();
+    }
+
+    /** The version with this number, or the current (newest) one when {@code number} is null. */
+    @WithSpan
+    public VersionDetail find(Integer number) {
+        Integer newest = em.createQuery("SELECT MAX(v.versionNumber) FROM TeamRulesVersion v", Integer.class)
+                .getSingleResult();
+        if (newest == null) return null;
+        int wanted = number != null ? number : newest;
+        List<TeamRulesVersion> found = em.createQuery(
+                "SELECT v FROM TeamRulesVersion v WHERE v.versionNumber = :number", TeamRulesVersion.class)
+                .setParameter("number", wanted).getResultList();
+        if (found.isEmpty()) return null;
+        TeamRulesVersion v = found.get(0);
+        return new VersionDetail(v.getId(), v.getVersionNumber(), v.getLabel(), v.getChangeNote(),
+                v.getEffectiveFrom(), v.getCreatedAt(), v.getCreatedByName(), v.getVersionNumber().equals(newest),
+                JSONB.fromJson(v.getContent(), TeamRulesContent.class));
+    }
+
+    /** Outcome of {@link #clean}: the cleaned version, or the error message for the client. */
+    public record CleanResult(NewVersion version, String error) {
+        static CleanResult error(String message) { return new CleanResult(null, message); }
+    }
+
+    /** Cleans a new version's texts (plain text, trimmed, empty entries dropped) and checks the limits. */
+    public static CleanResult clean(NewVersion request) {
+        if (request == null || request.content() == null) return CleanResult.error("Es fehlt der Inhalt des Regelwerks.");
+        String label = text(request.label());
+        if (label.isEmpty()) return CleanResult.error("Bitte gib der Version einen Namen.");
+        if (label.length() > MAX_TITLE) return CleanResult.error("Der Name darf höchstens " + MAX_TITLE + " Zeichen lang sein.");
+        String note = text(request.changeNote());
+        if (note.length() > MAX_NOTE) return CleanResult.error("Die Änderungsnotiz darf höchstens " + MAX_NOTE + " Zeichen lang sein.");
+
+        List<TeamRulesContent.GeneralRule> general = new ArrayList<>();
+        for (TeamRulesContent.GeneralRule rule : nonNull(request.content().general())) {
+            if (rule == null) continue;
+            String title = text(rule.title());
+            String body = text(rule.text());
+            if (title.isEmpty() && body.isEmpty()) continue;
+            if (title.isEmpty()) return CleanResult.error("Jede allgemeine Regel braucht einen Titel.");
+            if (title.length() > MAX_TITLE || body.length() > MAX_TEXT) return CleanResult.error("Eine allgemeine Regel ist zu lang.");
+            general.add(new TeamRulesContent.GeneralRule(title, body));
+        }
+        List<TeamRulesContent.Bylaw> bylaws = new ArrayList<>();
+        for (TeamRulesContent.Bylaw bylaw : nonNull(request.content().bylaws())) {
+            if (bylaw == null) continue;
+            String section = text(bylaw.section());
+            List<String> paragraphs = new ArrayList<>();
+            for (String paragraph : nonNull(bylaw.paragraphs())) {
+                String p = text(paragraph);
+                if (p.isEmpty()) continue;
+                if (p.length() > MAX_TEXT) return CleanResult.error("Ein Absatz in „" + section + "“ ist zu lang.");
+                paragraphs.add(p);
+            }
+            if (section.isEmpty() && paragraphs.isEmpty()) continue;
+            if (section.isEmpty()) return CleanResult.error("Jeder Paragraph braucht eine Überschrift.");
+            if (section.length() > MAX_TITLE) return CleanResult.error("Die Überschrift „" + section + "“ ist zu lang.");
+            if (paragraphs.size() > MAX_PARAGRAPHS) return CleanResult.error("„" + section + "“ hat zu viele Absätze.");
+            bylaws.add(new TeamRulesContent.Bylaw(section, paragraphs));
+        }
+        if (general.size() > MAX_ENTRIES || bylaws.size() > MAX_ENTRIES) return CleanResult.error("Das Regelwerk hat zu viele Einträge.");
+        if (general.isEmpty() && bylaws.isEmpty()) return CleanResult.error("Das Regelwerk darf nicht leer sein.");
+        return new CleanResult(new NewVersion(label, note.isEmpty() ? null : note, request.effectiveFrom(),
+                new TeamRulesContent(general, bylaws)), null);
+    }
+
+    private static String text(String value) {
+        String plain = HtmlSanitizer.plainText(value);
+        return plain == null ? "" : plain.trim();
+    }
+
+    private static <T> List<T> nonNull(List<T> list) {
+        return list == null ? List.of() : list;
+    }
+
+    /** Publishes a cleaned version as the next number. */
+    @Transactional
+    @WithSpan
+    public VersionDetail publish(NewVersion cleaned, String creatorName) {
+        // Locks existing versions so two publishers cannot take the same number (the unique key would reject one).
+        em.createQuery("SELECT v.id FROM TeamRulesVersion v", Long.class)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
+        Integer newest = em.createQuery("SELECT MAX(v.versionNumber) FROM TeamRulesVersion v", Integer.class)
+                .getSingleResult();
+        TeamRulesVersion version = new TeamRulesVersion();
+        version.setVersionNumber(newest == null ? 1 : newest + 1);
+        version.setLabel(cleaned.label());
+        version.setChangeNote(cleaned.changeNote());
+        version.setEffectiveFrom(cleaned.effectiveFrom());
+        version.setContent(JSONB.toJson(cleaned.content()));
+        version.setCreatedAt(System.currentTimeMillis());
+        version.setCreatedByName(creatorName);
+        em.persist(version);
+        em.flush();
+        return new VersionDetail(version.getId(), version.getVersionNumber(), version.getLabel(),
+                version.getChangeNote(), version.getEffectiveFrom(), version.getCreatedAt(),
+                version.getCreatedByName(), true, cleaned.content());
+    }
+}

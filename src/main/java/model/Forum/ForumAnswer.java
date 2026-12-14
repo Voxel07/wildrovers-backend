@@ -40,6 +40,16 @@ public class ForumAnswer {
     @Column(name = "editDate")
     private Long editDate;
 
+    /** Content as plain text for the forum search; kept in step by {@link #setContent}. */
+    @JsonIgnore
+    @JsonbTransient
+    @Column(name = "search_text", columnDefinition = "LONGTEXT")
+    private String searchText;
+
+    /** The current reader's vote ("LIKE", "DISLIKE" or null); filled for answer lists. */
+    @jakarta.persistence.Transient
+    private String myVote;
+
     @Column(name = "likes", columnDefinition = "bigint default '0'")
     private Long likes;
 
@@ -88,6 +98,26 @@ public class ForumAnswer {
 
     public void setContent(String content) {
         this.content = content;
+        this.searchText = tools.HtmlSanitizer.searchText(content);
+    }
+
+    @JsonIgnore
+    @JsonbTransient
+    public String getSearchText() {
+        return searchText;
+    }
+
+    public String getMyVote() {
+        return myVote;
+    }
+
+    public void setMyVote(String myVote) {
+        this.myVote = myVote;
+    }
+
+    /** Id of the post this answer belongs to. */
+    public Long getPostId() {
+        return post != null ? post.getId() : null;
     }
 
     public Long getCreationDate() {

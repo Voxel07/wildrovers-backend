@@ -14,7 +14,8 @@ import jakarta.persistence.UniqueConstraint;
         name = "uq_notification_item_key", columnNames = "idempotency_key"),
         indexes = {
                 @Index(name = "IDX_NOTIFICATION_ITEM_FANOUT", columnList = "email_fanout_at"),
-                @Index(name = "IDX_NOTIFICATION_ITEM_OCCURRED", columnList = "occurred_at") })
+                @Index(name = "IDX_NOTIFICATION_ITEM_OCCURRED", columnList = "occurred_at"),
+                @Index(name = "IDX_NOTIFICATION_ITEM_TARGET", columnList = "target_user_id") })
 public class NotificationItem {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -49,6 +50,12 @@ public class NotificationItem {
      */
     @Column(name = "email_fanout_at")
     private Long emailFanoutAt;
+    /**
+     * The one account this item is for (answers to its posts, mentions). Null: everyone subscribed
+     * to the resource type who may see it.
+     */
+    @Column(name = "target_user_id")
+    private Long targetUserId;
 
     public Long getId() { return id; }
     public String getResourceType() { return resourceType; }
@@ -75,4 +82,6 @@ public class NotificationItem {
     public void setActorUserId(Long actorUserId) { this.actorUserId = actorUserId; }
     public Long getEmailFanoutAt() { return emailFanoutAt; }
     public void setEmailFanoutAt(Long emailFanoutAt) { this.emailFanoutAt = emailFanoutAt; }
+    public Long getTargetUserId() { return targetUserId; }
+    public void setTargetUserId(Long targetUserId) { this.targetUserId = targetUserId; }
 }

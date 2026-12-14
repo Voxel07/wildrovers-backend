@@ -1,10 +1,7 @@
 package orm.Forum;
 
-//Datentypen
 import java.util.List;
-import java.util.HashMap;
-import java.util.Map.Entry;
-//
+
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -12,30 +9,28 @@ import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.core.Response;
 
-//Logging
-
-//Time
-
 import model.Forum.ForumAnswer;
+import model.Forum.ForumAnswerVote;
 import model.Forum.ForumPost;
 import model.User;
 import tools.Time;
-import tools.HtmlSanitizer;
 import tools.ForumImageStore;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 import tools.Telemetry;
 
 @ApplicationScoped
 public class ForumAnswerOrm {
+    /** Answer text for a locked post. */
+    public static final String POST_LOCKED = "Dieser Beitrag ist gesperrt, es können keine Antworten mehr geschrieben werden.";
+
     @Inject
     EntityManager em;
 
     @Inject
-    HtmlSanitizer htmlSanitizer;
-
-    @Inject
     tools.ForumImageStore imageStore;
 
+    @Inject
+    ForumPostOrm forumPostOrm;
 
     /**
      * Paged answer list for one reader, oldest first. Only one filter is applied, in the order
@@ -68,36 +63,90 @@ public class ForumAnswerOrm {
         return new ForumPage<>(query.getResultList(), count.getSingleResult());
     }
 
+    /** Sets {@code myVote} on each answer for the given reader, with one query for the list. */
     @WithSpan
-    public List<ForumAnswer>getAllAnswers(){
-        TypedQuery<ForumAnswer> query = em.createQuery("SELECT fa FROM ForumAnswer fa", ForumAnswer.class);
-        return query.getResultList();
-    }
-    @WithSpan
-    public List<ForumAnswer>getAnswersByUser(Long userId){
-        TypedQuery<ForumAnswer> query = em.createQuery("SELECT fa FROM ForumAnswer fa WHERE fa.creator.id = :val", ForumAnswer.class);
-        query.setParameter("val",userId);
-        return query.getResultList();
-    }
-    @WithSpan
-    public List<ForumAnswer>getAnswersById(Long answerId){
-        TypedQuery<ForumAnswer> query = em.createQuery("SELECT fa FROM ForumAnswer fa WHERE id =: val", ForumAnswer.class);
-        query.setParameter("val",answerId);
-        return query.getResultList();
-   }
-    @WithSpan
-    public List<ForumAnswer>getAnswersByEditor(Long userId){
-        TypedQuery<ForumAnswer> query = em.createQuery("SELECT fa FROM ForumAnswer fa WHERE fa.editor.id = :val", ForumAnswer.class);
-        query.setParameter("val",userId);
-        return query.getResultList();
-   }
-    @WithSpan
-    public List<ForumAnswer>getAnswersByPost(Long postId){
-        TypedQuery<ForumAnswer> query = em.createQuery("SELECT fa FROM ForumAnswer fa WHERE fa.post.id = :val ORDER BY fa.creationDate ASC, fa.id ASC", ForumAnswer.class);
-        query.setParameter("val",postId);
-        return query.getResultList();
+    public void attachMyVotes(List<ForumAnswer> answers, Long userId) {
+        if (userId == null || answers.isEmpty()) return;
+        List<Long> ids = answers.stream().map(ForumAnswer::getId).filter(java.util.Objects::nonNull).toList();
+        if (ids.isEmpty()) return;
+        java.util.Map<Long, String> votes = new java.util.HashMap<>();
+        for (Object[] row : em.createQuery(
+                "SELECT v.answer.id, v.voteType FROM ForumAnswerVote v WHERE v.user.id = :userId AND v.answer.id IN :ids",
+                Object[].class).setParameter("userId", userId).setParameter("ids", ids).getResultList()) {
+            votes.put((Long) row[0], (String) row[1]);
+        }
+        for (ForumAnswer answer : answers) answer.setMyVote(votes.get(answer.getId()));
     }
 
+    /** Whether the answer exists and its category is visible to one of the given roles. */
+    @WithSpan
+    public boolean isVisible(Long answerId, List<String> visibleRoles) {
+        if (answerId == null) return false;
+        TypedQuery<Long> query = em.createQuery(
+                "SELECT COUNT(fa) FROM ForumAnswer fa LEFT JOIN fa.post p LEFT JOIN p.topic t LEFT JOIN t.category c "
+                        + "WHERE fa.id = :id AND " + ForumPage.visibilityClause("c", visibleRoles), Long.class)
+                .setParameter("id", answerId);
+        ForumPage.bindVisibility(query, visibleRoles);
+        return query.getSingleResult() > 0;
+    }
+
+    /**
+     * Where an answer is in its post's answer list (oldest first). With {@code answerId}: that
+     * answer. Otherwise the first answer written after {@code since} (epoch ms), e.g. the first one
+     * the reader has not seen yet.
+     *
+     * @return {@code index} (0-based) and {@code answerId}, or null if there is no such answer
+     */
+    @WithSpan
+    public jakarta.json.JsonObject locate(Long postId, Long answerId, Long since) {
+        ForumAnswer target;
+        if (answerId != null) {
+            target = em.find(ForumAnswer.class, answerId);
+            if (target == null || target.getPost() == null || !target.getPost().getId().equals(postId)) return null;
+        } else if (since != null) {
+            List<ForumAnswer> found = em.createQuery(
+                    "SELECT fa FROM ForumAnswer fa WHERE fa.post.id = :post AND fa.creationDate > :since "
+                            + "ORDER BY fa.creationDate ASC, fa.id ASC", ForumAnswer.class)
+                    .setParameter("post", postId).setParameter("since", since)
+                    .setMaxResults(1).getResultList();
+            if (found.isEmpty()) return null;
+            target = found.get(0);
+        } else {
+            return null;
+        }
+        long index = em.createQuery(
+                "SELECT COUNT(fa) FROM ForumAnswer fa WHERE fa.post.id = :post AND (fa.creationDate < :created "
+                        + "OR (fa.creationDate = :created AND fa.id < :id))", Long.class)
+                .setParameter("post", postId)
+                .setParameter("created", target.getCreationDate())
+                .setParameter("id", target.getId())
+                .getSingleResult();
+        return jakarta.json.Json.createObjectBuilder()
+                .add("answerId", target.getId())
+                .add("index", index)
+                .build();
+    }
+
+    /** Author ids of the post and of its earlier answers, without duplicates (deleted authors are skipped). */
+    @WithSpan
+    public List<Long> participantIds(Long postId) {
+        List<Long> ids = new java.util.ArrayList<>(em.createQuery(
+                "SELECT p.creator.id FROM ForumPost p WHERE p.id = :post AND p.creator IS NOT NULL", Long.class)
+                .setParameter("post", postId).getResultList());
+        for (Long id : em.createQuery(
+                "SELECT DISTINCT a.creator.id FROM ForumAnswer a WHERE a.post.id = :post AND a.creator IS NOT NULL",
+                Long.class).setParameter("post", postId).getResultList()) {
+            if (!ids.contains(id)) ids.add(id);
+        }
+        return ids;
+    }
+
+    /**
+     * Creates an answer. The post's last activity moves to now, so other readers see it as
+     * unread again; the author's own read marker moves along, so the post stays read for them.
+     *
+     * @return 201 with the new answer's id
+     */
     @WithSpan
     public Response addAnswer(ForumAnswer forumAnswer, Long postId, Long userId){
         // Image work first, outside the transaction (see ForumPostOrm.addPost).
@@ -115,6 +164,7 @@ public class ForumAnswerOrm {
     @Transactional
     Response addAnswerTransactional(ForumAnswer forumAnswer, Long postId, Long userId,
             ForumImageStore.PreparedContent prepared){
+        if (postId == null) return Response.status(400).entity("Es muss ein Post angegeben werden").build();
         ForumPost forumPost = em.find(ForumPost.class, postId);
         if(forumPost == null) return Response.status(404).entity("Post nicht gefunden").build();
         User user = em.find(User.class, userId);
@@ -123,13 +173,19 @@ public class ForumAnswerOrm {
         if (!model.Users.Roles.hasRequiredRole(user.getRole(), forumPost.getTopic().getCategory().getVisibility())) {
             return Response.status(403).entity("Du hast keine Berechtigung, in dieser Kategorie eine Antwort zu erstellen.").build();
         }
+        if (forumPost.isLocked() && !model.Users.Roles.isModerator(user.getRole())) {
+            return Response.status(409).entity(POST_LOCKED).build();
+        }
 
         // Sanitize content and attach the author's editor uploads to the parent post
         forumAnswer.setContent(imageStore.attachPrepared(prepared, forumPost.getId(), userId));
 
-        forumAnswer.setCreationDate(Time.currentTimeInMillis());
+        long now = Time.currentTimeInMillis();
+        forumAnswer.setCreationDate(now);
+        forumAnswer.setEditDate(null);
         forumAnswer.setPost(forumPost);
         forumAnswer.setCreator(user);
+        forumAnswer.setEditor(null);
         forumAnswer.setDislikes(0L);
         forumAnswer.setLikes(0L);
         try {
@@ -139,10 +195,14 @@ public class ForumAnswerOrm {
             return Response.status(500).entity("Fehler beim erstellen der Antwort").build();
         }
         ForumCounters.adjust(em, "ForumPost", "answerCount", forumPost.getId(), 1);
+        em.createQuery("UPDATE ForumPost p SET p.lastActivityAt = :now WHERE p.id = :id "
+                + "AND (p.lastActivityAt IS NULL OR p.lastActivityAt < :now)")
+                .setParameter("now", now).setParameter("id", forumPost.getId()).executeUpdate();
+        forumPostOrm.markRead(forumPost.getId(), userId, now);
 
-        return Response.status(201).entity("Antwort erfolgreich erstellt").build();
-
+        return Response.status(201).entity(forumAnswer.getId()).build();
     }
+
     @WithSpan
     public Response updateAnswer(ForumAnswer forumAnswer, Long userId){
         ForumImageStore.PreparedContent prepared = forumAnswer.getContent() == null ? null
@@ -162,6 +222,7 @@ public class ForumAnswerOrm {
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
 
+        if (forumAnswer.getId() == null) return Response.status(400).entity("Es muss eine Antwort angegeben werden").build();
         ForumAnswer forumAnswerAusDB = em.find(ForumAnswer.class, forumAnswer.getId());
         if(forumAnswerAusDB == null) return Response.status(404).entity("Antwort nicht in der DB gefunden").build();
 
@@ -193,6 +254,7 @@ public class ForumAnswerOrm {
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
 
+        if (forumAnswer.getId() == null) return Response.status(400).entity("Es muss eine Antwort angegeben werden").build();
         ForumAnswer forumAnswerAusDB = em.find(ForumAnswer.class, forumAnswer.getId());
         if(forumAnswerAusDB == null) return Response.status(404).entity("Antwort nicht in der DB gefunden").build();
 
@@ -202,6 +264,10 @@ public class ForumAnswerOrm {
         if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
 
         try {
+            // Votes go with the answer in the database (ON DELETE CASCADE); a bulk delete keeps
+            // Hibernate from trying to cascade through entities it does not know.
+            em.createQuery("DELETE FROM ForumAnswerVote v WHERE v.answer.id = :id")
+                    .setParameter("id", forumAnswerAusDB.getId()).executeUpdate();
             em.remove(forumAnswerAusDB);
             if (forumAnswerAusDB.getPost() != null) {
                 ForumCounters.adjust(em, "ForumPost", "answerCount", forumAnswerAusDB.getPost().getId(), -1);
@@ -213,20 +279,64 @@ public class ForumAnswerOrm {
 
         return Response.status(200).entity("Antwort erfolgreich gelöscht").build();
     }
+
     /**
-     * No checks, because this function does not have a public endpoint
-     * gets Called when a Topic is deleted so no need to update answer count
+     * Likes or dislikes an answer; one vote per user. Voting the same type again removes the vote,
+     * the other type switches it. Same rules and response as votes on posts.
      */
     @Transactional
     @WithSpan
-    public String deleteAllAnswersFromTopic(Long postId){
-        try {
-            em.createQuery("DELETE FROM ForumAnswer fa WHERE fa.post.id = :val").setParameter("val", postId).executeUpdate();
-        } catch (Exception e) {
-            Telemetry.error("Deleting answers of post failed", e, "forum.post.id", postId);
-            return "Fehler beim Löschen der Antworten";
+    public Response voteAnswer(Long answerId, String type, Long userId) {
+        Telemetry.attrs("forum.answer.id", answerId, "forum.vote.type", type, "user.id", userId);
+        String targetType = type == null ? "" : type.toUpperCase(java.util.Locale.ROOT);
+        if (!"LIKE".equals(targetType) && !"DISLIKE".equals(targetType)) {
+            return Response.status(400).entity("Unbekannter vote-Typ: " + type).build();
         }
+        // Row lock: concurrent votes on one answer run one after the other.
+        ForumAnswer answer = em.find(ForumAnswer.class, answerId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (answer == null) return Response.status(404).entity("Antwort nicht gefunden").build();
+        User user = em.find(User.class, userId);
+        if (user == null) return Response.status(401).entity("Nutzer nicht gefunden").build();
 
-        return "Antworten erfolgreich gelöscht:";
+        long likes = answer.getLikes() == null ? 0 : answer.getLikes();
+        long dislikes = answer.getDislikes() == null ? 0 : answer.getDislikes();
+        List<ForumAnswerVote> votes = em.createQuery(
+                "SELECT v FROM ForumAnswerVote v WHERE v.user.id = :userId AND v.answer.id = :answerId",
+                ForumAnswerVote.class)
+                .setParameter("userId", userId).setParameter("answerId", answerId).getResultList();
+        String myVote = targetType;
+        if (votes.isEmpty()) {
+            ForumAnswerVote vote = new ForumAnswerVote();
+            vote.setUser(user);
+            vote.setAnswer(answer);
+            vote.setVoteType(targetType);
+            em.persist(vote);
+            if ("LIKE".equals(targetType)) likes++; else dislikes++;
+        } else {
+            ForumAnswerVote existing = votes.get(0);
+            if (existing.getVoteType().equals(targetType)) {
+                em.remove(existing);
+                myVote = null;
+                if ("LIKE".equals(targetType)) likes = Math.max(0, likes - 1); else dislikes = Math.max(0, dislikes - 1);
+            } else {
+                existing.setVoteType(targetType);
+                if ("LIKE".equals(targetType)) {
+                    likes++;
+                    dislikes = Math.max(0, dislikes - 1);
+                } else {
+                    dislikes++;
+                    likes = Math.max(0, likes - 1);
+                }
+            }
+        }
+        answer.setLikes(likes);
+        answer.setDislikes(dislikes);
+
+        jakarta.json.JsonObjectBuilder result = jakarta.json.Json.createObjectBuilder()
+                .add("likes", likes)
+                .add("dislikes", dislikes);
+        if (myVote != null) result.add("myVote", myVote);
+        else result.addNull("myVote");
+        return Response.ok(result.build()).build();
     }
 }

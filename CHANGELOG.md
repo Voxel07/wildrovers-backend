@@ -3,6 +3,68 @@
 All notable changes to the Wild Rovers backend. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Upgrade notes
+- Apply the three migrations before deploying, in this order (schema validation). All are safe to
+  re-run. Tested on MariaDB 11.4 and 12.3.
+  - `migrations/2026-12-14_forum_activity_moderation_search.sql` adds `FORUM_POSTS.last_activity_at`,
+    `pinned`, `locked`, `search_text`, `FORUM_ANSWERS.search_text`, the table `FORUM_ANSWER_VOTES`,
+    `FORUM_CATEGORY.post_role`, `NOTIFICATION_ITEM.target_user_id` and `FORUM_POLL_OPTIONS.link`.
+    It fills the activity time and search text of existing posts and answers. Read markers without
+    a time are set to the migration time.
+  - `migrations/2026-12-14_plain_text_titles.sql` decodes HTML entities in stored post titles,
+    topic names, gallery titles and locations, event locations, profile phrases, forum and gallery
+    notification titles and the search text. The data change runs only once (recorded in the new
+    table `DATA_MIGRATIONS`), so re-running it never decodes a value twice.
+  - `migrations/2026-12-14_team_rules_versions.sql` adds `TEAM_RULES_VERSION` and stores the rules
+    the website showed so far as version 1.
+- After the update, posts that got answers since a member last opened them show as unread for
+  that member.
+
+### Added
+- Forum activity: a new answer moves its post's `lastActivityAt` and makes the post unread for
+  everyone who read it before (not for the answer's author). Post lists of a topic are ordered by
+  `pinned`, then `lastActivityAt`; summaries carry `lastActivityAt`, `pinned`, `locked`,
+  `lastAnswerCreator` and `lastAnswerAt`. A topic's `latestPost` is its most recently active post.
+- `POST /forum/post/view` answers `{previousViewedAt}` (200 instead of 204).
+  `GET /forum/answer/locate?post=&answer=|since=` gives an answer's position (404 if hidden or
+  missing, 204 when nothing was written after `since`).
+- Likes on answers: `POST /forum/answer/vote?answer=&type=`; answer lists carry `myVote` and `postId`.
+- Moderation (Vorstand, Admin): `POST /forum/post/pin?pinned=`, `/forum/post/lock?locked=` and
+  `/forum/post/move?topic=`. Locked posts reject new answers from members (409). Moves keep titles
+  unique per topic and update both topics' post counts; posts of the Teamkasse and
+  Mitgliedsbeiträge topics cannot be moved.
+- `GET /forum/search?q=` searches titles, post texts and answers the reader may see (every word
+  must occur, at least 2 characters); one result per post with a snippet and the matching answer.
+- `GET /forum/mentions?q=` suggests team members for `@mentions` (signed-in users only).
+- Personal notifications, resource type `FORUM_REPLY` ("Antworten & Erwähnungen"): a new answer
+  notifies the post's author and everyone who answered before; an `@name` in a post or answer
+  notifies that member. Each answer or post notifies a member at most once, also after edits.
+- Categories have an optional `postRole`: who may create topics and posts (answers still only need
+  read access). Event and fee posts created by the system are not limited by it.
+- Poll options have an optional `link` (http/https, at most 2048 characters).
+- Versioned team rules under `/rules`: `GET /versions`, `GET /versions/{number}`, `GET /current`
+  for Frischling and up; `POST /versions` (Vorstand, Admin) publishes a new version. Published
+  versions are not changed.
+
+### Changed
+- Edits of a post notify forum subscribers at most once per 30 minutes (counted from the post's
+  last forum news), instead of on every save.
+- Deleting a topic or category deletes its posts the same way as deleting a single post, so fee
+  years and events lose their links to them (fee years kept a dangling post id before).
+
+### Fixed
+- Forum search: no-break spaces (the editor writes every space as one) count as spaces in the
+  search text, so snippets wrap on phones.
+- Titles and names (posts, topics, gallery albums and locations, event locations, profile
+  phrases) are stored as plain text instead of HTML-encoded. Titles with "&", "@", quotes or emoji
+  showed entities such as "&amp;" in the website and in e-mails, and every edit of a post title
+  encoded them once more ("&amp;amp;"). The event post escapes the location in its HTML.
+
+### Removed
+- Unused forum finder methods.
+
 ## [0.3.11] 14.12.2026
 
 ### Upgrade notes

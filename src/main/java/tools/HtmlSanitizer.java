@@ -90,8 +90,10 @@ public class HtmlSanitizer {
     }
 
     /**
-     * Strip ALL HTML from a plain-text field (titles, topic names).
-     * No tags allowed — only the text content is preserved.
+     * A plain-text field (post titles, topic names, gallery titles, locations): tags are stripped
+     * and entities decoded, as in {@link #plainText}. The frontend renders these as text, so they
+     * must not be stored entity-encoded: "Grillen &amp; Chillen" would show literally, and every
+     * edit would encode the "&amp;" once more.
      */
     public String sanitizeTitle(String title) {
         return stripHtml(title);
@@ -103,17 +105,39 @@ public class HtmlSanitizer {
      * A plain-text field (names, notes, poll texts): every tag is stripped, then the entities the
      * sanitizer writes for {@code & < > " + = @} are decoded again, so {@code Topf & <b>Deckel</b>}
      * is stored as {@code Topf & Deckel}. The frontend renders these fields as text, never as HTML,
-     * so the stored value must not be entity-encoded. Titles of posts and topics keep using
-     * {@link #sanitizeTitle}.
+     * so the stored value must not be entity-encoded. {@link #sanitizeTitle} does the same.
      */
     public static String plainText(String text) {
         if (text == null) return null;
         return org.owasp.html.Encoding.decodeHtml(NO_HTML.sanitize(text)).trim();
     }
 
+    private static final java.util.regex.Pattern BLOCK_END = java.util.regex.Pattern.compile(
+            "<(?:br|/p|/li|/h[1-6]|/blockquote|/div|/pre|/td|/tr)\\b[^>]*>", java.util.regex.Pattern.CASE_INSENSITIVE);
+    /** Whitespace including no-break spaces: the forum editor writes every space as {@code &nbsp;}. */
+    private static final java.util.regex.Pattern WHITESPACE = java.util.regex.Pattern.compile("[\\s\\u00a0]+");
+
+    /**
+     * Plain text of forum HTML for the search: block ends become spaces (so {@code <p>a</p><p>b</p>}
+     * is "a b", not "ab"), every tag is stripped, entities are decoded and whitespace collapsed.
+     */
+    public static String searchText(String html) {
+        if (html == null || html.isBlank()) return "";
+        String spaced = BLOCK_END.matcher(html).replaceAll(" ");
+        String text = plainText(spaced);
+        return text == null ? "" : WHITESPACE.matcher(text).replaceAll(" ").trim();
+    }
+
+    /** Escapes plain text for use inside HTML (element content or a quoted attribute). */
+    public static String escapeText(String text) {
+        if (text == null) return "";
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&#39;");
+    }
+
     /** Static variant of {@link #sanitizeTitle} for code that has no injected sanitizer. */
     public static String stripHtml(String text) {
         if (text == null || text.isBlank()) return text;
-        return NO_HTML.sanitize(text).trim();
+        return plainText(text);
     }
 }

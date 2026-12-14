@@ -3,7 +3,6 @@ package orm.Forum;
 //Datentypen
 import java.util.List;
 import java.util.HashMap;
-import java.util.Map.Entry;
 //
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -17,7 +16,6 @@ import model.User;
 import model.Forum.ForumPost;
 import model.Forum.ForumTopic;
 import model.Forum.ForumPostView;
-import orm.UserOrm;
 import jakarta.ws.rs.core.Response;
 
 //Time
@@ -35,10 +33,6 @@ public class ForumPostOrm {
     EntityManager em;
     @Inject
     ForumTopicOrm forumTopicOrm;
-    @Inject
-    ForumAnswerOrm forumAnswerOrm;
-    @Inject
-    UserOrm userOrm;
 
     @Inject
     HtmlSanitizer htmlSanitizer;
@@ -46,25 +40,18 @@ public class ForumPostOrm {
     @Inject
     ForumImageStore imageStore;
 
-    @WithSpan
-    public List<ForumPost> getAllPosts() {
-        TypedQuery<ForumPost> query = em.createQuery(
-                "SELECT fp FROM ForumPost fp LEFT JOIN FETCH fp.topic t LEFT JOIN FETCH t.category c", ForumPost.class);
-        return query.getResultList();
-    }
-
-    @WithSpan
-    public List<ForumPost> getPostsByUser(Long userId) {
-        TypedQuery<ForumPost> query = em.createQuery(
-                "SELECT fp FROM ForumPost fp LEFT JOIN FETCH fp.topic t LEFT JOIN FETCH t.category c WHERE fp.creator.id = :val",
-                ForumPost.class);
-        query.setParameter("val", userId);
-        return query.getResultList();
+    /**
+     * Order of post lists. A topic page shows pinned posts first, then the posts with the most
+     * recent activity (new post or answer); other lists (a user's posts) are newest first.
+     */
+    static String listOrder(boolean byTopic) {
+        return byTopic ? " ORDER BY fp.pinned DESC, fp.lastActivityAt DESC, fp.id DESC"
+                : " ORDER BY fp.creationDate DESC, fp.id DESC";
     }
 
     /**
      * Paged post list for one reader. Only one filter is applied, in the order post, topic,
-     * user, editor, title. Lists are newest first, as the topic table shows them.
+     * user, editor, title. See {@link #listOrder} for the order.
      */
     @WithSpan
     public ForumPage<ForumPost> findPosts(Long postId, Long topicId, Long userId, Long editorId, String title,
@@ -77,7 +64,7 @@ public class ForumPostOrm {
         else if (editorId != null) { filter = " AND fp.editor.id = :val"; value = editorId; }
         else if (title != null) { filter = " AND fp.title = :val"; value = title; }
         String where = " WHERE " + ForumPage.visibilityClause("c", visibleRoles) + filter;
-        String order = " ORDER BY fp.creationDate DESC, fp.id DESC";
+        String order = listOrder(postId == null && topicId != null);
 
         TypedQuery<ForumPost> query = em.createQuery(
                 "SELECT fp FROM ForumPost fp LEFT JOIN FETCH fp.topic t LEFT JOIN FETCH t.category c LEFT JOIN FETCH fp.creator"
@@ -119,11 +106,11 @@ public class ForumPostOrm {
         else if (editorId != null) { filter = " AND fp.editor.id = :val"; value = editorId; }
         else if (title != null) { filter = " AND fp.title = :val"; value = title; }
         String where = " WHERE " + ForumPage.visibilityClause("c", visibleRoles) + filter;
-        String order = " ORDER BY fp.creationDate DESC, fp.id DESC";
+        String order = listOrder(topicId != null);
 
         TypedQuery<Object[]> query = em.createQuery(
                 "SELECT fp.id, fp.title, cr.userName, cr.photoUrl, fp.creationDate, fp.editDate, fp.likes, fp.dislikes, "
-                        + "fp.views, fp.answerCount, t.id, t.topic, c.id, c.category "
+                        + "fp.views, fp.answerCount, t.id, t.topic, c.id, c.category, fp.lastActivityAt, fp.pinned, fp.locked "
                         + "FROM ForumPost fp LEFT JOIN fp.topic t LEFT JOIN t.category c LEFT JOIN fp.creator cr"
                         + where + order,
                 Object[].class);
@@ -137,8 +124,28 @@ public class ForumPostOrm {
         }
         query.setFirstResult(ForumPage.firstResult(page, size));
         query.setMaxResults(ForumPage.pageSize(size));
-        List<PostSummary> rows = query.getResultList().stream().map(PostSummary::of).toList();
+        List<PostSummary> rows = withLastAnswers(query.getResultList().stream().map(PostSummary::of).toList());
         return new ForumPage<>(rows, count.getSingleResult());
+    }
+
+    /** Fills author and date of the newest answer of each listed post, with one query for the page. */
+    private List<PostSummary> withLastAnswers(List<PostSummary> rows) {
+        List<Long> ids = rows.stream().filter(r -> r.answerCount() != null && r.answerCount() > 0)
+                .map(PostSummary::id).toList();
+        if (ids.isEmpty()) return rows;
+        java.util.Map<Long, Object[]> latest = new HashMap<>();
+        for (Object[] row : em.createQuery(
+                "SELECT a.post.id, cr.userName, a.creationDate FROM ForumAnswer a LEFT JOIN a.creator cr "
+                        + "WHERE (a.post.id, a.creationDate) IN (SELECT a2.post.id, MAX(a2.creationDate) "
+                        + "FROM ForumAnswer a2 WHERE a2.post.id IN :ids GROUP BY a2.post.id) ORDER BY a.id DESC",
+                Object[].class).setParameter("ids", ids).getResultList()) {
+            latest.putIfAbsent((Long) row[0], row);
+        }
+        return rows.stream().map(r -> {
+            Object[] answer = latest.get(r.id());
+            return answer == null ? r
+                    : r.withLastAnswer(answer[1] != null ? (String) answer[1] : "deleted", (Long) answer[2]);
+        }).toList();
     }
 
     /** Whether the post exists and its category is visible to one of the given roles (one COUNT, no entity load). */
@@ -151,42 +158,6 @@ public class ForumPostOrm {
                 .setParameter("id", postId);
         ForumPage.bindVisibility(query, visibleRoles);
         return query.getSingleResult() > 0;
-    }
-
-    @WithSpan
-    public List<ForumPost> getPostsById(Long postId) {
-        TypedQuery<ForumPost> query = em.createQuery(
-                "SELECT fp FROM ForumPost fp LEFT JOIN FETCH fp.topic t LEFT JOIN FETCH t.category c WHERE fp.id = :val",
-                ForumPost.class);
-        query.setParameter("val", postId);
-        return query.getResultList();
-    }
-
-    @WithSpan
-    public List<ForumPost> getPostsByEditor(Long userId) {
-        TypedQuery<ForumPost> query = em.createQuery(
-                "SELECT fp FROM ForumPost fp LEFT JOIN FETCH fp.topic t LEFT JOIN FETCH t.category c WHERE fp.editor.id = :val",
-                ForumPost.class);
-        query.setParameter("val", userId);
-        return query.getResultList();
-    }
-
-    @WithSpan
-    public List<ForumPost> getPostsByTopic(Long topicId) {
-        TypedQuery<ForumPost> query = em.createQuery(
-                "SELECT fp FROM ForumPost fp LEFT JOIN FETCH fp.topic t LEFT JOIN FETCH t.category c WHERE fp.topic.id = :val",
-                ForumPost.class);
-        query.setParameter("val", topicId);
-        return query.getResultList();
-    }
-
-    @WithSpan
-    public List<ForumPost> getPostByTitel(String title) {
-        TypedQuery<ForumPost> query = em.createQuery(
-                "SELECT fp FROM ForumPost fp LEFT JOIN FETCH fp.topic t LEFT JOIN FETCH t.category c WHERE fp.title = :val",
-                ForumPost.class);
-        query.setParameter("val", title);
-        return query.getResultList();
     }
 
     @WithSpan
@@ -242,12 +213,21 @@ public class ForumPostOrm {
      */
     @WithSpan
     public Response addPost(ForumPost forumPost, Long topicId, Long userId) {
+        return addPost(forumPost, topicId, userId, false);
+    }
+
+    /**
+     * @param generated the post is written by the system for an event or a fee year: the
+     *                  category's post role does not apply (reading it still does)
+     */
+    @WithSpan
+    public Response addPost(ForumPost forumPost, Long topicId, Long userId, boolean generated) {
         // Decoding, resizing and saving embedded images, and sanitising, happen before the
         // transaction is opened: a database connection must not be held during CPU-heavy work.
         ForumImageStore.PreparedContent prepared = imageStore.prepareDetached(forumPost.getContent(), userId);
         boolean created = false;
         try {
-            Response response = addPostTransactional(forumPost, topicId, userId, prepared);
+            Response response = addPostTransactional(forumPost, topicId, userId, prepared, generated);
             created = response.getStatus() == 201;
             return response;
         } finally {
@@ -258,7 +238,7 @@ public class ForumPostOrm {
 
     @Transactional
     Response addPostTransactional(ForumPost forumPost, Long topicId, Long userId,
-            ForumImageStore.PreparedContent prepared) {
+            ForumImageStore.PreparedContent prepared, boolean generated) {
         if (topicId == null)
             return Response.status(400).entity("Es muss ein Tehma angegeben werden").build();
         if (userId == null)
@@ -299,12 +279,21 @@ public class ForumPostOrm {
         if (!model.Users.Roles.hasRequiredRole(user.getRole(), topic.getCategory().getVisibility())) {
             return Response.status(403).entity("Du hast keine Berechtigung, in dieser Kategorie einen Beitrag zu erstellen.").build();
         }
+        if (!generated && !model.Users.Roles.hasRequiredRole(user.getRole(), topic.getCategory().effectivePostRole())) {
+            return Response.status(403).entity("In dieser Kategorie dürfen nur " + topic.getCategory().effectivePostRole()
+                    + " und höher Beiträge erstellen.").build();
+        }
 
         // Sanitize user-submitted content before persisting
         forumPost.setTitle(title);
         forumPost.setContent(prepared.html());
 
         forumPost.setCreationDate(Time.currentTimeInMillis());
+        forumPost.setLastActivityAt(forumPost.getCreationDate());
+        // Moderation state is never taken from the client.
+        forumPost.setPinned(false);
+        forumPost.setLocked(false);
+        forumPost.setContentChangedAt(null);
 
         forumPost.setTopic(topic);
         forumPost.setCreator(user);
@@ -495,14 +484,11 @@ public class ForumPostOrm {
             ForumCounters.adjust(em, "ForumTopic", "postCount", post.getTopic().getId(), -1);
         }
 
-        // Decrement answer counts of all users who answered the post
-        forumAnswerOrm.deleteAllAnswersFromTopic(postId);
-
         // Flush stats updates to the DB before clearing the session!
         em.flush();
 
         // 2. Run manual native SQL delete queries to delete all linked resources
-        // C. Delete answers
+        // C. Delete answers (their votes go with them: ON DELETE CASCADE)
         em.createNativeQuery("DELETE FROM FORUM_ANSWERS WHERE post_id = :postId")
                 .setParameter("postId", postId).executeUpdate();
 
@@ -576,8 +562,9 @@ public class ForumPostOrm {
     }
 
     /**
-     * No checks, because this function does not have a public endpoint
-     * gets Called when a Topic is deleted so no need to update answer count
+     * Deletes every post of a topic with all dependent rows, without permission checks (topic and
+     * category deletion). Clears the persistence context, so callers must not use managed
+     * entities afterwards.
      */
     // Deleting a post clears the forum link of its event.
     @io.quarkus.cache.CacheInvalidateAll.List({
@@ -590,39 +577,17 @@ public class ForumPostOrm {
     @Transactional
     @WithSpan
     public String deleteAllPostsFromTopic(Long topicId) {
-        // Get all posts to clean up associated data
-        List<ForumPost> allPosts = getPostsByTopic(topicId);
-        for (ForumPost forumPost : allPosts) {
-            unlinkEvents(forumPost.getId());
-            forumAnswerOrm.deleteAllAnswersFromTopic(forumPost.getId());
-
-            // Delete votes and views
-            em.createQuery("DELETE FROM ForumPostVote v WHERE v.post.id = :postId").setParameter("postId", forumPost.getId()).executeUpdate();
-            em.createQuery("DELETE FROM ForumPostView v WHERE v.post.id = :postId").setParameter("postId", forumPost.getId()).executeUpdate();
-
-
-            ForumOrderOrm.deleteForPosts(em, List.of(forumPost.getId()));
-
-            // Delete polls
-            List<model.Forum.Polls.Polls> polls = em.createQuery("SELECT p FROM Polls p WHERE p.post.id = :postId", model.Forum.Polls.Polls.class)
-                    .setParameter("postId", forumPost.getId()).getResultList();
-            for (model.Forum.Polls.Polls poll : polls) {
-                em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id IN (SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id = :pollId)")
-                        .setParameter("pollId", poll.getId()).executeUpdate();
-                em.createNativeQuery("DELETE FROM FORUM_POLL_VOTES WHERE poll_id = :pollId").setParameter("pollId", poll.getId()).executeUpdate();
-                em.createQuery("DELETE FROM PollOptions o WHERE o.poll.id = :pollId").setParameter("pollId", poll.getId()).executeUpdate();
-                em.remove(poll);
+        // The same cascade as for a single post, so both paths delete and unlink the same rows.
+        List<Long> postIds = em.createQuery("SELECT fp.id FROM ForumPost fp WHERE fp.topic.id = :val", Long.class)
+                .setParameter("val", topicId)
+                .getResultList();
+        for (Long postId : postIds) {
+            ForumPost post = em.find(ForumPost.class, postId);
+            if (post != null) {
+                removePostCascade(post);
             }
         }
-        try {
-            em.createQuery("DELETE FROM ForumPost fp WHERE fp.topic.id = :val").setParameter("val", topicId)
-                    .executeUpdate();
-        } catch (Exception e) {
-            Telemetry.error("Deleting posts of topic failed", e, "forum.topic.id", topicId);
-            return "Fehler beim Löschen der Antworten";
-        }
-
-        return "Posts erfolgreich gelöscht:";
+        return postIds.size() + " Posts erfolgreich gelöscht";
     }
 
     /**
@@ -729,50 +694,70 @@ public class ForumPostOrm {
     }
 
     /**
+     * Outcome of {@link #recordPostView}: whether the post and user exist, and when the user had
+     * last read the post before this call (epoch ms; null on the first read).
+     */
+    public record ViewResult(boolean found, Long previousViewedAt) { }
+
+    /**
      * Marks the post as read by the user. The first read per user also counts one view on the
      * post and its topic, so reloads and refetches do not inflate the counters. A concurrent
      * duplicate fails on the unique (user_id, post_id) key and rolls back as a whole.
-     *
-     * @return false if the post or user does not exist
+     * A marker is renewed only when it is older than the post's last activity or content change,
+     * so the previous marker tells the reader which answers are new.
      */
     @Transactional
     @WithSpan
-    public boolean recordPostView(Long postId, Long userId) {
+    public ViewResult recordPostView(Long postId, Long userId) {
         Telemetry.attrs("forum.post.id", postId, "user.id", userId);
-        TypedQuery<Long> query = em.createQuery(
-            "SELECT COUNT(pv) FROM ForumPostView pv WHERE pv.user.id = :userId AND pv.post.id = :postId",
-            Long.class
-        );
-        query.setParameter("userId", userId);
-        query.setParameter("postId", postId);
+        return markRead(postId, userId, Time.currentTimeInMillis());
+    }
+
+    /** See {@link #recordPostView}; also used when the user answers the post. Needs a transaction. */
+    public ViewResult markRead(Long postId, Long userId, long now) {
+        List<Long> markers = em.createQuery(
+                "SELECT COALESCE(pv.viewedAt, 0) FROM ForumPostView pv WHERE pv.user.id = :userId AND pv.post.id = :postId",
+                Long.class)
+                .setParameter("userId", userId)
+                .setParameter("postId", postId)
+                .setMaxResults(1)
+                .getResultList();
         // Most calls are re-reads: an existing marker implies user and post exist (foreign keys).
-        if (query.getSingleResult() > 0) {
-            // Content shown with the post changed since (e.g. the fee list): renew the marker,
-            // without counting another view.
+        if (!markers.isEmpty()) {
             em.createQuery("UPDATE ForumPostView pv SET pv.viewedAt = :now WHERE pv.user.id = :userId "
-                    + "AND pv.post.id = :postId AND (pv.viewedAt IS NULL OR pv.viewedAt < "
-                    + "(SELECT p.contentChangedAt FROM ForumPost p WHERE p.id = :postId))")
-                    .setParameter("now", Time.currentTimeInMillis())
+                    + "AND pv.post.id = :postId AND (pv.viewedAt IS NULL "
+                    + "OR pv.viewedAt < (SELECT COALESCE(p.contentChangedAt, 0) FROM ForumPost p WHERE p.id = :postId) "
+                    + "OR pv.viewedAt < (SELECT COALESCE(p.lastActivityAt, 0) FROM ForumPost p WHERE p.id = :postId))")
+                    .setParameter("now", now)
                     .setParameter("userId", userId)
                     .setParameter("postId", postId)
                     .executeUpdate();
-            return true;
+            return new ViewResult(true, markers.get(0));
         }
         User user = em.find(User.class, userId);
         ForumPost post = em.find(ForumPost.class, postId);
-        if (user == null || post == null) return false;
+        if (user == null || post == null) return new ViewResult(false, null);
 
         ForumPostView view = new ForumPostView();
         view.setUser(user);
         view.setPost(post);
-        view.setViewedAt(Time.currentTimeInMillis());
+        view.setViewedAt(now);
         em.persist(view);
         em.flush();
         ForumCounters.adjust(em, "ForumPost", "views", postId, 1);
         if (post.getTopic() != null) {
             ForumCounters.adjust(em, "ForumTopic", "views", post.getTopic().getId(), 1);
         }
-        return true;
+        return new ViewResult(true, null);
+    }
+
+    /**
+     * JPQL condition: the read marker {@code view} is at least as new as the post's content change
+     * and its last activity (a new answer), so the reader has seen everything.
+     */
+    static String readCondition(String view, String post) {
+        return "(" + post + ".contentChangedAt IS NULL OR " + view + ".viewedAt >= " + post + ".contentChangedAt) "
+                + "AND (" + post + ".lastActivityAt IS NULL OR " + view + ".viewedAt >= " + post + ".lastActivityAt)";
     }
 
     @WithSpan
@@ -782,11 +767,243 @@ public class ForumPostOrm {
         }
         TypedQuery<Long> query = em.createQuery(
             "SELECT pv.post.id FROM ForumPostView pv WHERE pv.user.id = :userId AND pv.post.id IN :postIds "
-                + "AND (pv.post.contentChangedAt IS NULL OR pv.viewedAt >= pv.post.contentChangedAt)",
+                + "AND " + readCondition("pv", "pv.post"),
             Long.class
         );
         query.setParameter("userId", userId);
         query.setParameter("postIds", postIds);
         return new java.util.HashSet<>(query.getResultList());
+    }
+
+    // ── Moderation: pin, lock, move ─────────────────────────────────────────────────────────
+
+    /** Pins or unpins a post (moderators only; the caller checks the role). */
+    @Transactional
+    @WithSpan
+    public Response setPinned(Long postId, boolean pinned) {
+        ForumPost post = em.find(ForumPost.class, postId);
+        if (post == null) return Response.status(404).entity("Post nicht gefunden").build();
+        post.setPinned(pinned);
+        return Response.ok(moderationState(post)).build();
+    }
+
+    /** Locks or unlocks a post for new answers (moderators only; the caller checks the role). */
+    @Transactional
+    @WithSpan
+    public Response setLocked(Long postId, boolean locked) {
+        ForumPost post = em.find(ForumPost.class, postId);
+        if (post == null) return Response.status(404).entity("Post nicht gefunden").build();
+        post.setLocked(locked);
+        return Response.ok(moderationState(post)).build();
+    }
+
+    private static jakarta.json.JsonObject moderationState(ForumPost post) {
+        return jakarta.json.Json.createObjectBuilder()
+                .add("id", post.getId())
+                .add("pinned", post.isPinned())
+                .add("locked", post.isLocked())
+                .build();
+    }
+
+    /**
+     * Moves a post with its answers, polls and orders to another topic (moderators only; the
+     * caller checks the role). The topics' post counts follow. Posts of the Teamkasse and
+     * Mitgliedsbeiträge topics cannot be moved in or out: those topics are managed by the app.
+     */
+    @Transactional
+    @WithSpan
+    public Response movePost(Long postId, Long targetTopicId, String moverRole) {
+        ForumPost post = em.find(ForumPost.class, postId);
+        if (post == null) return Response.status(404).entity("Post nicht gefunden").build();
+        ForumTopic target = targetTopicId != null ? em.find(ForumTopic.class, targetTopicId) : null;
+        if (target == null) return Response.status(404).entity("Ziel-Thema nicht gefunden").build();
+        ForumTopic source = post.getTopic();
+        if (source != null && source.getId().equals(target.getId())) {
+            return Response.status(400).entity("Der Beitrag ist bereits in diesem Thema.").build();
+        }
+        if ((source != null && source.getSpecialType() != null) || target.getSpecialType() != null) {
+            return Response.status(400).entity("Beiträge der Teamkasse und der Mitgliedsbeiträge können nicht verschoben werden.").build();
+        }
+        if (target.getCategory() != null
+                && !model.Users.Roles.hasRequiredRole(moverRole, target.getCategory().getVisibility())) {
+            return Response.status(404).entity("Ziel-Thema nicht gefunden").build();
+        }
+        if (em.createQuery("SELECT COUNT(p) FROM ForumPost p WHERE p.topic.id = :topic AND p.title = :title", Long.class)
+                .setParameter("topic", target.getId()).setParameter("title", post.getTitle()).getSingleResult() > 0) {
+            return Response.status(409).entity("Im Ziel-Thema gibt es schon einen Beitrag mit diesem Titel.").build();
+        }
+        post.setTopic(target);
+        if (source != null) ForumCounters.adjust(em, "ForumTopic", "postCount", source.getId(), -1);
+        ForumCounters.adjust(em, "ForumTopic", "postCount", target.getId(), 1);
+        return Response.ok(jakarta.json.Json.createObjectBuilder()
+                .add("id", post.getId()).add("topicId", target.getId()).build()).build();
+    }
+
+    /** Whether the post takes no new answers from non-moderators. False for unknown posts. */
+    public boolean isLocked(Long postId) {
+        if (postId == null) return false;
+        List<Boolean> rows = em.createQuery("SELECT p.locked FROM ForumPost p WHERE p.id = :id", Boolean.class)
+                .setParameter("id", postId).getResultList();
+        return !rows.isEmpty() && Boolean.TRUE.equals(rows.get(0));
+    }
+
+    // ── Search ──────────────────────────────────────────────────────────────────────────────
+
+    /** Longest accepted search text. */
+    public static final int SEARCH_MAX_LENGTH = 100;
+    /** Shortest search word; shorter words are ignored. */
+    public static final int SEARCH_MIN_TERM = 2;
+    /** At most this many posts and answers are matched per search, newest first. */
+    static final int SEARCH_MAX_MATCHES = 500;
+    private static final int SNIPPET_RADIUS = 80;
+
+    /**
+     * One search result: a post that matches in its title or text, or in one of its answers.
+     * {@code answerId} is the newest matching answer when the post itself does not match.
+     */
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record SearchHit(Long postId, String title, String creator, Long creationDate, Long topicId,
+            String topicName, Long categoryId, String categoryName, boolean postMatches, Long answerId,
+            String answerCreator, long matchingAnswers, Long matchedAt, String snippet) { }
+
+    /** The words of a search: at most 5, each at least {@link #SEARCH_MIN_TERM} characters, lower case. */
+    public static List<String> searchTerms(String query) {
+        if (query == null) return List.of();
+        String trimmed = query.trim();
+        if (trimmed.length() > SEARCH_MAX_LENGTH) trimmed = trimmed.substring(0, SEARCH_MAX_LENGTH);
+        return java.util.Arrays.stream(trimmed.toLowerCase(java.util.Locale.ROOT).split("\\s+"))
+                .filter(t -> t.length() >= SEARCH_MIN_TERM)
+                .distinct()
+                .limit(5)
+                .toList();
+    }
+
+    private static String likePattern(String term) {
+        // '!' as escape character: a backslash would itself be an escape in MariaDB string literals.
+        return "%" + term.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+    }
+
+    private static String termsClause(String column, int count) {
+        StringBuilder clause = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            clause.append(" AND LOWER(").append(column).append(") LIKE :t").append(i).append(" ESCAPE '!'");
+        }
+        return clause.toString();
+    }
+
+    private static void bindTerms(jakarta.persistence.Query query, List<String> terms) {
+        for (int i = 0; i < terms.size(); i++) query.setParameter("t" + i, likePattern(terms.get(i)));
+    }
+
+    /**
+     * Full-text search over post titles, post texts and answers the reader may see. Every word
+     * must occur (in any order) in the same post or answer. Results are grouped per post and
+     * sorted by the newest match.
+     */
+    @WithSpan
+    public ForumPage<SearchHit> search(String query, List<String> visibleRoles, Integer page, Integer size) {
+        List<String> terms = searchTerms(query);
+        if (terms.isEmpty()) return new ForumPage<>(List.of(), 0);
+        String visible = ForumPage.visibilityClause("c", visibleRoles);
+
+        jakarta.persistence.TypedQuery<Object[]> postQuery = em.createQuery(
+                "SELECT fp.id, fp.creationDate FROM ForumPost fp LEFT JOIN fp.topic t LEFT JOIN t.category c WHERE "
+                        + visible + termsClause("fp.searchText", terms.size())
+                        + " ORDER BY fp.creationDate DESC", Object[].class);
+        ForumPage.bindVisibility(postQuery, visibleRoles);
+        bindTerms(postQuery, terms);
+        List<Object[]> postRows = postQuery.setMaxResults(SEARCH_MAX_MATCHES).getResultList();
+
+        jakarta.persistence.TypedQuery<Object[]> answerQuery = em.createQuery(
+                "SELECT p.id, a.id, a.creationDate FROM ForumAnswer a JOIN a.post p LEFT JOIN p.topic t "
+                        + "LEFT JOIN t.category c WHERE " + visible + termsClause("a.searchText", terms.size())
+                        + " ORDER BY a.creationDate DESC, a.id DESC", Object[].class);
+        ForumPage.bindVisibility(answerQuery, visibleRoles);
+        bindTerms(answerQuery, terms);
+        List<Object[]> answerRows = answerQuery.setMaxResults(SEARCH_MAX_MATCHES).getResultList();
+
+        // Group per post: whether the post matches, its newest matching answer and the newest match date.
+        record Match(boolean post, Long answerId, long answers, long at) { }
+        java.util.Map<Long, Match> matches = new java.util.LinkedHashMap<>();
+        for (Object[] row : postRows) {
+            Long at = (Long) row[1];
+            matches.put((Long) row[0], new Match(true, null, 0, at != null ? at : 0));
+        }
+        for (Object[] row : answerRows) {
+            Long postId = (Long) row[0];
+            long at = row[2] != null ? (Long) row[2] : 0;
+            Match current = matches.get(postId);
+            if (current == null) {
+                matches.put(postId, new Match(false, (Long) row[1], 1, at));
+            } else {
+                matches.put(postId, new Match(current.post(), current.answerId() != null ? current.answerId() : (Long) row[1],
+                        current.answers() + 1, Math.max(current.at(), at)));
+            }
+        }
+        List<Long> ordered = matches.entrySet().stream()
+                .sorted((a, b) -> Long.compare(b.getValue().at(), a.getValue().at()))
+                .map(java.util.Map.Entry::getKey).toList();
+        int from = Math.min(ordered.size(), ForumPage.firstResult(page, size));
+        int to = Math.min(ordered.size(), from + ForumPage.pageSize(size));
+        List<Long> pageIds = ordered.subList(from, to);
+        if (pageIds.isEmpty()) return new ForumPage<>(List.of(), ordered.size());
+
+        java.util.Map<Long, Object[]> posts = new HashMap<>();
+        for (Object[] row : em.createQuery(
+                "SELECT fp.id, fp.title, cr.userName, fp.creationDate, t.id, t.topic, c.id, c.category, fp.searchText "
+                        + "FROM ForumPost fp LEFT JOIN fp.creator cr LEFT JOIN fp.topic t LEFT JOIN t.category c "
+                        + "WHERE fp.id IN :ids", Object[].class)
+                .setParameter("ids", pageIds).getResultList()) {
+            posts.put((Long) row[0], row);
+        }
+        List<Long> answerIds = pageIds.stream().map(id -> matches.get(id).answerId())
+                .filter(java.util.Objects::nonNull).toList();
+        java.util.Map<Long, Object[]> answers = new HashMap<>();
+        if (!answerIds.isEmpty()) {
+            for (Object[] row : em.createQuery(
+                    "SELECT a.id, cr.userName, a.searchText FROM ForumAnswer a LEFT JOIN a.creator cr WHERE a.id IN :ids",
+                    Object[].class).setParameter("ids", answerIds).getResultList()) {
+                answers.put((Long) row[0], row);
+            }
+        }
+
+        List<SearchHit> hits = new java.util.ArrayList<>();
+        for (Long postId : pageIds) {
+            Object[] post = posts.get(postId);
+            if (post == null) continue;
+            Match match = matches.get(postId);
+            Object[] answer = match.answerId() != null ? answers.get(match.answerId()) : null;
+            String text = match.post() || answer == null ? (String) post[8] : (String) answer[2];
+            hits.add(new SearchHit(postId, (String) post[1], post[2] != null ? (String) post[2] : "deleted",
+                    (Long) post[3], (Long) post[4], (String) post[5], (Long) post[6], (String) post[7],
+                    match.post(), match.answerId(),
+                    answer == null ? null : answer[1] != null ? (String) answer[1] : "deleted",
+                    match.answers(), match.at(), snippet(text, terms)));
+        }
+        return new ForumPage<>(hits, ordered.size());
+    }
+
+    /** A short excerpt of {@code text} around the first search word, with ellipses where cut. */
+    static String snippet(String text, List<String> terms) {
+        if (text == null || text.isEmpty()) return "";
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        int at = -1;
+        for (String term : terms) {
+            int index = lower.indexOf(term);
+            if (index >= 0 && (at < 0 || index < at)) at = index;
+        }
+        if (at < 0) at = 0;
+        int start = Math.max(0, at - SNIPPET_RADIUS);
+        int end = Math.min(text.length(), at + SNIPPET_RADIUS * 2);
+        // Do not cut inside a word.
+        if (start > 0) {
+            int space = text.indexOf(' ', start);
+            if (space >= 0 && space < at) start = space + 1;
+        }
+        if (end < text.length()) {
+            int space = text.lastIndexOf(' ', end);
+            if (space > at) end = space;
+        }
+        return (start > 0 ? "… " : "") + text.substring(start, end).trim() + (end < text.length() ? " …" : "");
     }
 }

@@ -108,6 +108,9 @@ public class ForumCategoryOrm {
         else{
             category.setVisibility("Besucher");
         }
+        String postRoleError = normalisePostRole(category, category.getPostRole(), user);
+        if (postRoleError != null) return Response.status(postRoleError.startsWith("403:") ? 403 : 400)
+                .entity(postRoleError.substring(4)).build();
 
         category.setCreationDate(Time.currentTimeInMillis());
 
@@ -179,6 +182,13 @@ public class ForumCategoryOrm {
             }
         }
 
+        // Null leaves the post role as it is; an empty value removes it.
+        if (forumCategory.getPostRole() != null) {
+            String postRoleError = normalisePostRole(forumCategoryAusDB, forumCategory.getPostRole(), user);
+            if (postRoleError != null) return Response.status(postRoleError.startsWith("403:") ? 403 : 400)
+                    .entity(postRoleError.substring(4)).build();
+        }
+
         if (forumCategory.getCategory() != null) {
             String newName = tools.HtmlSanitizer.plainText(forumCategory.getCategory());
             if (!validName(newName)) return Response.status(400).entity(NAME_LENGTH_MESSAGE).build();
@@ -226,8 +236,9 @@ public class ForumCategoryOrm {
         }
 
         try {
+            // Clears the persistence context: the category is deleted by id, not through the entity.
             forumTopicOrm.deleteAllTopicsFromCategory(categoryId);
-            em.remove(forumCategoryAusDB);
+            em.createQuery("DELETE FROM ForumCategory c WHERE c.id = :id").setParameter("id", categoryId).executeUpdate();
             em.flush();
             List<ForumCategory> remaining = em.createQuery(
                     "SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator ORDER BY c.position ASC, c.id ASC", ForumCategory.class)
@@ -249,5 +260,27 @@ public class ForumCategoryOrm {
     })
     @WithSpan
     public void invalidateCategoryCaches(){
+    }
+
+    /**
+     * Checks and stores who may create topics and posts in a category. Blank means everyone who can
+     * read it. A role at or below the visibility adds nothing and is stored as none. Users cannot
+     * set a role above their own, which would lock them out of their own category.
+     *
+     * @return null when stored, else "400:" or "403:" followed by the message for the client
+     */
+    static String normalisePostRole(ForumCategory category, String postRole, User user) {
+        if (postRole == null || postRole.isBlank()) {
+            category.setPostRole(null);
+            return null;
+        }
+        if (!Roles.getRoles().contains(postRole)) return "400:Die angegebene Nutzergruppe existiert nicht";
+        if (!Roles.hasRequiredRole(user.getRole(), postRole)) {
+            return "403:Die angegebene Nutzergruppe hat mehr Rechte als deine eigene";
+        }
+        String visibility = category.getVisibility() == null || category.getVisibility().isBlank()
+                ? Roles.VSISITOR : category.getVisibility();
+        category.setPostRole(Roles.hasRequiredRole(visibility, postRole) ? null : postRole);
+        return null;
     }
 }

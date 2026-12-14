@@ -2,7 +2,6 @@ package orm.Forum;
 
 import java.util.List;
 import java.util.HashMap;
-import java.util.Map.Entry;
 
 //
 import jakarta.enterprise.context.ApplicationScoped;
@@ -41,14 +40,6 @@ public class ForumTopicOrm {
 
 
 
-    //Basic GET methods
-    @WithSpan
-    public List<ForumTopic>getAllTopics()
-    {
-        TypedQuery<ForumTopic> query = em.createQuery("SELECT ft FROM ForumTopic ft LEFT JOIN FETCH ft.category", ForumTopic.class);
-        return query.getResultList();
-    }
-
     /**
      * Paged topic list for one reader. Only one filter is applied, in the order id, name, user,
      * category. Topics are listed in creation order.
@@ -80,38 +71,6 @@ public class ForumTopicOrm {
         return new ForumPage<>(query.getResultList(), count.getSingleResult());
     }
 
-    @WithSpan
-    public List<ForumTopic>getTopicById(Long topicId)
-    {
-        TypedQuery<ForumTopic> query = em.createQuery("SELECT ft FROM ForumTopic ft LEFT JOIN FETCH ft.category WHERE ft.id =: val", ForumTopic.class);
-        query.setParameter("val", topicId);
-        return query.getResultList();
-    }
-
-    @WithSpan
-    public List<ForumTopic>getTopicsByUser(Long userId)
-    {
-        TypedQuery<ForumTopic> query = em.createQuery("SELECT ft FROM ForumTopic ft LEFT JOIN FETCH ft.category WHERE ft.creator.id = :val", ForumTopic.class);
-        query.setParameter("val", userId);
-        return query.getResultList();
-    }
-
-    @WithSpan
-    public List<ForumTopic>getTopicsByCategory(Long categoryId)
-    {
-        TypedQuery<ForumTopic> query = em.createQuery("SELECT ft FROM ForumTopic ft LEFT JOIN FETCH ft.category WHERE ft.category.id = :val", ForumTopic.class);
-        query.setParameter("val", categoryId);
-        return query.getResultList();
-    }
-
-    @WithSpan
-    public List<ForumTopic>getTopicsByTopic(String topic)
-    {
-        TypedQuery<ForumTopic> query = em.createQuery("SELECT ft FROM ForumTopic ft WHERE topic =: val", ForumTopic.class);
-        query.setParameter("val", topic);
-        return query.getResultList();
-    }
-
     /** Topic names are unique per category; {@code excludeId} skips the topic being renamed. */
     private boolean topicNameTaken(String topic, Long categoryId, Long excludeId) {
         TypedQuery<Long> query = em.createQuery(
@@ -133,29 +92,32 @@ public class ForumTopicOrm {
         if (ids.isEmpty()) return;
 
         java.util.Map<Long, ForumTopic.LatestPost> latest = new HashMap<>();
-        // Newest date per topic first (a loose scan of IDX_FORUM_POSTS_TOPIC_CREATED), then only the
-        // matching posts. A correlated MAX per post row re-ran the subquery for every post (~10x slower).
+        // The most recently active post per topic (new post or answer): newest activity per topic
+        // first, then only the matching posts. A correlated MAX per post row re-ran the subquery for
+        // every post (~10x slower).
         List<Object[]> rows = em.createQuery(
-                "SELECT p.topic.id, p.id, p.title, c.userName, p.creationDate FROM ForumPost p LEFT JOIN p.creator c "
-                        + "WHERE (p.topic.id, p.creationDate) IN "
-                        + "(SELECT p2.topic.id, MAX(p2.creationDate) FROM ForumPost p2 WHERE p2.topic.id IN :ids "
-                        + "GROUP BY p2.topic.id) "
+                "SELECT p.topic.id, p.id, p.title, c.userName, p.creationDate, COALESCE(p.lastActivityAt, p.creationDate) "
+                        + "FROM ForumPost p LEFT JOIN p.creator c "
+                        + "WHERE (p.topic.id, COALESCE(p.lastActivityAt, p.creationDate)) IN "
+                        + "(SELECT p2.topic.id, MAX(COALESCE(p2.lastActivityAt, p2.creationDate)) FROM ForumPost p2 "
+                        + "WHERE p2.topic.id IN :ids GROUP BY p2.topic.id) "
                         + "ORDER BY p.id DESC", Object[].class)
                 .setParameter("ids", ids)
                 .getResultList();
         for (Object[] row : rows) {
             latest.putIfAbsent((Long) row[0], new ForumTopic.LatestPost((Long) row[1], (String) row[2],
-                    row[3] != null ? (String) row[3] : "deleted", (Long) row[4]));
+                    row[3] != null ? (String) row[3] : "deleted", (Long) row[4], (Long) row[5]));
         }
 
         java.util.Map<Long, Long> unread = new HashMap<>();
         java.util.Map<Long, Long> topicViews = new HashMap<>();
         if (userId != null) {
-            // A read marker older than the post's content change (e.g. the fee list) is stale.
+            // A read marker older than the post's content change (e.g. the fee list) or its last
+            // activity (a new answer) is stale.
             List<Object[]> counts = em.createQuery(
                     "SELECT p.topic.id, COUNT(p) FROM ForumPost p WHERE p.topic.id IN :ids AND NOT EXISTS "
-                            + "(SELECT v FROM ForumPostView v WHERE v.post = p AND v.user.id = :userId "
-                            + "AND (p.contentChangedAt IS NULL OR v.viewedAt >= p.contentChangedAt)) "
+                            + "(SELECT v FROM ForumPostView v WHERE v.post = p AND v.user.id = :userId AND "
+                            + ForumPostOrm.readCondition("v", "p") + ") "
                             + "GROUP BY p.topic.id", Object[].class)
                     .setParameter("ids", ids)
                     .setParameter("userId", userId)
@@ -249,6 +211,10 @@ public class ForumTopicOrm {
 
         if (!model.Users.Roles.hasRequiredRole(u.getRole(), forumCategory.getVisibility())) {
             return Response.status(403).entity("Du hast keine Berechtigung, in dieser Kategorie ein Thema zu erstellen.").build();
+        }
+        if (!model.Users.Roles.hasRequiredRole(u.getRole(), forumCategory.effectivePostRole())) {
+            return Response.status(403).entity("In dieser Kategorie dürfen nur " + forumCategory.effectivePostRole()
+                    + " und höher Themen erstellen.").build();
         }
 
         // The Teamkasse and the Mitgliedsbeiträge topic: Vorstand/Admin only, and only one of each
@@ -354,9 +320,10 @@ public class ForumTopicOrm {
 
         try {
             Long categoryId = forumTopicAusDB.getCategory() != null ? forumTopicAusDB.getCategory().getId() : null;
+            // Clears the persistence context: the topic is deleted by id, not through the entity.
             forumPostOrm.deleteAllPostsFromTopic(topicId);
             em.createQuery("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topicId).executeUpdate();
-            em.remove(forumTopicAusDB);
+            em.createQuery("DELETE FROM ForumTopic t WHERE t.id = :id").setParameter("id", topicId).executeUpdate();
             ForumCounters.adjust(em, "ForumCategory", "topicCount", categoryId, -1);
         } catch (Exception e) {
             Telemetry.error("Deleting topic failed", e, "forum.topic.id", forumTopic.getId(), "user.id", userId);
@@ -366,37 +333,19 @@ public class ForumTopicOrm {
         return Response.status(200).entity("Thema erfolgreich gelöscht").build();
     }
     /**
-     * No checks, because this function does not have a public endpoint
-     * gets Called when a Topic is deleted so no need to update answer count
+     * Deletes every topic of a category with its posts, without permission checks (category
+     * deletion). Clears the persistence context, so callers must not use managed entities afterwards.
      */
     @Transactional
     @WithSpan
     public String deleteAllTopicsFromCategory(Long categoryId){
-        //Get all answers that will be affected to Update the affected user.
-        List<ForumTopic> allTopics = getTopicsByCategory(categoryId);
-        HashMap<User, Long> map = new HashMap<User,Long>();
-        //Loop all answers to count the number of deleted answers per user.
-        for (ForumTopic forumTopic : allTopics) {
-           User u = forumTopic.getCreatorObj();
-           if(map.containsKey(u))
-           {
-                map.put(u, map.get(u) + 1);
-           }
-           else{
-               map.put(u, 1L);
-           }
-           forumPostOrm.deleteAllPostsFromTopic(forumTopic.getId());
-           em.createQuery("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", forumTopic.getId()).executeUpdate();
+        List<Long> topicIds = em.createQuery("SELECT ft.id FROM ForumTopic ft WHERE ft.category.id = :val", Long.class)
+                .setParameter("val", categoryId).getResultList();
+        for (Long topicId : topicIds) {
+            forumPostOrm.deleteAllPostsFromTopic(topicId);
+            em.createQuery("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topicId).executeUpdate();
         }
-        try {
-            em.createQuery("DELETE FROM ForumTopic ft WHERE ft.category.id = :val").setParameter("val", categoryId).executeUpdate();
-        } catch (Exception e) {
-            Telemetry.error("Deleting topics of category failed", e, "forum.category.id", categoryId);
-            return "Fehler beim Löschen der Antworten";
-        }
-
-        return "Topics erfolgreich gelöscht:";
+        em.createQuery("DELETE FROM ForumTopic ft WHERE ft.category.id = :val").setParameter("val", categoryId).executeUpdate();
+        return topicIds.size() + " Themen erfolgreich gelöscht";
     }
-
-
 }
