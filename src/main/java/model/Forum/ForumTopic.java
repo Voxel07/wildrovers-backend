@@ -92,9 +92,12 @@ public class ForumTopic {
     @OneToMany(mappedBy = "topic",cascade = {CascadeType.ALL},fetch = FetchType.LAZY)
     private List<ForumPost> posts = new ArrayList<>();
 
-    /** Summary of the newest post, filled for topic lists so the UI needs no extra request per topic. */
+    /**
+     * Summary of the most recently active post (newest post or newest answer), filled for topic
+     * lists so the UI needs no extra request per topic.
+     */
     @io.quarkus.runtime.annotations.RegisterForReflection
-    public record LatestPost(Long id, String title, String creator, Long creationDate) { }
+    public record LatestPost(Long id, String title, String creator, Long creationDate, Long lastActivityAt) { }
 
     @jakarta.persistence.Transient
     private LatestPost latestPost;
@@ -185,6 +188,11 @@ public class ForumTopic {
 
     public String getCategoryName() {
         return category != null ? category.getCategory() : null;
+    }
+
+    /** Minimum role that may create posts in this topic's category (see ForumCategory#effectivePostRole). */
+    public String getPostRole() {
+        return category != null && org.hibernate.Hibernate.isInitialized(category) ? category.effectivePostRole() : null;
     }
     @JsonIgnore
     @JsonbTransient

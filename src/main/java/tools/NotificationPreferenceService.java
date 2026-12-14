@@ -15,7 +15,7 @@ import java.util.Map;
 
 @ApplicationScoped
 public class NotificationPreferenceService {
-    public static final List<String> RESOURCE_TYPES = List.of("EVENT", "FORUM", "GALLERY", "SIGNUP");
+    public static final List<String> RESOURCE_TYPES = List.of("EVENT", "FORUM", "FORUM_REPLY", "GALLERY", "SIGNUP");
     @Inject EntityManager em;
     @Inject WebhookCrypto crypto;
     @Inject WebhookSender webhookSender;

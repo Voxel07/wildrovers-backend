@@ -50,10 +50,41 @@ public class NotificationService {
     @Transactional
     public void record(String resourceType, String action, Long entityId, String title, String targetUrl,
             Long eventStartAt, boolean requiresResponse, Long actorUserId, String requiredRole) {
+        // Every change of the same thing is news of its own (e.g. UPDATED, TREASURY_UPDATED).
+        String key = resourceType + ":" + action + ":" + entityId
+                + (action.endsWith("UPDATED") ? ":" + System.currentTimeMillis() : "");
+        store(key, resourceType, action, entityId, title, targetUrl, eventStartAt, requiresResponse, actorUserId,
+                requiredRole, null);
+    }
+
+    /**
+     * Records an item for one account only ({@code FORUM_REPLY}: an answer to its post, a mention).
+     * It is delivered like other news, on the channels that account chose for the resource type,
+     * and only while its role may see {@code requiredRole}. {@code key} must identify the cause
+     * (e.g. the answer) so that the same cause never notifies the same account twice.
+     */
+    @Transactional
+    public void recordForUser(Long targetUserId, String key, String resourceType, String action, Long entityId,
+            String title, String targetUrl, Long actorUserId, String requiredRole) {
+        if (targetUserId == null || targetUserId.equals(actorUserId))
+            return;
+        store(resourceType + ":" + action + ":" + key + ":" + targetUserId, resourceType, action, entityId, title,
+                targetUrl, null, false, actorUserId, requiredRole, targetUserId);
+    }
+
+    /** Whether an item of this resource type and entity occurred at or after {@code since} (epoch ms). */
+    public boolean recordedSince(String resourceType, Long entityId, long since) {
+        return em.createQuery("SELECT COUNT(i) FROM NotificationItem i WHERE i.resourceType = :type "
+                + "AND i.entityId = :entityId AND i.occurredAt >= :since AND i.targetUserId IS NULL", Long.class)
+                .setParameter("type", resourceType).setParameter("entityId", entityId).setParameter("since", since)
+                .getSingleResult() > 0;
+    }
+
+    private void store(String key, String resourceType, String action, Long entityId, String title,
+            String targetUrl, Long eventStartAt, boolean requiresResponse, Long actorUserId, String requiredRole,
+            Long targetUserId) {
         String audience = requiredRole == null || requiredRole.isBlank() ? Roles.VSISITOR : requiredRole;
         long now = System.currentTimeMillis();
-        // Every change of the same thing is news of its own (e.g. UPDATED, TREASURY_UPDATED).
-        String key = resourceType + ":" + action + ":" + entityId + (action.endsWith("UPDATED") ? ":" + now : "");
         Long existing = em
                 .createQuery("SELECT COUNT(i) FROM NotificationItem i WHERE i.idempotencyKey = :key", Long.class)
                 .setParameter("key", key).getSingleResult();
@@ -72,10 +103,12 @@ public class NotificationService {
         item.setRequiresResponse(requiresResponse);
         item.setRequiredRole(audience);
         item.setActorUserId(actorUserId);
+        item.setTargetUserId(targetUserId);
         item.setEmailFanoutAt(nextDigestAt(now));
         em.persist(item);
 
-        for (NotificationPreference preference : subscribers(resourceType, audience, "p.webhookEnabled = true")) {
+        for (NotificationPreference preference : subscribers(resourceType, audience, "p.webhookEnabled = true",
+                targetUserId)) {
             if (actorUserId != null && actorUserId.equals(preference.getUser().getId()))
                 continue;
             NotificationReceipt receipt = new NotificationReceipt();
@@ -120,7 +153,7 @@ public class NotificationService {
             }
             int recipients = 0;
             for (NotificationPreference preference : subscribers(item.getResourceType(), item.getRequiredRole(),
-                    "p.emailEnabled = true")) {
+                    "p.emailEnabled = true", item.getTargetUserId())) {
                 Long userId = preference.getUser().getId();
                 if (userId.equals(item.getActorUserId()))
                     continue;
@@ -182,15 +215,19 @@ public class NotificationService {
                 .setParameter("eventId", eventId).setParameter("userId", userId).getSingleResult() > 0;
     }
 
-    private List<NotificationPreference> subscribers(String resourceType, String audience, String channelCondition) {
-        return em.createQuery(
+    private List<NotificationPreference> subscribers(String resourceType, String audience, String channelCondition,
+            Long targetUserId) {
+        var query = em.createQuery(
                 "SELECT p FROM NotificationPreference p JOIN FETCH p.user u "
                         + "WHERE p.resourceType = :type AND " + channelCondition + " "
+                        + (targetUserId != null ? "AND u.id = :target " : "")
                         + "AND u.role IN :roles AND u.isActive = true AND (u.isBlocked IS NULL OR u.isBlocked = false)",
                 NotificationPreference.class)
                 .setParameter("type", resourceType)
-                .setParameter("roles", rolesAtLeast(audience))
-                .getResultList();
+                .setParameter("roles", rolesAtLeast(audience));
+        if (targetUserId != null)
+            query.setParameter("target", targetUserId);
+        return query.getResultList();
     }
 
     @Transactional
@@ -219,7 +256,7 @@ public class NotificationService {
     @Transactional
     public int acknowledgeDigest(Long userId) {
         return em.createQuery(
-                "UPDATE NotificationReceipt r SET r.acknowledgedAt = :now WHERE r.user.id = :userId AND r.item.resourceType IN ('FORUM','GALLERY','SIGNUP') AND r.acknowledgedAt IS NULL")
+                "UPDATE NotificationReceipt r SET r.acknowledgedAt = :now WHERE r.user.id = :userId AND r.item.resourceType IN ('FORUM','FORUM_REPLY','GALLERY','SIGNUP') AND r.acknowledgedAt IS NULL")
                 .setParameter("now", System.currentTimeMillis()).setParameter("userId", userId).executeUpdate();
     }
 
@@ -250,7 +287,7 @@ public class NotificationService {
     }
 
     /**
-     * News (forum, gallery, sign-ups) is delivered exactly once per channel: a receipt that was
+     * News (forum, replies and mentions, gallery, sign-ups) is delivered exactly once per channel: a receipt that was
      * already sent never appears in a later digest, whether or not the user acknowledged it.
      */
     @Transactional
@@ -259,7 +296,7 @@ public class NotificationService {
         String lastField = "EMAIL".equals(channel) ? "r.emailLastSentAt" : "r.webhookLastSentAt";
         String nextField = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
         String requested = "EMAIL".equals(channel) ? "r.emailRequested" : "r.webhookRequested";
-        String unsent = "r.item.resourceType IN ('FORUM','GALLERY','SIGNUP') AND r.acknowledgedAt IS NULL AND "
+        String unsent = "r.item.resourceType IN ('FORUM','FORUM_REPLY','GALLERY','SIGNUP') AND r.acknowledgedAt IS NULL AND "
                 + requested + " = true AND " + lastField + " IS NULL AND (" + nextField + " IS NULL OR "
                 + nextField + " <= :now)";
         List<Long> userIds = em.createQuery("SELECT DISTINCT r.user.id FROM NotificationReceipt r WHERE " + unsent,

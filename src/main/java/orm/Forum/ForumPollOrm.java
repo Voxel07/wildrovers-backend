@@ -84,6 +84,15 @@ public class ForumPollOrm {
             if (option.getOptionEndDate() != null && option.getOptionEndDate().isBefore(option.getOptionDate())) {
                 return "Das Enddatum einer Option darf nicht vor dem Startdatum liegen.";
             }
+            // A blank link is no link; others must be http(s) addresses, as for the poll itself.
+            String link = option.getLink() == null ? null : option.getLink().trim();
+            if (link == null || link.isEmpty()) {
+                option.setLink(null);
+            } else {
+                String linkError = linkError(link);
+                if (linkError != null) return linkError;
+                option.setLink(link);
+            }
         }
         return null;
     }
@@ -446,12 +455,13 @@ public class ForumPollOrm {
         if (updatedPoll.getOptions() != null) {
             for (PollOptions incoming : updatedPoll.getOptions()) {
                 if (incoming.getId() != null) {
-                    // Existing option — update text and dates, preserve votes and the event link
+                    // Existing option — update text, dates and link, preserve votes and the event link
                     PollOptions existing = em.find(PollOptions.class, incoming.getId());
                     if (existing != null && existing.getPoll().getId().equals(pollId)) {
                         existing.setOptionText(incoming.getOptionText());
                         existing.setOptionDate(incoming.getOptionDate());
                         existing.setOptionEndDate(incoming.getOptionEndDate());
+                        existing.setLink(incoming.getLink());
                         em.merge(existing);
                         keptOptionIds.add(incoming.getId());
                     }

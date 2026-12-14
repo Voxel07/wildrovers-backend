@@ -93,8 +93,10 @@ class ForumResourceTest {
     @Test @TestSecurity(user="forumOther",roles={"Mitglied"})
     void viewIsCountedOncePerUserAndNotOnGet() {
         given().queryParam("post",410).get("/forum/post").then().statusCode(200).body("[0].views", anyOf(nullValue(), is(0)));
-        given().queryParam("post",410).post("/forum/post/view").then().statusCode(204);
-        given().queryParam("post",410).post("/forum/post/view").then().statusCode(204);
+        given().queryParam("post",410).post("/forum/post/view").then().statusCode(200)
+                .body("previousViewedAt", nullValue());
+        given().queryParam("post",410).post("/forum/post/view").then().statusCode(200)
+                .body("previousViewedAt", notNullValue());
         given().queryParam("post",410).get("/forum/post").then().statusCode(200)
                 .body("[0].views", is(1)).body("[0].viewed", is(true));
     }

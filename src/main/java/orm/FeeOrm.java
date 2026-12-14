@@ -111,7 +111,7 @@ public class FeeOrm {
         ForumPost post = new ForumPost();
         post.setTitle("Mitgliedsbeitrag " + year);
         post.setContent(postContent(year, amount, text));
-        Response created = forumPostOrm.addPost(post, topic.getId(), creator.getId());
+        Response created = forumPostOrm.addPost(post, topic.getId(), creator.getId(), true);
         if (created.getStatus() != 201 || !(created.getEntity() instanceof Long postId)) {
             throw error(created.getStatus() == 201 ? 500 : created.getStatus(), String.valueOf(created.getEntity()));
         }

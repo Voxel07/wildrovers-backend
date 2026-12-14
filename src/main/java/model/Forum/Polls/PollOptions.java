@@ -50,6 +50,10 @@ public class PollOptions {
     @Column(name = "event_id")
     private Long eventId;
 
+    /** Optional http(s) link with more information about this option (e.g. a shop page). */
+    @Column(name = "link", length = Polls.LINK_MAX_LENGTH)
+    private String link;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "poll_id")
     @JsonbTransient
@@ -86,6 +90,9 @@ public class PollOptions {
 
     public Long getEventId() { return eventId; }
     public void setEventId(Long eventId) { this.eventId = eventId; }
+
+    public String getLink() { return link; }
+    public void setLink(String link) { this.link = link; }
 
     public Polls getPoll() { return poll; }
     public void setPoll(Polls poll) { this.poll = poll; }

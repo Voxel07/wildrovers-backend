@@ -53,6 +53,23 @@ class HtmlSanitizerTest {
     }
 
     @Test
+    void titlesAreStoredAsPlainText() {
+        // Entities are decoded: the frontend shows titles as text, and edits must not re-encode them.
+        String once = HtmlSanitizer.stripHtml("Grillen & Chillen <b>@team</b> = 1+1 \"ja\" 😀");
+        assertEquals("Grillen & Chillen @team = 1+1 \"ja\" 😀", once);
+        assertEquals(once, HtmlSanitizer.stripHtml(once));
+        assertEquals("a < b", HtmlSanitizer.stripHtml("a &lt; b"));
+        assertEquals("&lt;i&gt; &amp; x", HtmlSanitizer.escapeText("<i> & x"));
+    }
+
+    @Test
+    void searchTextTurnsNoBreakSpacesIntoSpaces() {
+        // Quill writes every space as &nbsp;; search snippets must still wrap.
+        assertEquals("Erste Zeile Topf & Deckel",
+            HtmlSanitizer.searchText("<p>Erste&nbsp;Zeile</p><p>Topf&nbsp;&amp;&nbsp; Deckel</p>"));
+    }
+
+    @Test
     void stripHtmlKeepsOnlyText() {
         assertEquals("fett", HtmlSanitizer.stripHtml("<b>fett</b>"));
         assertEquals("", HtmlSanitizer.stripHtml("<script>alert(1)</script>").replace("alert(1)", ""));

@@ -1473,6 +1473,8 @@ public class UserOrm {
                         .setParameter("uid", userId).executeUpdate();
                 em.createNativeQuery("DELETE FROM FORUM_POST_VOTES WHERE user_id = :uid")
                         .setParameter("uid", userId).executeUpdate();
+                em.createNativeQuery("DELETE FROM FORUM_ANSWER_VOTES WHERE user_id = :uid")
+                        .setParameter("uid", userId).executeUpdate();
                 em.createNativeQuery("DELETE FROM FORUM_POST_VIEWS WHERE user_id = :uid")
                         .setParameter("uid", userId).executeUpdate();
                 em.createQuery("DELETE FROM ForumTopicView v WHERE v.userId = :uid")
@@ -1574,6 +1576,8 @@ public class UserOrm {
                 em.createNativeQuery("DELETE FROM FORUM_POLL_VOTES WHERE user_id = :uid")
                         .setParameter("uid", userId).executeUpdate();
                 em.createQuery("DELETE FROM ForumPostVote v WHERE v.user.id = :uid")
+                        .setParameter("uid", userId).executeUpdate();
+                em.createQuery("DELETE FROM ForumAnswerVote v WHERE v.user.id = :uid")
                         .setParameter("uid", userId).executeUpdate();
                 em.createQuery("DELETE FROM ForumPostView v WHERE v.user.id = :uid")
                         .setParameter("uid", userId).executeUpdate();

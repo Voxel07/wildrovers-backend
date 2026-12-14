@@ -26,6 +26,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 // profile statistics count and date posts per author.
 @Table(name = "FORUM_POSTS", indexes = {
         @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_TITLE", columnList = "title"),
+        @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_TOPIC_ACTIVITY", columnList = "topic_id, pinned, last_activity_at, id"),
         @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_TOPIC_CREATED", columnList = "topic_id, creationDate, id"),
         @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_USER_CREATED", columnList = "user_id, creationDate") })
 public class ForumPost {
@@ -59,6 +60,27 @@ public class ForumPost {
     @JsonbTransient
     @Column(name = "content_changed_at")
     private Long contentChangedAt;
+
+    /**
+     * When the post or its discussion last moved (epoch ms): its creation, then every new answer.
+     * Topic pages sort by it, and read markers older than it count as unread.
+     */
+    @Column(name = "last_activity_at")
+    private Long lastActivityAt;
+
+    /** Pinned posts are listed first in their topic. Set by moderators only. */
+    @Column(name = "pinned", nullable = false, columnDefinition = "boolean default false")
+    private boolean pinned;
+
+    /** Locked posts take no new answers, except from moderators. Set by moderators only. */
+    @Column(name = "locked", nullable = false, columnDefinition = "boolean default false")
+    private boolean locked;
+
+    /** Title and content as plain text for the forum search; kept in step by the setters. */
+    @JsonIgnore
+    @JsonbTransient
+    @Column(name = "search_text", columnDefinition = "LONGTEXT")
+    private String searchText;
 
     @Column(name = "likes", columnDefinition = "bigint default '0'")
     private Long likes;
@@ -124,6 +146,7 @@ public class ForumPost {
 
     public void setTitle(String title) {
         this.title = title;
+        refreshSearchText();
     }
 
     @jakarta.json.bind.annotation.JsonbTypeSerializer(tools.ForumContentSerializer.class)
@@ -133,6 +156,44 @@ public class ForumPost {
 
     public void setContent(String content) {
         this.content = content;
+        refreshSearchText();
+    }
+
+    private void refreshSearchText() {
+        // Titles written before 2026-12-14 may still hold entities; searchText decodes them.
+        String head = tools.HtmlSanitizer.searchText(title);
+        String body = tools.HtmlSanitizer.searchText(content);
+        this.searchText = (head + " " + body).trim();
+    }
+
+    @JsonIgnore
+    @JsonbTransient
+    public String getSearchText() {
+        return searchText;
+    }
+
+    public Long getLastActivityAt() {
+        return lastActivityAt;
+    }
+
+    public void setLastActivityAt(Long lastActivityAt) {
+        this.lastActivityAt = lastActivityAt;
+    }
+
+    public boolean isPinned() {
+        return pinned;
+    }
+
+    public void setPinned(boolean pinned) {
+        this.pinned = pinned;
+    }
+
+    public boolean isLocked() {
+        return locked;
+    }
+
+    public void setLocked(boolean locked) {
+        this.locked = locked;
     }
 
     public Long getCreationDate() {

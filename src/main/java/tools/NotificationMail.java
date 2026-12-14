@@ -33,6 +33,7 @@ final class NotificationMail {
     private static final Map<String, String> SECTIONS = new LinkedHashMap<>();
     static {
         SECTIONS.put("EVENT", "Events");
+        SECTIONS.put("FORUM_REPLY", "Antworten & Erwähnungen");
         SECTIONS.put("FORUM", "Forum");
         SECTIONS.put("GALLERY", "Galerie");
         SECTIONS.put("SIGNUP", "Neue Registrierungen");
@@ -255,6 +256,11 @@ final class NotificationMail {
                 case "CREATED" -> "Neuer Beitrag";
                 case "UPDATED" -> "Beitrag bearbeitet";
                 case "DELETED" -> "Beitrag gelöscht";
+                default -> "Forum";
+            };
+            case "FORUM_REPLY" -> switch (action) {
+                case "ANSWERED" -> "Neue Antwort";
+                case "MENTIONED" -> "Erwähnt";
                 default -> "Forum";
             };
             case "GALLERY" -> switch (action) {

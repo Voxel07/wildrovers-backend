@@ -46,6 +46,12 @@ public class ForumPostResource {
     NotificationService notificationService;
 
     @Inject
+    orm.Forum.ForumNotifier forumNotifier;
+
+    /** Edits of a post notify subscribers at most once in this time (epoch ms), counted from the last news. */
+    static final long EDIT_NOTIFICATION_QUIET_MS = 30L * 60 * 1000;
+
+    @Inject
     @ConfigProperty(name = "app.frontend-url", defaultValue = "http://localhost:5173")
     String frontendUrl;
 
@@ -105,7 +111,9 @@ public class ForumPostResource {
 
     /**
      * Marks a post as read by the current user. Kept out of GET so that reloads and silent
-     * refetches neither change state nor count as new views.
+     * refetches neither change state nor count as new views. Answers with
+     * {@code previousViewedAt}: when the user had read the post before (epoch ms, null on the first
+     * read), so the page can jump to the first new answer.
      */
     @POST
     @Path("/view")
@@ -118,13 +126,17 @@ public class ForumPostResource {
         if (!forumPostOrm.isVisible(postId, Roles.visibleTo(user.getRole()))) {
             return Response.status(404).entity("Post nicht gefunden").build();
         }
+        Long previous = null;
         try {
-            forumPostOrm.recordPostView(postId, user.getId());
+            previous = forumPostOrm.recordPostView(postId, user.getId()).previousViewedAt();
         } catch (Exception e) {
             // A parallel request recorded the same view first (unique key); nothing to do.
             Telemetry.event("forum.post.view_already_recorded", "forum.post.id", postId);
         }
-        return Response.noContent().build();
+        jakarta.json.JsonObjectBuilder result = jakarta.json.Json.createObjectBuilder();
+        if (previous != null) result.add("previousViewedAt", previous);
+        else result.addNull("previousViewedAt");
+        return Response.ok(result.build()).build();
     }
 
     /** Forum notifications only reach subscribers who may read the post's category. */
@@ -187,6 +199,7 @@ public class ForumPostResource {
             if (response.getStatus() == 201 && response.getEntity() instanceof Long postId) {
                 notifyForum("CREATED", postId, forumPostOrm.notificationInfo(postId),
                         frontendUrl + "/Forum/Post/" + postId, userId);
+                forumNotifier.postWritten(postId, userId);
             }
             return response;
         }
@@ -206,8 +219,13 @@ public class ForumPostResource {
                     "UPDATE", "Post", forumPost.getId());
             Response result = forumPostOrm.updatePost(forumPost, userId);
             if (result.getStatus() == 200) {
-                notifyForum("UPDATED", forumPost.getId(), forumPostOrm.notificationInfo(forumPost.getId()),
-                        frontendUrl + "/Forum/Post/" + forumPost.getId(), userId);
+                // Several quick edits (typo fixes right after posting) are one piece of news.
+                long since = System.currentTimeMillis() - EDIT_NOTIFICATION_QUIET_MS;
+                if (!notificationService.recordedSince("FORUM", forumPost.getId(), since)) {
+                    notifyForum("UPDATED", forumPost.getId(), forumPostOrm.notificationInfo(forumPost.getId()),
+                            frontendUrl + "/Forum/Post/" + forumPost.getId(), userId);
+                }
+                forumNotifier.postWritten(forumPost.getId(), userId);
             }
             return result;
         }
@@ -279,5 +297,45 @@ public class ForumPostResource {
                 "VOTE", "Post", postId, "type=" + type);
         return forumPostOrm.votePost(postId, type, userId);
     }
-}
 
+    // ── Moderation (Vorstand, Admin) ──
+
+    /** Pins ({@code pinned=true}) or unpins a post: pinned posts are listed first in their topic. */
+    @POST
+    @Path("/pin")
+    @RolesAllowed({ Roles.ALDERMEN, Roles.ADMIN })
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response pinPost(@QueryParam("post") Long postId, @QueryParam("pinned") boolean pinned) {
+        model.User user = userPrincipalResolver.resolveUser();
+        if (user == null || !Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Vorstand und Admins dürfen das").build();
+        if (postId == null) return Response.status(400).entity("Es muss ein Post angegeben werden").build();
+        AuditLogger.crud(user.getUserName(), user.getId(), pinned ? "PIN" : "UNPIN", "Post", postId);
+        return forumPostOrm.setPinned(postId, pinned);
+    }
+
+    /** Locks ({@code locked=true}) or unlocks a post: a locked post takes no new answers from members. */
+    @POST
+    @Path("/lock")
+    @RolesAllowed({ Roles.ALDERMEN, Roles.ADMIN })
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response lockPost(@QueryParam("post") Long postId, @QueryParam("locked") boolean locked) {
+        model.User user = userPrincipalResolver.resolveUser();
+        if (user == null || !Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Vorstand und Admins dürfen das").build();
+        if (postId == null) return Response.status(400).entity("Es muss ein Post angegeben werden").build();
+        AuditLogger.crud(user.getUserName(), user.getId(), locked ? "LOCK" : "UNLOCK", "Post", postId);
+        return forumPostOrm.setLocked(postId, locked);
+    }
+
+    /** Moves a post with everything attached to it into another topic. */
+    @POST
+    @Path("/move")
+    @RolesAllowed({ Roles.ALDERMEN, Roles.ADMIN })
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response movePost(@QueryParam("post") Long postId, @QueryParam("topic") Long topicId) {
+        model.User user = userPrincipalResolver.resolveUser();
+        if (user == null || !Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Vorstand und Admins dürfen das").build();
+        if (postId == null || topicId == null) return Response.status(400).entity("Post und Ziel-Thema müssen angegeben werden").build();
+        AuditLogger.crud(user.getUserName(), user.getId(), "MOVE", "Post", postId, "topic=" + topicId);
+        return forumPostOrm.movePost(postId, topicId, user.getRole());
+    }
+}

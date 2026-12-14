@@ -221,14 +221,15 @@ public class EventResource {
         return title + " (" + event.getEventDate().format(EVENT_FORUM_TITLE_DATE_FORMAT) + ")";
     }
 
-    private String formatEventPostContent(Event event) {
+    static String formatEventPostContent(Event event) {
         return "<p><strong>Termin:</strong> " + formatEventDateForPost(event.getEventDate(), event.getEventEndDate()) + "</p>"
-                + "<p><strong>Ort:</strong> " + event.getLocation() + "</p>"
+                // The location is plain text.
+                + "<p><strong>Ort:</strong> " + tools.HtmlSanitizer.escapeText(event.getLocation()) + "</p>"
                 + "<hr/>"
                 + "<p>" + (event.getDescription() != null ? event.getDescription() : "") + "</p>";
     }
 
-    private String formatEventDateForPost(java.time.LocalDateTime dateTime, java.time.LocalDateTime endDateTime) {
+    private static String formatEventDateForPost(java.time.LocalDateTime dateTime, java.time.LocalDateTime endDateTime) {
         if (dateTime == null)
             return "";
         String startStr = dateTime.format(DateTimeFormatter.ofPattern("dd.MM.yyyy 'um' HH:mm 'Uhr'"));

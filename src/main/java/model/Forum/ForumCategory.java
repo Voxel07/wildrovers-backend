@@ -64,6 +64,13 @@ public class ForumCategory {
     @Column(name = "visibility")
     private String visibility;
 
+    /**
+     * Minimum role that may create topics and posts here (e.g. Vorstand for announcements).
+     * Null: everyone who can read the category. Answers only need read access.
+     */
+    @Column(name = "post_role", length = 20)
+    private String postRole;
+
     //relationships
     @ManyToOne(fetch=FetchType.EAGER)
     @JoinColumn(name ="user_id", referencedColumnName="id")
@@ -169,4 +176,19 @@ public class ForumCategory {
     }
 
 
+
+    public String getPostRole() {
+        return postRole;
+    }
+
+    public void setPostRole(String postRole) {
+        this.postRole = postRole;
+    }
+
+    /** The role needed to create topics and posts: the post role, but never below the visibility. */
+    public String effectivePostRole() {
+        String read = visibility == null || visibility.isBlank() ? model.Users.Roles.VSISITOR : visibility;
+        if (postRole == null || postRole.isBlank()) return read;
+        return model.Users.Roles.hasRequiredRole(postRole, read) ? postRole : read;
+    }
 }

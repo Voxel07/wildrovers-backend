@@ -113,6 +113,8 @@ class PerformanceFixesTest {
         em.createNativeQuery("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id IN (" + polls + ")").executeUpdate();
         em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)").executeUpdate();
         em.createNativeQuery("DELETE FROM FORUM_ANSWERS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)").executeUpdate();
+        // Answering marks the post as read for its author.
+        em.createNativeQuery("DELETE FROM FORUM_POST_VIEWS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)").executeUpdate();
         em.createNativeQuery("DELETE FROM FORUM_POSTS WHERE topic_id = 9500").executeUpdate();
         em.createNativeQuery("DELETE FROM FORUM_TOPIC WHERE id = 9500").executeUpdate();
         em.createNativeQuery("DELETE FROM FORUM_CATEGORY WHERE id = 9500 OR category = 'Topf & Deckel'").executeUpdate();
