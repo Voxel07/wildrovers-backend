@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.CoreMatchers.*;
 
-/** Versioned team rules: reading for team members, publishing for the board, versions unchanged. */
+/** Versioned team rules: reading for team members, publishing and editing for the board. */
 @QuarkusTest
 class TeamRulesResourceTest {
     @Inject EntityManager em;
@@ -57,6 +57,35 @@ class TeamRulesResourceTest {
     }
 
     @Test @TestSecurity(user = "rulesBoard", roles = "Vorstand")
+    void boardEditsAPublishedVersionInPlace() {
+        given().contentType(ContentType.JSON).body(V1).post("/rules/versions").then().statusCode(201);
+        given().contentType(ContentType.JSON).body(V1.replace("Erste Fassung", "Zweite")).post("/rules/versions")
+                .then().statusCode(201).body("versionNumber", is(2));
+
+        given().contentType(ContentType.JSON)
+                .body("{\"label\":\"Erste Fassung (korrigiert)\",\"changeNote\":\"Tippfehler\",\"content\":{"
+                        + "\"general\":[{\"title\":\"Mindestalter\",\"text\":\"18 Jahre, ohne Ausnahme.\"}],"
+                        + "\"bylaws\":[{\"section\":\"§1 Name\",\"paragraphs\":[\"Das Team heißt Wild Rovers.\"]}]}}")
+                .put("/rules/versions/1").then().statusCode(200)
+                .body("versionNumber", is(1)).body("current", is(false))
+                .body("label", is("Erste Fassung (korrigiert)")).body("effectiveFrom", nullValue())
+                .body("createdByName", is("rulesBoard")).body("updatedByName", is("rulesBoard"))
+                .body("updatedAt", notNullValue());
+
+        given().get("/rules/versions/1").then().statusCode(200)
+                .body("content.general[0].text", is("18 Jahre, ohne Ausnahme.")).body("changeNote", is("Tippfehler"));
+        // No new version, and the other version is untouched.
+        given().get("/rules/versions").then().statusCode(200)
+                .body("versionNumber", is(java.util.List.of(2, 1)))
+                .body("[0].updatedAt", nullValue()).body("[1].updatedByName", is("rulesBoard"));
+        given().get("/rules/current").then().statusCode(200).body("content.general[0].text", is("18 Jahre."));
+
+        given().contentType(ContentType.JSON).body(V1).put("/rules/versions/9").then().statusCode(404);
+        given().contentType(ContentType.JSON).body("{\"label\":\"x\",\"content\":{\"general\":[],\"bylaws\":[]}}")
+                .put("/rules/versions/1").then().statusCode(400);
+    }
+
+    @Test @TestSecurity(user = "rulesBoard", roles = "Vorstand")
     void invalidVersionsAreRejected() {
         given().contentType(ContentType.JSON).body("{\"label\":\"x\"}").post("/rules/versions").then().statusCode(400);
         given().contentType(ContentType.JSON).body("{\"label\":\"\",\"content\":{\"general\":[{\"title\":\"a\",\"text\":\"b\"}]}}")
@@ -70,6 +99,7 @@ class TeamRulesResourceTest {
     @Test @TestSecurity(user = "rulesMember", roles = "Mitglied")
     void membersReadButCannotPublish() {
         given().contentType(ContentType.JSON).body(V1).post("/rules/versions").then().statusCode(403);
+        given().contentType(ContentType.JSON).body(V1).put("/rules/versions/1").then().statusCode(403);
         given().get("/rules/versions").then().statusCode(200).body("size()", is(0));
     }
 

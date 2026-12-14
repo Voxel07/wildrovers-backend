@@ -16,7 +16,7 @@ import model.Rules.TeamRulesContent;
 import model.Rules.TeamRulesVersion;
 import tools.HtmlSanitizer;
 
-/** Stores and reads the versions of the team rules. Published versions are never changed. */
+/** Stores and reads the versions of the team rules. A published version can be corrected in place. */
 @ApplicationScoped
 public class TeamRulesOrm {
     static final int MAX_ENTRIES = 100;
@@ -33,15 +33,23 @@ public class TeamRulesOrm {
     /** A version without its text, for the version list. */
     @io.quarkus.runtime.annotations.RegisterForReflection
     public record VersionSummary(Long id, Integer versionNumber, String label, String changeNote,
-            java.time.LocalDate effectiveFrom, Long createdAt, String createdByName, boolean current) { }
+            java.time.LocalDate effectiveFrom, Long createdAt, String createdByName, Long updatedAt,
+            String updatedByName, boolean current) { }
 
     /** A version with its text. */
     @io.quarkus.runtime.annotations.RegisterForReflection
     public record VersionDetail(Long id, Integer versionNumber, String label, String changeNote,
-            java.time.LocalDate effectiveFrom, Long createdAt, String createdByName, boolean current,
-            TeamRulesContent content) { }
+            java.time.LocalDate effectiveFrom, Long createdAt, String createdByName, Long updatedAt,
+            String updatedByName, boolean current, TeamRulesContent content) {
 
-    /** Request body for a new version. */
+        static VersionDetail of(TeamRulesVersion v, boolean current, TeamRulesContent content) {
+            return new VersionDetail(v.getId(), v.getVersionNumber(), v.getLabel(), v.getChangeNote(),
+                    v.getEffectiveFrom(), v.getCreatedAt(), v.getCreatedByName(), v.getUpdatedAt(),
+                    v.getUpdatedByName(), current, content);
+        }
+    }
+
+    /** Request body for a new version, or for the corrected text of a published one. */
     @io.quarkus.runtime.annotations.RegisterForReflection
     public record NewVersion(String label, String changeNote, java.time.LocalDate effectiveFrom,
             TeamRulesContent content) { }
@@ -55,7 +63,7 @@ public class TeamRulesOrm {
         Integer newest = versions.isEmpty() ? null : versions.get(0).getVersionNumber();
         return versions.stream().map(v -> new VersionSummary(v.getId(), v.getVersionNumber(), v.getLabel(),
                 v.getChangeNote(), v.getEffectiveFrom(), v.getCreatedAt(), v.getCreatedByName(),
-                v.getVersionNumber().equals(newest))).toList();
+                v.getUpdatedAt(), v.getUpdatedByName(), v.getVersionNumber().equals(newest))).toList();
     }
 
     /** The version with this number, or the current (newest) one when {@code number} is null. */
@@ -70,8 +78,7 @@ public class TeamRulesOrm {
                 .setParameter("number", wanted).getResultList();
         if (found.isEmpty()) return null;
         TeamRulesVersion v = found.get(0);
-        return new VersionDetail(v.getId(), v.getVersionNumber(), v.getLabel(), v.getChangeNote(),
-                v.getEffectiveFrom(), v.getCreatedAt(), v.getCreatedByName(), v.getVersionNumber().equals(newest),
+        return VersionDetail.of(v, v.getVersionNumber().equals(newest),
                 JSONB.fromJson(v.getContent(), TeamRulesContent.class));
     }
 
@@ -150,8 +157,29 @@ public class TeamRulesOrm {
         version.setCreatedByName(creatorName);
         em.persist(version);
         em.flush();
-        return new VersionDetail(version.getId(), version.getVersionNumber(), version.getLabel(),
-                version.getChangeNote(), version.getEffectiveFrom(), version.getCreatedAt(),
-                version.getCreatedByName(), true, cleaned.content());
+        return VersionDetail.of(version, true, cleaned.content());
+    }
+
+    /**
+     * Replaces the label, note, date and text of the version with this number, keeping its number
+     * and publication data; null when there is no such version.
+     */
+    @Transactional
+    @WithSpan
+    public VersionDetail update(int number, NewVersion cleaned, String editorName) {
+        List<TeamRulesVersion> found = em.createQuery(
+                "SELECT v FROM TeamRulesVersion v WHERE v.versionNumber = :number", TeamRulesVersion.class)
+                .setParameter("number", number).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
+        if (found.isEmpty()) return null;
+        TeamRulesVersion version = found.get(0);
+        version.setLabel(cleaned.label());
+        version.setChangeNote(cleaned.changeNote());
+        version.setEffectiveFrom(cleaned.effectiveFrom());
+        version.setContent(JSONB.toJson(cleaned.content()));
+        version.setUpdatedAt(System.currentTimeMillis());
+        version.setUpdatedByName(editorName);
+        Integer newest = em.createQuery("SELECT MAX(v.versionNumber) FROM TeamRulesVersion v", Integer.class)
+                .getSingleResult();
+        return VersionDetail.of(version, version.getVersionNumber().equals(newest), cleaned.content());
     }
 }

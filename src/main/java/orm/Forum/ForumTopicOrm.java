@@ -92,38 +92,47 @@ public class ForumTopicOrm {
         if (ids.isEmpty()) return;
 
         java.util.Map<Long, ForumTopic.LatestPost> latest = new HashMap<>();
-        // The most recently active post per topic (new post or answer): newest activity per topic
-        // first, then only the matching posts. A correlated MAX per post row re-ran the subquery for
-        // every post (~10x slower).
-        List<Object[]> rows = em.createQuery(
-                "SELECT p.topic.id, p.id, p.title, c.userName, p.creationDate, COALESCE(p.lastActivityAt, p.creationDate) "
-                        + "FROM ForumPost p LEFT JOIN p.creator c "
-                        + "WHERE (p.topic.id, COALESCE(p.lastActivityAt, p.creationDate)) IN "
-                        + "(SELECT p2.topic.id, MAX(COALESCE(p2.lastActivityAt, p2.creationDate)) FROM ForumPost p2 "
-                        + "WHERE p2.topic.id IN :ids GROUP BY p2.topic.id) "
-                        + "ORDER BY p.id DESC", Object[].class)
+        // The most recently active post per topic (new post or answer). The index
+        // IDX_FORUM_POSTS_TOPIC_ACTIVITY (topic_id, pinned, last_activity_at, id) gives the newest
+        // post per topic and pin state with one backward seek each; the newer of the two wins.
+        // Grouping or sorting by COALESCE(lastActivityAt, creationDate) cannot use an index and
+        // read every post of the topics. Posts always carry an activity time (set on creation,
+        // filled by the 2026-12-14 migration).
+        List<?> rows = em.createNativeQuery(newestPostSql(false) + " UNION ALL " + newestPostSql(true))
                 .setParameter("ids", ids)
                 .getResultList();
-        for (Object[] row : rows) {
-            latest.putIfAbsent((Long) row[0], new ForumTopic.LatestPost((Long) row[1], (String) row[2],
-                    row[3] != null ? (String) row[3] : "deleted", (Long) row[4], (Long) row[5]));
+        for (Object result : rows) {
+            Object[] row = (Object[]) result;
+            Long topicId = ((Number) row[0]).longValue();
+            ForumTopic.LatestPost candidate = new ForumTopic.LatestPost(((Number) row[1]).longValue(),
+                    (String) row[2], row[3] != null ? (String) row[3] : "deleted",
+                    row[4] != null ? ((Number) row[4]).longValue() : null,
+                    row[5] != null ? ((Number) row[5]).longValue() : null);
+            ForumTopic.LatestPost current = latest.get(topicId);
+            if (current == null || newer(candidate, current)) {
+                latest.put(topicId, candidate);
+            }
         }
 
-        java.util.Map<Long, Long> unread = new HashMap<>();
+        java.util.Set<Long> unread = new java.util.HashSet<>();
         java.util.Map<Long, Long> topicViews = new HashMap<>();
         if (userId != null) {
-            // A read marker older than the post's content change (e.g. the fee list) or its last
-            // activity (a new answer) is stale.
-            List<Object[]> counts = em.createQuery(
-                    "SELECT p.topic.id, COUNT(p) FROM ForumPost p WHERE p.topic.id IN :ids AND NOT EXISTS "
-                            + "(SELECT v FROM ForumPostView v WHERE v.post = p AND v.user.id = :userId AND "
-                            + ForumPostOrm.readCondition("v", "p") + ") "
-                            + "GROUP BY p.topic.id", Object[].class)
+            // Whether each topic has a post the reader has not seen: a scalar subquery per topic stops
+            // at the first unread post. A read marker older than the post's content change (e.g. the
+            // fee list) or its last activity (a new answer) is stale. Counting all unread posts, or
+            // a WHERE EXISTS that MariaDB turns into a semi-join, checked every post.
+            List<?> firstUnread = em.createNativeQuery(
+                    "SELECT ft.id, (SELECT p.id FROM FORUM_POSTS p WHERE p.topic_id = ft.id AND NOT EXISTS "
+                            + "(SELECT 1 FROM FORUM_POST_VIEWS v WHERE v.post_id = p.id AND v.user_id = :userId "
+                            + "AND (p.content_changed_at IS NULL OR v.viewed_at >= p.content_changed_at) "
+                            + "AND (p.last_activity_at IS NULL OR v.viewed_at >= p.last_activity_at)) LIMIT 1) "
+                            + "FROM FORUM_TOPIC ft WHERE ft.id IN (:ids)")
                     .setParameter("ids", ids)
                     .setParameter("userId", userId)
                     .getResultList();
-            for (Object[] row : counts) {
-                unread.put((Long) row[0], (Long) row[1]);
+            for (Object result : firstUnread) {
+                Object[] row = (Object[]) result;
+                if (row[1] != null) unread.add(((Number) row[0]).longValue());
             }
             List<Long> changed = topics.stream().filter(t -> t.getContentChangedAt() != null)
                     .map(ForumTopic::getId).toList();
@@ -148,9 +157,25 @@ public class ForumTopicOrm {
                 Long viewedAt = topicViews.get(topic.getId());
                 topic.setAllViewed(userId != null && (changedAt == null || (viewedAt != null && viewedAt >= changedAt)));
             } else {
-                topic.setAllViewed(userId != null ? unread.getOrDefault(topic.getId(), 0L) == 0 : post == null);
+                topic.setAllViewed(userId != null ? !unread.contains(topic.getId()) : post == null);
             }
         }
+    }
+
+    /** Newest post of each topic in {@code :ids} with the given pin state (see attachSummaries). */
+    private static String newestPostSql(boolean pinned) {
+        return "SELECT p.topic_id, p.id, p.title, c.userName, p.creationDate, COALESCE(p.last_activity_at, p.creationDate) "
+                + "FROM FORUM_TOPIC ft JOIN FORUM_POSTS p ON p.id = (SELECT p2.id FROM FORUM_POSTS p2 "
+                + "WHERE p2.topic_id = ft.id AND p2.pinned = " + (pinned ? "TRUE" : "FALSE")
+                + " ORDER BY p2.last_activity_at DESC, p2.id DESC LIMIT 1) "
+                + "LEFT JOIN USER c ON c.id = p.user_id WHERE ft.id IN (:ids)";
+    }
+
+    /** Whether {@code a} is more recently active than {@code b} (activity time, then the higher id). */
+    private static boolean newer(ForumTopic.LatestPost a, ForumTopic.LatestPost b) {
+        long aAt = a.lastActivityAt() != null ? a.lastActivityAt() : Long.MIN_VALUE;
+        long bAt = b.lastActivityAt() != null ? b.lastActivityAt() : Long.MIN_VALUE;
+        return aAt != bAt ? aAt > bAt : a.id() > b.id();
     }
 
     /**

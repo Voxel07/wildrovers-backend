@@ -196,6 +196,13 @@ class ForumImprovementsTest {
                 .body("pinned", is(true));
         given().queryParam("topic", TOPIC).get("/forum/post").then().statusCode(200)
                 .body("id", is(List.of((int) OLD_POST, (int) NEW_POST))).body("[0].pinned", is(true));
+        // The topic's latest post is the most recently active one, pinned or not.
+        given().queryParam("topicId", TOPIC).get("/forum/topic").then().statusCode(200)
+                .body("[0].latestPost.id", is((int) NEW_POST));
+        execute("UPDATE FORUM_POSTS SET last_activity_at = 99999 WHERE id = 7700");
+        given().queryParam("topicId", TOPIC).get("/forum/topic").then().statusCode(200)
+                .body("[0].latestPost.id", is((int) OLD_POST));
+        execute("UPDATE FORUM_POSTS SET last_activity_at = 1000 WHERE id = 7700");
         given().queryParam("post", OLD_POST).queryParam("pinned", false).post("/forum/post/pin").then().statusCode(200);
         given().queryParam("topic", TOPIC).get("/forum/post").then().statusCode(200)
                 .body("id", is(List.of((int) NEW_POST, (int) OLD_POST)));

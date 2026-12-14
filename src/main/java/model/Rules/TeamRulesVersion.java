@@ -9,8 +9,9 @@ import jakarta.persistence.Table;
 
 /**
  * One published version of the team rules (Regelwerk): the general rules and the bylaws as JSON
- * ({@link TeamRulesContent}). Versions are never changed after publishing, so every earlier text
- * stays available and changes between versions can be shown. The highest number is the current one.
+ * ({@link TeamRulesContent}). Every version stays available, so changes between versions can be shown;
+ * a published version can still be corrected in place, and the last edit is recorded. The highest
+ * number is the current one.
  */
 @Entity
 @Table(name = "TEAM_RULES_VERSION", uniqueConstraints = @jakarta.persistence.UniqueConstraint(
@@ -47,6 +48,13 @@ public class TeamRulesVersion {
     @Column(name = "created_by_name", length = 100)
     private String createdByName;
 
+    /** Last edit after publishing (epoch ms), null if never edited. */
+    @Column(name = "updated_at")
+    private Long updatedAt;
+
+    @Column(name = "updated_by_name", length = 100)
+    private String updatedByName;
+
     public Long getId() { return id; }
     public Integer getVersionNumber() { return versionNumber; }
     public void setVersionNumber(Integer versionNumber) { this.versionNumber = versionNumber; }
@@ -62,4 +70,8 @@ public class TeamRulesVersion {
     public void setCreatedAt(Long createdAt) { this.createdAt = createdAt; }
     public String getCreatedByName() { return createdByName; }
     public void setCreatedByName(String createdByName) { this.createdByName = createdByName; }
+    public Long getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(Long updatedAt) { this.updatedAt = updatedAt; }
+    public String getUpdatedByName() { return updatedByName; }
+    public void setUpdatedByName(String updatedByName) { this.updatedByName = updatedByName; }
 }

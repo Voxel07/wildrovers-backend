@@ -6,6 +6,7 @@ import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -18,8 +19,8 @@ import tools.AuditLogger;
 
 /**
  * The team rules (Regelwerk) in versions. Team members (Frischling and up) read every version,
- * so changes can be compared; Vorstand and Admin publish new versions. Published versions are
- * not edited or deleted: a correction is a new version.
+ * so changes can be compared; Vorstand and Admin publish new versions and can correct a published
+ * one in place (the last edit is shown). Versions are not deleted.
  */
 @Path("/rules")
 @ApplicationScoped
@@ -78,5 +79,24 @@ public class TeamRulesResource {
         TeamRulesOrm.VersionDetail detail = teamRulesOrm.publish(cleaned.version(), user.getUserName());
         AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "TeamRulesVersion", detail.versionNumber());
         return Response.status(201).entity(detail).build();
+    }
+
+    /** Corrects a published version in place: same number, new label, note, date and text. */
+    @PUT
+    @Path("/versions/{number}")
+    @RolesAllowed({ Roles.ALDERMEN, Roles.ADMIN })
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response update(@PathParam("number") int number, TeamRulesOrm.NewVersion request) {
+        model.User user = userPrincipalResolver.resolveUser();
+        if (user == null || !Roles.isModerator(user.getRole())) {
+            return Response.status(403).entity("Nur Vorstand und Admins dürfen das Regelwerk ändern.").build();
+        }
+        TeamRulesOrm.CleanResult cleaned = TeamRulesOrm.clean(request);
+        if (cleaned.error() != null) return Response.status(400).entity(cleaned.error()).build();
+        TeamRulesOrm.VersionDetail detail = teamRulesOrm.update(number, cleaned.version(), user.getUserName());
+        if (detail == null) return Response.status(404).entity("Version nicht gefunden").build();
+        AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "TeamRulesVersion", number);
+        return Response.ok(detail).build();
     }
 }

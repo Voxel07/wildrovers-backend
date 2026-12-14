@@ -6,7 +6,7 @@ All notable changes to the Wild Rovers backend. The format follows
 ## [Unreleased]
 
 ### Upgrade notes
-- Apply the three migrations before deploying, in this order (schema validation). All are safe to
+- Apply the four migrations before deploying, in this order (schema validation). All are safe to
   re-run. Tested on MariaDB 11.4 and 12.3.
   - `migrations/2026-12-14_forum_activity_moderation_search.sql` adds `FORUM_POSTS.last_activity_at`,
     `pinned`, `locked`, `search_text`, `FORUM_ANSWERS.search_text`, the table `FORUM_ANSWER_VOTES`,
@@ -19,6 +19,8 @@ All notable changes to the Wild Rovers backend. The format follows
     table `DATA_MIGRATIONS`), so re-running it never decodes a value twice.
   - `migrations/2026-12-14_team_rules_versions.sql` adds `TEAM_RULES_VERSION` and stores the rules
     the website showed so far as version 1.
+  - `migrations/2026-12-14_team_rules_edit.sql` adds `TEAM_RULES_VERSION.updated_at` and
+    `updated_by_name`.
 - After the update, posts that got answers since a member last opened them show as unread for
   that member.
 
@@ -45,8 +47,9 @@ All notable changes to the Wild Rovers backend. The format follows
   read access). Event and fee posts created by the system are not limited by it.
 - Poll options have an optional `link` (http/https, at most 2048 characters).
 - Versioned team rules under `/rules`: `GET /versions`, `GET /versions/{number}`, `GET /current`
-  for Frischling and up; `POST /versions` (Vorstand, Admin) publishes a new version. Published
-  versions are not changed.
+  for Frischling and up; `POST /versions` (Vorstand, Admin) publishes a new version;
+  `PUT /versions/{number}` (Vorstand, Admin) corrects a published version in place (same number,
+  `updatedAt`/`updatedByName` record the last edit).
 
 ### Changed
 - Edits of a post notify forum subscribers at most once per 30 minutes (counted from the post's
