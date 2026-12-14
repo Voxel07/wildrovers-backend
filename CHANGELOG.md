@@ -3,7 +3,7 @@
 All notable changes to the Wild Rovers backend. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.3.11] 14.12.2026
 
 ### Upgrade notes
 - Apply all three migrations before deploying. Production uses schema validation, so the backend
