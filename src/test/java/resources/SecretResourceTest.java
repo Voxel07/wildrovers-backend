@@ -34,6 +34,10 @@ class SecretResourceTest {
     @Test void resetPwMissing() {
         given().contentType(ContentType.JSON).body("{}").post("/secrets/reset-password").then().statusCode(400);
     }
+    @Test void resetPwBelowThePolicyIsRejectedWithItsMessage() {
+        given().contentType(ContentType.JSON).body("{\"token\":\"bad\",\"password\":\"short\"}").post("/secrets/reset-password")
+                .then().statusCode(400).body("message", is("Das Passwort muss mindestens 8 Zeichen lang sein."));
+    }
     @Test void resetPwInvalid() {
         given().contentType(ContentType.JSON).body("{\"token\":\"bad\",\"password\":\"newpass123\"}").post("/secrets/reset-password").then().statusCode(400);
     }

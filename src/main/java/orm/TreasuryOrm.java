@@ -31,7 +31,7 @@ public class TreasuryOrm {
         java.util.Map<Long, List<TreasuryReceipt.Info>> receipts = new java.util.HashMap<>();
         em.createQuery("SELECT r FROM TreasuryReceipt r ORDER BY r.id", TreasuryReceipt.class)
                 .getResultStream()
-                .forEach(r -> receipts.computeIfAbsent(r.getEntry().getId(), id -> new java.util.ArrayList<>())
+                .forEach(r -> receipts.computeIfAbsent(r.getEntry().getId(), _ -> new java.util.ArrayList<>())
                         .add(r.info()));
         entries.forEach(e -> e.setReceipts(receipts.getOrDefault(e.getId(), List.of())));
         return entries;
@@ -214,7 +214,7 @@ public class TreasuryOrm {
                 .setMaxResults(1)
                 .getResultList();
         if (!others.isEmpty()) {
-            others.get(0).setFeeMarked(true);
+            others.getFirst().setFeeMarked(true);
         } else {
             em.createQuery("DELETE FROM YearlyFee yf WHERE yf.user.id = :uid AND yf.feeYear = :year")
                     .setParameter("uid", entry.getPartyUserId())

@@ -1,5 +1,7 @@
 package resources;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -59,7 +61,7 @@ public class GalleryResource {
                     && uri.getRawUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443)
                     && allowedHost.map(String::trim).filter(h -> !h.isEmpty())
                         .map(h -> h.equalsIgnoreCase(uri.getHost())).orElse(true);
-        } catch (java.net.URISyntaxException e) {
+        } catch (java.net.URISyntaxException _) {
             return false;
         }
     }
@@ -109,7 +111,7 @@ public class GalleryResource {
         if (url == null) {
             return Response.status(Response.Status.NOT_FOUND).entity("Kein Upload-Link konfiguriert").build();
         }
-        return Response.ok(jakarta.json.Json.createObjectBuilder().add("url", url).build()).build();
+        return Response.ok(JsonNodeFactory.instance.objectNode().put("url", url)).build();
     }
 
     @POST

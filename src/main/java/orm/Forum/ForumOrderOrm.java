@@ -147,7 +147,7 @@ public class ForumOrderOrm {
         for (OrderItem item : em.createQuery(
                 "SELECT i FROM OrderItem i WHERE i.collectiveOrder.id IN :ids ORDER BY i.position, i.id", OrderItem.class)
                 .setParameter("ids", orderIds).getResultList()) {
-            itemsByOrder.computeIfAbsent(item.getCollectiveOrder().getId(), k -> new ArrayList<>()).add(item);
+            itemsByOrder.computeIfAbsent(item.getCollectiveOrder().getId(), _ -> new ArrayList<>()).add(item);
         }
 
         // Entries without loading whole users: id, item, user id, user name, quantity, paid.
@@ -156,7 +156,7 @@ public class ForumOrderOrm {
                 "SELECT e.id, e.item.id, u.id, u.userName, e.quantity, e.paid FROM OrderEntry e JOIN e.user u "
                         + "WHERE e.collectiveOrder.id IN :ids ORDER BY LOWER(u.userName), e.id", Object[].class)
                 .setParameter("ids", orderIds).getResultList()) {
-            entriesByItem.computeIfAbsent((Long) row[1], k -> new ArrayList<>()).add(new EntryView(
+            entriesByItem.computeIfAbsent((Long) row[1], _ -> new ArrayList<>()).add(new EntryView(
                     (Long) row[0], (Long) row[2], (String) row[3], (Integer) row[4], Boolean.TRUE.equals(row[5])));
         }
 
@@ -195,7 +195,7 @@ public class ForumOrderOrm {
 
     private OrderView view(CollectiveOrder order, User viewer) {
         em.flush();
-        return views(List.of(order), viewer).get(0);
+        return views(List.of(order), viewer).getFirst();
     }
 
     // ── Organizer actions ──────────────────────────────────────────────────

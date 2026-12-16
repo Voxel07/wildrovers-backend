@@ -163,7 +163,7 @@ public class ForumImageQuota {
                 for (Path file : (Iterable<Path>) paths::iterator) {
                     if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                         try { used += Files.size(file); }
-                        catch (java.nio.file.NoSuchFileException ignored) { /* concurrent delete */ }
+                        catch (java.nio.file.NoSuchFileException _) { /* concurrent delete */ }
                     }
                 }
             }

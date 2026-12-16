@@ -70,11 +70,11 @@ public class NotificationScheduler {
         // One task per receiver (a receiver's own batches stay in order); up to WEBHOOK_THREADS run at once.
         java.util.Map<Long, java.util.List<Runnable>> perUser = new java.util.LinkedHashMap<>();
         for (NotificationService.DeliveryBatch batch : events) {
-            perUser.computeIfAbsent(batch.userId(), id -> new java.util.ArrayList<>())
+            perUser.computeIfAbsent(batch.userId(), _ -> new java.util.ArrayList<>())
                     .add(() -> deliverOne(batch, "WEBHOOK", "event.notification"));
         }
         for (NotificationService.DeliveryBatch batch : digests) {
-            perUser.computeIfAbsent(batch.userId(), id -> new java.util.ArrayList<>())
+            perUser.computeIfAbsent(batch.userId(), _ -> new java.util.ArrayList<>())
                     .add(() -> deliverOne(batch, "WEBHOOK", "notification.immediate"));
         }
         java.util.List<java.util.concurrent.Future<?>> running = new java.util.ArrayList<>();
@@ -84,7 +84,7 @@ public class NotificationScheduler {
         for (java.util.concurrent.Future<?> future : running) {
             try {
                 future.get();
-            } catch (InterruptedException e) {
+            } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
                 return;
             } catch (java.util.concurrent.ExecutionException e) {

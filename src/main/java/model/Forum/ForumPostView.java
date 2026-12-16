@@ -9,7 +9,6 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
-import jakarta.json.bind.annotation.JsonbTransient;
 import model.User;
 
 @Entity
@@ -46,7 +45,7 @@ public class ForumPostView {
         this.id = id;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public User getUser() {
         return user;
     }
@@ -55,7 +54,7 @@ public class ForumPostView {
         this.user = user;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public ForumPost getPost() {
         return post;
     }

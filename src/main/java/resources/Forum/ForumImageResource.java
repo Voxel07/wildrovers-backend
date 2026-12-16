@@ -86,8 +86,8 @@ public class ForumImageResource {
                 // Unknown or deleted post: never serve its files.
                 return Response.status(404).entity("Bild nicht gefunden").build();
             }
-            String required = visibility.get(0) == null || visibility.get(0).isBlank()
-                    ? Roles.VSISITOR : visibility.get(0);
+            String required = visibility.getFirst() == null || visibility.getFirst().isBlank()
+                    ? Roles.VSISITOR : visibility.getFirst();
             if (Roles.VSISITOR.equals(required)) {
                 cacheControl = "public, max-age=86400";
             } else {
@@ -121,7 +121,7 @@ public class ForumImageResource {
     private User currentUser() {
         try {
             return userPrincipalResolver.resolveUser();
-        } catch (WebApplicationException e) {
+        } catch (WebApplicationException _) {
             return null; // blocked/disabled accounts are treated as anonymous readers
         }
     }

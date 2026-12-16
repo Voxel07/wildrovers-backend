@@ -28,7 +28,7 @@ public class NotificationPreferenceService {
     public UserWebhook getWebhook(Long userId) {
         List<UserWebhook> result = em.createQuery("SELECT w FROM UserWebhook w WHERE w.user.id = :userId", UserWebhook.class)
                 .setParameter("userId", userId).getResultList();
-        return result.isEmpty() ? null : result.get(0);
+        return result.isEmpty() ? null : result.getFirst();
     }
 
     /**

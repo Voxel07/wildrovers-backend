@@ -75,7 +75,7 @@ public class WebhookSender {
         URI uri;
         try {
             uri = URI.create(value);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException _) {
             throw new IllegalArgumentException("Ungültige Webhook-URL");
         }
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
@@ -204,7 +204,7 @@ public class WebhookSender {
     private static void closeQuietly(Socket socket) {
         try {
             socket.close();
-        } catch (IOException ignored) {
+        } catch (IOException _) {
             // Closing is the point; there is nothing else to do.
         }
     }

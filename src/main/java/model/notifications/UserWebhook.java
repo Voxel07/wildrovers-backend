@@ -1,7 +1,6 @@
 package model.notifications;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import jakarta.json.bind.annotation.JsonbTransient;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -22,18 +21,15 @@ public class UserWebhook {
     private Long id;
 
     @JsonIgnore
-    @JsonbTransient
     @OneToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "url_encrypted", nullable = false, length = 2048)
     private String urlEncrypted;
 
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "secret_encrypted", nullable = false, length = 1024)
     private String secretEncrypted;
 

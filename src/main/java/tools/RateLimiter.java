@@ -140,7 +140,7 @@ public class RateLimiter {
 
         String key = identityKey + "|" + match.pathPrefix + "|" + canonicalMethod(match, method);
 
-        Bucket bucket = buckets.get(key, k -> createBucket(match, multiplier));
+        Bucket bucket = buckets.get(key, _ -> createBucket(match, multiplier));
 
         ConsumptionProbe probe = bucket.tryConsumeAndReturnRemaining(1);
         if (probe.isConsumed()) {
@@ -192,7 +192,7 @@ public class RateLimiter {
     }
 
     private Bucket loginBucket(String key, int capacity) {
-        return loginBuckets.get(key, k -> Bucket.builder()
+        return loginBuckets.get(key, _ -> Bucket.builder()
                 .addLimit(Bandwidth.builder()
                         .capacity(capacity)
                         .refillIntervally(capacity, LOGIN_ACCOUNT_WINDOW)
@@ -280,20 +280,14 @@ public class RateLimiter {
     }
 
     private double getRoleMultiplier(String role) {
-        switch (role) {
-            case "Admin":
-                return 100.0; // Admins get massive limits
-            case "Vorstand":
-                return 5.0;   // 5x base limit
-            case "Mitglied":
-                return 3.0;   // 3x base limit
-            case "Frischling":
-                return 2.0;   // 2x base limit
-            case "Besucher":
-                return 1.2;   // 1.2x base limit
-            default:
-                return 1.0;   // Anonymous/unauthenticated clients get 1x
-        }
+        return switch (role) {
+            case "Admin" -> 100.0;     // Admins get massive limits
+            case "Vorstand" -> 5.0;    // 5x base limit
+            case "Mitglied" -> 3.0;    // 3x base limit
+            case "Frischling" -> 2.0;  // 2x base limit
+            case "Besucher" -> 1.2;    // 1.2x base limit
+            default -> 1.0;            // Anonymous/unauthenticated clients get 1x
+        };
     }
 
     private String getIdentityKey(String ip, String role) {
@@ -324,7 +318,7 @@ public class RateLimiter {
                 prefix.append(Integer.toHexString(((bytes[i] & 0xff) << 8) | (bytes[i + 1] & 0xff)));
             }
             return prefix.append("::/64").toString();
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException _) {
             return ip;
         }
     }

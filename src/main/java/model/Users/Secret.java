@@ -12,7 +12,6 @@ import jakarta.persistence.Table;
 
 import model.User;
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import jakarta.json.bind.annotation.JsonbTransient;
 
 @Entity
 @Table(name = "SECRET")
@@ -67,12 +66,13 @@ public class Secret {
     @JoinColumn(name = "user_id", referencedColumnName = "id")
     private User user;
 
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public Secret(){
 
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getPassword() {
         return password;
     }
@@ -103,7 +103,6 @@ public class Secret {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getVerificationId() {
         return verificationId;
     }
@@ -129,7 +128,6 @@ public class Secret {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getResetToken() {
         return resetToken;
     }
@@ -147,7 +145,6 @@ public class Secret {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public int getVerificationAttempts() {
         return verificationAttempts != null ? verificationAttempts : 0;
     }
@@ -157,7 +154,6 @@ public class Secret {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getPendingEmail() {
         return pendingEmail;
     }
@@ -167,7 +163,6 @@ public class Secret {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getPendingEmailCode() {
         return pendingEmailCode;
     }
@@ -177,7 +172,6 @@ public class Secret {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public Long getPendingEmailTimestamp() {
         return pendingEmailTimestamp;
     }
@@ -187,7 +181,6 @@ public class Secret {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public int getPendingEmailAttempts() {
         return pendingEmailAttempts != null ? pendingEmailAttempts : 0;
     }

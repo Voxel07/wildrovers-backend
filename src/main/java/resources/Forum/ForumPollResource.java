@@ -1,5 +1,7 @@
 package resources.Forum;
 
+import tools.jackson.databind.node.ArrayNode;
+
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.*;
@@ -78,7 +80,7 @@ public class ForumPollResource {
         model.User viewer = userPrincipalResolver.resolveUser();
         String viewerRole = viewer != null ? viewer.getRole() : Roles.VSISITOR;
         // Returns voter names per option (empty for anonymous polls); hidden polls look missing
-        jakarta.json.JsonArray result = forumPollOrm.getVoterNames(pollId, viewerRole);
+        ArrayNode result = forumPollOrm.getVoterNames(pollId, viewerRole);
         if (result == null) {
             return Response.status(Response.Status.NOT_FOUND).entity("Umfrage nicht gefunden").build();
         }

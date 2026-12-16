@@ -1,5 +1,8 @@
 package resources.Forum;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
+
 // Explicit JAX-RS imports — avoids ambiguity with java.nio.file.Path
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -88,11 +91,10 @@ public class ForumImageUploadResource {
                 return Response.status(400).entity("Ungültiges Bildformat").build();
             }
 
-            jakarta.json.JsonObject result = jakarta.json.Json.createObjectBuilder()
-                .add("url", imageStore.signedUrl(tempId, "thumb", filename))
-                .add("fullUrl", imageStore.signedUrl(tempId, "full", filename))
-                .add("tempId", tempId)
-                .build();
+            ObjectNode result = JsonNodeFactory.instance.objectNode()
+                .put("url", imageStore.signedUrl(tempId, "thumb", filename))
+                .put("fullUrl", imageStore.signedUrl(tempId, "full", filename))
+                .put("tempId", tempId);
 
             return Response.ok(result).build();
 

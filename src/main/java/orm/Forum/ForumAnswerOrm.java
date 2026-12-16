@@ -1,5 +1,8 @@
 package orm.Forum;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
+
 import java.util.List;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -98,7 +101,7 @@ public class ForumAnswerOrm {
      * @return {@code index} (0-based) and {@code answerId}, or null if there is no such answer
      */
     @WithSpan
-    public jakarta.json.JsonObject locate(Long postId, Long answerId, Long since) {
+    public ObjectNode locate(Long postId, Long answerId, Long since) {
         ForumAnswer target;
         if (answerId != null) {
             target = em.find(ForumAnswer.class, answerId);
@@ -110,7 +113,7 @@ public class ForumAnswerOrm {
                     .setParameter("post", postId).setParameter("since", since)
                     .setMaxResults(1).getResultList();
             if (found.isEmpty()) return null;
-            target = found.get(0);
+            target = found.getFirst();
         } else {
             return null;
         }
@@ -121,10 +124,9 @@ public class ForumAnswerOrm {
                 .setParameter("created", target.getCreationDate())
                 .setParameter("id", target.getId())
                 .getSingleResult();
-        return jakarta.json.Json.createObjectBuilder()
-                .add("answerId", target.getId())
-                .add("index", index)
-                .build();
+        return JsonNodeFactory.instance.objectNode()
+                .put("answerId", target.getId())
+                .put("index", index);
     }
 
     /** Author ids of the post and of its earlier answers, without duplicates (deleted authors are skipped). */
@@ -316,7 +318,7 @@ public class ForumAnswerOrm {
             em.persist(vote);
             if ("LIKE".equals(targetType)) likes++; else dislikes++;
         } else {
-            ForumAnswerVote existing = votes.get(0);
+            ForumAnswerVote existing = votes.getFirst();
             if (existing.getVoteType().equals(targetType)) {
                 em.remove(existing);
                 myVote = null;
@@ -335,11 +337,11 @@ public class ForumAnswerOrm {
         answer.setLikes(likes);
         answer.setDislikes(dislikes);
 
-        jakarta.json.JsonObjectBuilder result = jakarta.json.Json.createObjectBuilder()
-                .add("likes", likes)
-                .add("dislikes", dislikes);
-        if (myVote != null) result.add("myVote", myVote);
-        else result.addNull("myVote");
-        return Response.ok(result.build()).build();
+        ObjectNode result = JsonNodeFactory.instance.objectNode()
+                .put("likes", likes)
+                .put("dislikes", dislikes);
+        if (myVote != null) result.put("myVote", myVote);
+        else result.putNull("myVote");
+        return Response.ok(result).build();
     }
 }

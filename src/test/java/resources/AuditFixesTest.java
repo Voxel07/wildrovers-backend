@@ -218,6 +218,14 @@ class AuditFixesTest {
     }
 
     @Test
+    void signupChecksThePasswordPolicy() {
+        given().contentType(ContentType.JSON)
+                .body("{\"userName\":\"audit-signup-pw\",\"email\":\"audit-signup-pw@test.local\",\"password\":\"short\",\"firstName\":\"N\",\"lastName\":\"U\"}")
+                .put("/user").then().statusCode(400)
+                .body(org.hamcrest.Matchers.containsString("Das Passwort muss mindestens 8 Zeichen lang sein."));
+    }
+
+    @Test
     void signupTrimsTheUserNameStripsHtmlFromNamesAndStoresACostTwelveHash() {
         given().contentType(ContentType.JSON)
                 .body("{\"userName\":\"  audit-signup1  \",\"email\":\"audit-signup1@test.local\",\"password\":\"test1234\","

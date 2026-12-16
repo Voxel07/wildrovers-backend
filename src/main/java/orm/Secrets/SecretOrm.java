@@ -139,16 +139,16 @@ public class SecretOrm {
                 .setParameter("email", email)
                 .setMaxResults(1)
                 .getResultList();
-        if (users.isEmpty() || users.get(0).getSecret() == null) {
+        if (users.isEmpty() || users.getFirst().getSecret() == null) {
             return null;
         }
         // Authentik owns linked accounts; a local password would outlive a block or group change there.
-        if (users.get(0).isOidcLinked()) {
-            Telemetry.event("password_reset.oidc_account_skipped", "user.id", users.get(0).getId());
+        if (users.getFirst().isOidcLinked()) {
+            Telemetry.event("password_reset.oidc_account_skipped", "user.id", users.getFirst().getId());
             return null;
         }
         String token = java.util.UUID.randomUUID().toString();
-        Secret secret = users.get(0).getSecret();
+        Secret secret = users.getFirst().getSecret();
         secret.setResetToken(hashResetToken(token));
         secret.setResetTokenTimestamp(tools.Time.currentTimeInMillis());
         return token;
@@ -160,7 +160,7 @@ public class SecretOrm {
             return em.createQuery("SELECT s FROM Secret s WHERE s.resetToken = :val", Secret.class)
                     .setParameter("val", hashResetToken(token))
                     .getSingleResult();
-        } catch (Exception e) {
+        } catch (Exception _) {
             Telemetry.event("password_reset.token_not_found");
             return null;
         }

@@ -76,7 +76,7 @@ public class LocalJwtAuthMechanism implements HttpAuthenticationMechanism {
                 return json.contains("\"iss\":\"wildrovers\"")
                         || json.contains("\"iss\" : \"wildrovers\"");
             }
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             // Malformed tokens are left for the remaining mechanisms to reject.
         }
         return false;

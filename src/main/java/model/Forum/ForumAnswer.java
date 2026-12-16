@@ -8,7 +8,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.GeneratedValue;
-import jakarta.json.bind.annotation.JsonbTransient;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.Column;
 import jakarta.persistence.FetchType;
@@ -42,7 +41,6 @@ public class ForumAnswer {
 
     /** Content as plain text for the forum search; kept in step by {@link #setContent}. */
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "search_text", columnDefinition = "LONGTEXT")
     private String searchText;
 
@@ -57,7 +55,6 @@ public class ForumAnswer {
     private Long dislikes;
 
     @JsonIgnore
-    @JsonbTransient
     @ManyToOne(fetch=FetchType.LAZY)
     @JoinColumn(name="post_id", referencedColumnName="id")
     private ForumPost post;
@@ -67,12 +64,13 @@ public class ForumAnswer {
     private User creator;
 
     @JsonIgnore
-    @JsonbTransient
     @ManyToOne(fetch=FetchType.LAZY)
     @JoinColumn(name = "editor_id",referencedColumnName = "id")
     private User editor;
 
 
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public ForumAnswer(){}
 
     public ForumAnswer(String content, Long creationDate, Long editDate, Long likes, Long dislikes) {
@@ -91,7 +89,7 @@ public class ForumAnswer {
         this.id = id;
     }
 
-    @jakarta.json.bind.annotation.JsonbTypeSerializer(tools.ForumContentSerializer.class)
+    @tools.jackson.databind.annotation.JsonSerialize(using = tools.ForumContentSerializer.class)
     public String getContent() {
         return content;
     }
@@ -102,7 +100,6 @@ public class ForumAnswer {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getSearchText() {
         return searchText;
     }
@@ -152,19 +149,16 @@ public class ForumAnswer {
         this.dislikes = dislikes;
     }
     @JsonIgnore
-    @JsonbTransient
     public ForumPost getPost() {
         return post;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setPost(ForumPost post) {
         this.post = post;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public User getCreatorObj(){
         return creator;
     }
@@ -185,13 +179,11 @@ public class ForumAnswer {
         this.creator = creator;
     }
     @JsonIgnore
-    @JsonbTransient
     public User getEditor() {
         return editor;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setEditor(User editor) {
         this.editor = editor;
     }

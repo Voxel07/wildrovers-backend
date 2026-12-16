@@ -11,7 +11,6 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.SequenceGenerator;
-import jakarta.json.bind.annotation.JsonbTransient;
 import model.Forum.ForumPost;
 import model.User;
 import jakarta.persistence.ManyToMany;
@@ -37,7 +36,7 @@ public class Polls {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "post_id")
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private ForumPost post;
 
     @org.hibernate.annotations.BatchSize(size = 200)
@@ -46,7 +45,7 @@ public class Polls {
 
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(name = "FORUM_POLL_VOTES", joinColumns = @JoinColumn(name = "poll_id"), inverseJoinColumns = @JoinColumn(name = "user_id"))
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private List<User> votedUsers = new ArrayList<>();
 
     @Column(name = "allow_multiple", columnDefinition = "boolean default false")

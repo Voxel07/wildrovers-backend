@@ -68,7 +68,7 @@ public class ImageDecodeGate {
             if (permits.tryAcquire(waitMillis, TimeUnit.MILLISECONDS)) {
                 return true;
             }
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
         }
         Telemetry.warn("Image decoding busy, upload rejected", "image.decode.available", permits.availablePermits());

@@ -1,5 +1,8 @@
 package orm.Forum;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
+
 //Datentypen
 import java.util.List;
 import java.util.HashMap;
@@ -173,8 +176,8 @@ public class ForumPostOrm {
                 .setParameter("id", postId)
                 .getResultList();
         if (rows.isEmpty()) return null;
-        String visibility = (String) rows.get(0)[1];
-        return new NotificationInfo((String) rows.get(0)[0],
+        String visibility = (String) rows.getFirst()[1];
+        return new NotificationInfo((String) rows.getFirst()[0],
                 visibility == null || visibility.isBlank() ? model.Users.Roles.VSISITOR : visibility);
     }
 
@@ -619,7 +622,7 @@ public class ForumPostOrm {
                 post.setDislikes(post.getDislikes() + 1);
             }
         } else {
-            model.Forum.ForumPostVote existingVote = votes.get(0);
+            model.Forum.ForumPostVote existingVote = votes.getFirst();
             if (existingVote.getVoteType().equals(targetType)) {
                 em.remove(existingVote);
                 myVote = null;
@@ -649,12 +652,12 @@ public class ForumPostOrm {
             return Response.status(500).entity("Fehler beim Speichern der Stimme").build();
         }
 
-        jakarta.json.JsonObjectBuilder result = jakarta.json.Json.createObjectBuilder()
-                .add("likes", post.getLikes())
-                .add("dislikes", post.getDislikes());
-        if (myVote != null) result.add("myVote", myVote);
-        else result.addNull("myVote");
-        return Response.ok(result.build()).build();
+        ObjectNode result = JsonNodeFactory.instance.objectNode()
+                .put("likes", post.getLikes())
+                .put("dislikes", post.getDislikes());
+        if (myVote != null) result.put("myVote", myVote);
+        else result.putNull("myVote");
+        return Response.ok(result).build();
     }
 
     /** The user's vote on a post: "LIKE", "DISLIKE" or null. */
@@ -668,7 +671,7 @@ public class ForumPostOrm {
                 .setParameter("postId", postId)
                 .setMaxResults(1)
                 .getResultList();
-        return types.isEmpty() ? null : types.get(0);
+        return types.isEmpty() ? null : types.getFirst();
     }
 
     /**
@@ -710,7 +713,7 @@ public class ForumPostOrm {
                     .setParameter("userId", userId)
                     .setParameter("postId", postId)
                     .executeUpdate();
-            return new ViewResult(true, markers.get(0));
+            return new ViewResult(true, markers.getFirst());
         }
         // Only ids are needed: loading the post would read its whole text and its author.
         List<Object[]> found = em.createQuery(
@@ -719,8 +722,8 @@ public class ForumPostOrm {
                 .setParameter("postId", postId)
                 .setParameter("userId", userId)
                 .getResultList();
-        if (found.isEmpty() || found.get(0)[2] == null) return new ViewResult(false, null);
-        Long topicId = (Long) found.get(0)[1];
+        if (found.isEmpty() || found.getFirst()[2] == null) return new ViewResult(false, null);
+        Long topicId = (Long) found.getFirst()[1];
 
         ForumPostView view = new ForumPostView();
         view.setUser(em.getReference(User.class, userId));
@@ -781,12 +784,11 @@ public class ForumPostOrm {
         return Response.ok(moderationState(post)).build();
     }
 
-    private static jakarta.json.JsonObject moderationState(ForumPost post) {
-        return jakarta.json.Json.createObjectBuilder()
-                .add("id", post.getId())
-                .add("pinned", post.isPinned())
-                .add("locked", post.isLocked())
-                .build();
+    private static ObjectNode moderationState(ForumPost post) {
+        return JsonNodeFactory.instance.objectNode()
+                .put("id", post.getId())
+                .put("pinned", post.isPinned())
+                .put("locked", post.isLocked());
     }
 
     /**
@@ -819,8 +821,8 @@ public class ForumPostOrm {
         post.setTopic(target);
         if (source != null) ForumCounters.adjust(em, "ForumTopic", "postCount", source.getId(), -1);
         ForumCounters.adjust(em, "ForumTopic", "postCount", target.getId(), 1);
-        return Response.ok(jakarta.json.Json.createObjectBuilder()
-                .add("id", post.getId()).add("topicId", target.getId()).build()).build();
+        return Response.ok(JsonNodeFactory.instance.objectNode()
+                .put("id", post.getId()).put("topicId", target.getId())).build();
     }
 
     /** Whether the post takes no new answers from non-moderators. False for unknown posts. */
@@ -828,6 +830,6 @@ public class ForumPostOrm {
         if (postId == null) return false;
         List<Boolean> rows = em.createQuery("SELECT p.locked FROM ForumPost p WHERE p.id = :id", Boolean.class)
                 .setParameter("id", postId).getResultList();
-        return !rows.isEmpty() && Boolean.TRUE.equals(rows.get(0));
+        return !rows.isEmpty() && Boolean.TRUE.equals(rows.getFirst());
     }
 }
