@@ -24,6 +24,9 @@ public class TeamRulesOrm {
     static final int MAX_TITLE = 200;
     static final int MAX_TEXT = 5000;
     static final int MAX_NOTE = 2000;
+    /** Deepest bylaw level: 0 = §5, 1 = §5.1, 2 = §5.1.1. */
+    static final int MAX_LEVEL = 2;
+    private static final java.util.regex.Pattern BYLAW_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
     private static final Jsonb JSONB = JsonbBuilder.create();
 
@@ -107,6 +110,7 @@ public class TeamRulesOrm {
             general.add(new TeamRulesContent.GeneralRule(title, body));
         }
         List<TeamRulesContent.Bylaw> bylaws = new ArrayList<>();
+        java.util.Set<String> ids = new java.util.HashSet<>();
         for (TeamRulesContent.Bylaw bylaw : nonNull(request.content().bylaws())) {
             if (bylaw == null) continue;
             String section = text(bylaw.section());
@@ -121,7 +125,13 @@ public class TeamRulesOrm {
             if (section.isEmpty()) return CleanResult.error("Jeder Paragraph braucht eine Überschrift.");
             if (section.length() > MAX_TITLE) return CleanResult.error("Die Überschrift „" + section + "“ ist zu lang.");
             if (paragraphs.size() > MAX_PARAGRAPHS) return CleanResult.error("„" + section + "“ hat zu viele Absätze.");
-            bylaws.add(new TeamRulesContent.Bylaw(section, paragraphs));
+            // Ids must be simple and unique; others are dropped (the section then has none).
+            String id = bylaw.id() != null && BYLAW_ID.matcher(bylaw.id()).matches() && ids.add(bylaw.id()) ? bylaw.id() : null;
+            // The first section is a main one, and a section is at most one level below the one before.
+            int previousLevel = bylaws.isEmpty() ? -1 : bylaws.get(bylaws.size() - 1).level();
+            int level = Math.max(0, Math.min(Math.min(MAX_LEVEL, previousLevel + 1),
+                    bylaw.level() == null ? 0 : bylaw.level()));
+            bylaws.add(new TeamRulesContent.Bylaw(id, section, level, paragraphs));
         }
         if (general.size() > MAX_ENTRIES || bylaws.size() > MAX_ENTRIES) return CleanResult.error("Das Regelwerk hat zu viele Einträge.");
         if (general.isEmpty() && bylaws.isEmpty()) return CleanResult.error("Das Regelwerk darf nicht leer sein.");

@@ -27,6 +27,9 @@ final class NotificationMail {
     private static final String ACCENT = "#ff9800";
     private static final String TEXT = "#e6e6e6";
     private static final String MUTED = "#9aa5ad";
+    /** Footer link: lighter than the footer text, so it reads as a link on the dark card. */
+    private static final String FOOTER_LINK = "#cfd8dc";
+    private static final String BUTTON_TEXT = "#1e1e1e";
     private static final String FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 
     /** Section order and headings of the digest. */
@@ -58,12 +61,11 @@ final class NotificationMail {
 
         StringBuilder body = new StringBuilder();
         StringBuilder text = new StringBuilder();
+        // The digest holds only news not yet seen on the site, so it speaks of the last visit.
         body.append(paragraph("Hallo <strong style=\"color:" + TEXT + ";\">" + escape(batch.username())
-                + "</strong>,<br>seit deiner letzten Mail gibt es "
-                + (count == 1 ? "eine Neuigkeit" : "<strong style=\"color:" + ACCENT + ";\">" + count + " Neuigkeiten</strong>")
-                + " bei den Wild Rovers:"));
-        text.append("Hallo ").append(nullToEmpty(batch.username())).append(",\n\nseit deiner letzten Mail gibt es ")
-                .append(count == 1 ? "eine Neuigkeit" : count + " Neuigkeiten").append(" bei den Wild Rovers:\n");
+                + "</strong>,<br>seit deinem letzten Besuch auf der Seite ist Folgendes passiert:"));
+        text.append("Hallo ").append(nullToEmpty(batch.username()))
+                .append(",\n\nseit deinem letzten Besuch auf der Seite ist Folgendes passiert:\n");
 
         for (Map.Entry<String, List<NotificationService.DeliveryItem>> section : grouped.entrySet()) {
             if (section.getValue().isEmpty())
@@ -142,8 +144,13 @@ final class NotificationMail {
         return "<!DOCTYPE html><html lang=\"de\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<meta name=\"color-scheme\" content=\"dark\"><meta name=\"supported-color-schemes\" content=\"dark\">"
-                + "<title>" + escape(title) + "</title></head>"
-                + "<body style=\"margin:0;padding:0;background:" + PAGE + ";\">"
+                + "<title>" + escape(title) + "</title>"
+                // Mail clients give links their own colours (blue, or pink when visited); the colour
+                // also sits on a span inside every link (see link()), these rules cover the rest.
+                + "<style>a{color:inherit;}"
+                + "a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important;}"
+                + "u+#body a,#MessageViewBody a{color:inherit;text-decoration:none;}</style></head>"
+                + "<body id=\"body\" style=\"margin:0;padding:0;background:" + PAGE + ";\">"
                 // Hidden preview text shown next to the subject in the inbox.
                 + "<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;color:" + PAGE + ";\">"
                 + escape(preheader) + "&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>"
@@ -165,8 +172,7 @@ final class NotificationMail {
                 + "<tr><td style=\"padding:20px 32px 26px;border-top:1px solid " + BORDER + ";font-family:" + FONT
                 + ";font-size:12px;line-height:1.6;color:#6b747b;\">"
                 + "Du erh&auml;ltst diese Mail, weil du E-Mail-Benachrichtigungen aktiviert hast.<br>"
-                + "<a href=\"" + escape(frontendUrl) + "/Profil\" style=\"color:" + MUTED
-                + ";text-decoration:underline;\">Benachrichtigungen verwalten</a>"
+                + link(frontendUrl + "/Profil", "Benachrichtigungen verwalten", FOOTER_LINK, "text-decoration:underline;")
                 + "</td></tr></table></td></tr></table></body></html>";
     }
 
@@ -199,9 +205,9 @@ final class NotificationMail {
                 .append(escape(WHEN.format(Instant.ofEpochMilli(item.occurredAt()).atZone(ZONE)))).append("</div></td>");
         if (linkable(item)) {
             row.append("<td align=\"right\" valign=\"middle\" style=\"padding:12px 14px 12px 0;white-space:nowrap;\">")
-                    .append("<a href=\"").append(escape(item.url())).append("\" style=\"font-family:").append(FONT)
-                    .append(";font-size:14px;font-weight:600;color:").append(ACCENT)
-                    .append(";text-decoration:none;\">Ansehen&nbsp;&rsaquo;</a></td>");
+                    .append(link(item.url(), "Ansehen&nbsp;&rsaquo;", ACCENT,
+                            "font-family:" + FONT + ";font-size:14px;font-weight:600;text-decoration:none;"))
+                    .append("</td>");
         }
         return row.append("</tr></table>").toString();
     }
@@ -214,9 +220,19 @@ final class NotificationMail {
     private static String button(String label, String url) {
         return "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" align=\"center\" style=\"margin:26px auto 22px;\">"
                 + "<tr><td align=\"center\" bgcolor=\"" + ACCENT + "\" style=\"border-radius:8px;background:" + ACCENT + ";\">"
-                + "<a href=\"" + escape(url) + "\" style=\"display:inline-block;padding:13px 28px;font-family:" + FONT
-                + ";font-size:16px;font-weight:700;color:#1e1e1e;text-decoration:none;border-radius:8px;\">" + escape(label)
-                + "</a></td></tr></table>";
+                + link(url, escape(label), BUTTON_TEXT, "display:inline-block;padding:13px 28px;font-family:" + FONT
+                        + ";font-size:16px;font-weight:700;text-decoration:none;border-radius:8px;")
+                + "</td></tr></table>";
+    }
+
+    /**
+     * A link in {@code color}. The colour is also set on a span inside, because some clients
+     * (Outlook, Gmail apps, dark modes) replace the colour of the link itself.
+     * {@code labelHtml} must already be escaped.
+     */
+    private static String link(String url, String labelHtml, String color, String style) {
+        return "<a href=\"" + escape(url) + "\" style=\"" + style + "color:" + color + ";\">"
+                + "<span style=\"color:" + color + ";\">" + labelHtml + "</span></a>";
     }
 
     private static String footerText(String frontendUrl) {

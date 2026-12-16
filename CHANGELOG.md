@@ -5,6 +5,8 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+## [0.4.3] 16.12.2026
+
 ### Upgrade notes
 - Apply the four migrations before deploying, in this order (schema validation). All are safe to
   re-run. Tested on MariaDB 11.4 and 12.3.
@@ -50,14 +52,25 @@ All notable changes to the Wild Rovers backend. The format follows
   for Frischling and up; `POST /versions` (Vorstand, Admin) publishes a new version;
   `PUT /versions/{number}` (Vorstand, Admin) corrects a published version in place (same number,
   `updatedAt`/`updatedByName` record the last edit).
+- Team rules bylaws keep an optional `id` (stable across versions; letters, digits, `-`, `_`, at
+  most 64, unique) and `level` (0 = §5, 1 = §5.1, 2 = §5.1.1; the first section is 0 and a
+  section is at most one level below the one before). Older stored versions without them read as
+  before; no migration needed.
 
 ### Changed
+- News mails greet with "seit deinem letzten Besuch auf der Seite ist Folgendes passiert:"
+  instead of "seit deiner letzten Mail gibt es … Neuigkeiten" (the mail holds only news not yet
+  seen on the site).
 - Edits of a post notify forum subscribers at most once per 30 minutes (counted from the post's
   last forum news), instead of on every save.
 - Deleting a topic or category deletes its posts the same way as deleting a single post, so fee
   years and events lose their links to them (fee years kept a dangling post id before).
 
 ### Fixed
+- Notification mails: links keep their colours in mail clients that recolour links ("Ansehen"
+  showed pink, the "Zur Website" button text pink on orange, "Benachrichtigungen verwalten" blue).
+  The colour also sits on a span inside each link, plus a small `<style>` block for Gmail and
+  Apple Mail; the footer link is lighter.
 - Forum search: no-break spaces (the editor writes every space as one) count as spaces in the
   search text, so snippets wrap on phones.
 - Titles and names (posts, topics, gallery albums and locations, event locations, profile

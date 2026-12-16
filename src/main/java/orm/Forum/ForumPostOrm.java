@@ -40,6 +40,9 @@ public class ForumPostOrm {
     @Inject
     ForumImageStore imageStore;
 
+    @org.eclipse.microprofile.config.inject.ConfigProperty(name = "quarkus.datasource.db-kind")
+    String dbKind;
+
     /**
      * Order of post lists. A topic page shows pinned posts first, then the posts with the most
      * recent activity (new post or answer); other lists (a user's posts) are newest first.
@@ -895,6 +898,122 @@ public class ForumPostOrm {
         for (int i = 0; i < terms.size(); i++) query.setParameter("t" + i, likePattern(terms.get(i)));
     }
 
+    /** InnoDB's default full-text stopwords: a required stopword would match nothing. */
+    private static final java.util.Set<String> FULLTEXT_STOPWORDS = java.util.Set.of("about", "are", "com", "for",
+            "from", "how", "that", "the", "this", "was", "what", "when", "where", "who", "will", "with", "und", "www");
+    private static final java.util.regex.Pattern FULLTEXT_WORD = java.util.regex.Pattern.compile("[\\p{L}\\p{N}]{3,84}");
+
+    /**
+     * Boolean-mode full-text expression that every match must satisfy: each search word that
+     * InnoDB indexes (letters and digits only, 3 to 84 characters, no stopword) as a required
+     * prefix ({@code +word*}). Null if no word qualifies; then only the LIKE scan can answer.
+     */
+    static String fulltextExpression(List<String> terms) {
+        String expression = terms.stream()
+                .filter(t -> FULLTEXT_WORD.matcher(t).matches() && !FULLTEXT_STOPWORDS.contains(t))
+                .map(t -> "+" + t + "*")
+                .collect(java.util.stream.Collectors.joining(" "));
+        return expression.isEmpty() ? null : expression;
+    }
+
+    /** Whether FULLTEXT indexes exist on both search columns; checked once (MariaDB only). */
+    private volatile Boolean fulltextAvailable;
+
+    private boolean fulltextAvailable() {
+        Boolean available = fulltextAvailable;
+        if (available != null) return available;
+        if (!"mariadb".equals(dbKind) && !"mysql".equals(dbKind)) {
+            fulltextAvailable = false; // tests run on H2
+            return false;
+        }
+        try {
+            Number count = (Number) em.createNativeQuery(
+                    "SELECT COUNT(DISTINCT TABLE_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() "
+                            + "AND INDEX_TYPE = 'FULLTEXT' AND COLUMN_NAME = 'search_text' "
+                            + "AND TABLE_NAME IN ('FORUM_POSTS', 'FORUM_ANSWERS')").getSingleResult();
+            available = count.intValue() == 2;
+        } catch (RuntimeException e) {
+            Telemetry.error("Checking the forum search indexes failed", e);
+            available = false;
+        }
+        fulltextAvailable = available;
+        return available;
+    }
+
+    /** Native SQL twin of {@link ForumPage#visibilityClause} for the category alias {@code c}. */
+    private static String visibilitySql(List<String> visibleRoles) {
+        if (visibleRoles.isEmpty()) return "(c.id IS NULL)";
+        return "(c.id IS NULL OR c.visibility IS NULL OR c.visibility = '' OR c.visibility IN (:visibleRoles))";
+    }
+
+    private static String termsSql(String column, int count) {
+        StringBuilder clause = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            clause.append(" AND LOWER(").append(column).append(") LIKE :t").append(i).append(" ESCAPE '!'");
+        }
+        return clause.toString();
+    }
+
+    /**
+     * Matching post ids (id, creationDate) and answer ids (postId, answerId, creationDate), newest
+     * first, at most {@link #SEARCH_MAX_MATCHES} each. With FULLTEXT indexes the index narrows the
+     * rows and the LIKE check keeps the exact rule (every word as a substring); a word then has to
+     * start a word in the text. Without them every post and answer is scanned.
+     */
+    @SuppressWarnings("unchecked")
+    private List<Object[]>[] searchMatches(List<String> terms, List<String> visibleRoles) {
+        String fulltext = fulltextAvailable() ? fulltextExpression(terms) : null;
+        if (fulltext != null) {
+            String visible = visibilitySql(visibleRoles);
+            jakarta.persistence.Query postQuery = em.createNativeQuery(
+                    "SELECT fp.id, fp.creationDate FROM FORUM_POSTS fp LEFT JOIN FORUM_TOPIC t ON t.id = fp.topic_id "
+                            + "LEFT JOIN FORUM_CATEGORY c ON c.id = t.category_id WHERE " + visible
+                            + " AND MATCH(fp.search_text) AGAINST(:ft IN BOOLEAN MODE)" + termsSql("fp.search_text", terms.size())
+                            + " ORDER BY fp.creationDate DESC");
+            jakarta.persistence.Query answerQuery = em.createNativeQuery(
+                    "SELECT a.post_id, a.id, a.creationDate FROM FORUM_ANSWERS a JOIN FORUM_POSTS p ON p.id = a.post_id "
+                            + "LEFT JOIN FORUM_TOPIC t ON t.id = p.topic_id LEFT JOIN FORUM_CATEGORY c ON c.id = t.category_id "
+                            + "WHERE " + visible + " AND MATCH(a.search_text) AGAINST(:ft IN BOOLEAN MODE)"
+                            + termsSql("a.search_text", terms.size()) + " ORDER BY a.creationDate DESC, a.id DESC");
+            for (jakarta.persistence.Query q : List.of(postQuery, answerQuery)) {
+                ForumPage.bindVisibility(q, visibleRoles);
+                bindTerms(q, terms);
+                q.setParameter("ft", fulltext);
+                q.setMaxResults(SEARCH_MAX_MATCHES);
+            }
+            return new List[] { toLongRows(postQuery.getResultList()), toLongRows(answerQuery.getResultList()) };
+        }
+        String visible = ForumPage.visibilityClause("c", visibleRoles);
+        TypedQuery<Object[]> postQuery = em.createQuery(
+                "SELECT fp.id, fp.creationDate FROM ForumPost fp LEFT JOIN fp.topic t LEFT JOIN t.category c WHERE "
+                        + visible + termsClause("fp.searchText", terms.size())
+                        + " ORDER BY fp.creationDate DESC", Object[].class);
+        TypedQuery<Object[]> answerQuery = em.createQuery(
+                "SELECT p.id, a.id, a.creationDate FROM ForumAnswer a JOIN a.post p LEFT JOIN p.topic t "
+                        + "LEFT JOIN t.category c WHERE " + visible + termsClause("a.searchText", terms.size())
+                        + " ORDER BY a.creationDate DESC, a.id DESC", Object[].class);
+        for (TypedQuery<Object[]> q : List.of(postQuery, answerQuery)) {
+            ForumPage.bindVisibility(q, visibleRoles);
+            bindTerms(q, terms);
+            q.setMaxResults(SEARCH_MAX_MATCHES);
+        }
+        return new List[] { postQuery.getResultList(), answerQuery.getResultList() };
+    }
+
+    /** Native rows as Object[] of Long (the driver may return other numeric types). */
+    private static List<Object[]> toLongRows(List<?> rows) {
+        List<Object[]> out = new java.util.ArrayList<>(rows.size());
+        for (Object row : rows) {
+            Object[] cells = (Object[]) row;
+            Object[] converted = new Object[cells.length];
+            for (int i = 0; i < cells.length; i++) {
+                converted[i] = cells[i] == null ? null : ((Number) cells[i]).longValue();
+            }
+            out.add(converted);
+        }
+        return out;
+    }
+
     /**
      * Full-text search over post titles, post texts and answers the reader may see. Every word
      * must occur (in any order) in the same post or answer. Results are grouped per post and
@@ -904,23 +1023,9 @@ public class ForumPostOrm {
     public ForumPage<SearchHit> search(String query, List<String> visibleRoles, Integer page, Integer size) {
         List<String> terms = searchTerms(query);
         if (terms.isEmpty()) return new ForumPage<>(List.of(), 0);
-        String visible = ForumPage.visibilityClause("c", visibleRoles);
-
-        jakarta.persistence.TypedQuery<Object[]> postQuery = em.createQuery(
-                "SELECT fp.id, fp.creationDate FROM ForumPost fp LEFT JOIN fp.topic t LEFT JOIN t.category c WHERE "
-                        + visible + termsClause("fp.searchText", terms.size())
-                        + " ORDER BY fp.creationDate DESC", Object[].class);
-        ForumPage.bindVisibility(postQuery, visibleRoles);
-        bindTerms(postQuery, terms);
-        List<Object[]> postRows = postQuery.setMaxResults(SEARCH_MAX_MATCHES).getResultList();
-
-        jakarta.persistence.TypedQuery<Object[]> answerQuery = em.createQuery(
-                "SELECT p.id, a.id, a.creationDate FROM ForumAnswer a JOIN a.post p LEFT JOIN p.topic t "
-                        + "LEFT JOIN t.category c WHERE " + visible + termsClause("a.searchText", terms.size())
-                        + " ORDER BY a.creationDate DESC, a.id DESC", Object[].class);
-        ForumPage.bindVisibility(answerQuery, visibleRoles);
-        bindTerms(answerQuery, terms);
-        List<Object[]> answerRows = answerQuery.setMaxResults(SEARCH_MAX_MATCHES).getResultList();
+        List<Object[]>[] rows = searchMatches(terms, visibleRoles);
+        List<Object[]> postRows = rows[0];
+        List<Object[]> answerRows = rows[1];
 
         // Group per post: whether the post matches, its newest matching answer and the newest match date.
         record Match(boolean post, Long answerId, long answers, long at) { }

@@ -86,6 +86,23 @@ class TeamRulesResourceTest {
     }
 
     @Test @TestSecurity(user = "rulesBoard", roles = "Vorstand")
+    void sectionIdsAndSubParagraphLevelsAreKept() {
+        given().contentType(ContentType.JSON)
+                .body("{\"label\":\"Unterparagraphen\",\"content\":{\"bylaws\":["
+                        + "{\"id\":\"sub-a\",\"section\":\"Einer\",\"level\":1,\"paragraphs\":[\"a\"]},"   // first: main section
+                        + "{\"id\":\"sub-b\",\"section\":\"Zwei\",\"level\":2,\"paragraphs\":[\"b\"]},"   // skips a level: 1
+                        + "{\"id\":\"sub-a\",\"section\":\"Drei\",\"level\":1,\"paragraphs\":[\"c\"]},"   // duplicate id: dropped
+                        + "{\"id\":\"<x>\",\"section\":\"Vier\",\"level\":9,\"paragraphs\":[\"d\"]},"     // invalid id, level at most 2
+                        + "{\"section\":\"Fünf\",\"paragraphs\":[\"e\"]}]}}")
+                .post("/rules/versions").then().statusCode(201);
+        given().get("/rules/current").then().statusCode(200)
+                .body("content.bylaws.level", is(java.util.List.of(0, 1, 1, 2, 0)))
+                .body("content.bylaws[0].id", is("sub-a")).body("content.bylaws[1].id", is("sub-b"))
+                .body("content.bylaws[2].id", nullValue()).body("content.bylaws[3].id", nullValue())
+                .body("content.bylaws[4].section", is("Fünf"));
+    }
+
+    @Test @TestSecurity(user = "rulesBoard", roles = "Vorstand")
     void invalidVersionsAreRejected() {
         given().contentType(ContentType.JSON).body("{\"label\":\"x\"}").post("/rules/versions").then().statusCode(400);
         given().contentType(ContentType.JSON).body("{\"label\":\"\",\"content\":{\"general\":[{\"title\":\"a\",\"text\":\"b\"}]}}")

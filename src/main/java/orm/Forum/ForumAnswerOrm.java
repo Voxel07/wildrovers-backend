@@ -165,7 +165,10 @@ public class ForumAnswerOrm {
     Response addAnswerTransactional(ForumAnswer forumAnswer, Long postId, Long userId,
             ForumImageStore.PreparedContent prepared){
         if (postId == null) return Response.status(400).entity("Es muss ein Post angegeben werden").build();
-        ForumPost forumPost = em.find(ForumPost.class, postId);
+        // Lock the post before anything else is read: its answer count and last activity change
+        // below. Without the lock, MariaDB >= 11.6 (innodb_snapshot_isolation) aborts those updates
+        // with "Record has changed since last read" when a vote, view or answer got in between.
+        ForumPost forumPost = em.find(ForumPost.class, postId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if(forumPost == null) return Response.status(404).entity("Post nicht gefunden").build();
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
