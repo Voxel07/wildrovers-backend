@@ -153,7 +153,7 @@ public class TreasuryResource {
         }
         try {
             forumTopicOrm.recordTopicView(topic.getId(), user.getId());
-        } catch (Exception e) {
+        } catch (Exception _) {
             // A parallel request created the marker first (unique key); nothing to do.
             Telemetry.event("treasury.seen_already_recorded", "forum.topic.id", topic.getId());
         }
@@ -391,7 +391,7 @@ public class TreasuryResource {
                     "Beleg zu Buchung " + id);
             changed(user, null, null, null);
             return Response.status(201).entity(saved.info()).build();
-        } catch (IllegalStateException e) {
+        } catch (IllegalStateException _) {
             receiptStore.delete(stored.fileName());
             return Response.status(409).entity("Eine Buchung kann höchstens " + MAX_RECEIPTS + " Belege haben.").build();
         } catch (Exception e) {

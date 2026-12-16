@@ -283,6 +283,15 @@ class AuthResourceTest {
     }
 
     @Test
+    void boardCannotSetAPasswordBelowThePolicy() {
+        String access = login("authAdmin").getCookie("wr_at");
+        given().contentType(ContentType.JSON).cookie("wr_at", access).header(CSRF, "test")
+                .body("{\"id\":962,\"userName\":\"authOther\",\"email\":\"auth-other@test.local\",\"role\":\"Mitglied\",\"isActive\":true,\"password\":\"abc\"}")
+                .post("/user").then().statusCode(400)
+                .body("message", equalTo("Das Passwort muss mindestens 8 Zeichen lang sein."));
+    }
+
+    @Test
     void roleChangeTakesEffectWithoutWaitingForTheCache() {
         String admin = login("authAdmin").getCookie("wr_at");
         String member = login("authOther").getCookie("wr_at");

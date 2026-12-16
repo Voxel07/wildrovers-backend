@@ -16,7 +16,6 @@ import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Column;
 import jakarta.persistence.FetchType;
-import jakarta.json.bind.annotation.JsonbTransient;
 import jakarta.persistence.CascadeType;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.ManyToOne;
@@ -24,7 +23,6 @@ import jakarta.persistence.OneToMany;
 
 // helper
 import helper.Deserialization;
-import jakarta.json.bind.annotation.JsonbTypeDeserializer;
 //Models
 import model.User;
 
@@ -55,7 +53,7 @@ public class ForumCategory {
     @Column(name = "topicCount", columnDefinition = "bigint default 0")
     private Long topicCount;
 
-    @JsonbTypeDeserializer(Deserialization.class)
+    @tools.jackson.databind.annotation.JsonDeserialize(using = Deserialization.class)
     @Digits(integer = 10, fraction = 0, message = "Position muss eine Nummer sein")
     @Min(value = 0, message = "Position must be at least 0")
     @Column(name = "position", columnDefinition = "bigint default 0")
@@ -77,10 +75,11 @@ public class ForumCategory {
     private User creator;
 
     @JsonIgnore
-    @JsonbTransient
     @OneToMany(mappedBy="category",cascade = {CascadeType.ALL},fetch=FetchType.LAZY)
     private List<ForumTopic> topics = new ArrayList<>();
 
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public ForumCategory(){}
 
     public ForumCategory(String category, Long creationDate, Long topicCount, Long position, String visibility, User creator,
@@ -126,7 +125,6 @@ public class ForumCategory {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public User getCreatorObj(){
         return creator;
     }
@@ -140,13 +138,11 @@ public class ForumCategory {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public List<ForumTopic> getTopics() {
         return topics;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setTopics(List<ForumTopic> topics) {
         this.topics = topics;
     }

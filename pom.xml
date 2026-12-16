@@ -10,10 +10,10 @@
     <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-    <quarkus-plugin.version>3.40.2.1</quarkus-plugin.version>
+    <quarkus-plugin.version>4.0.2.1</quarkus-plugin.version>
     <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
     <quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id>
-    <quarkus.platform.version>3.40.2.1</quarkus.platform.version>
+    <quarkus.platform.version>4.0.2.1</quarkus.platform.version>
     <surefire-plugin.version>3.6.1</surefire-plugin.version>
   </properties>
   <dependencyManagement>
@@ -46,7 +46,7 @@
     </dependency>
     <dependency>
       <groupId>io.quarkus</groupId>
-      <artifactId>quarkus-rest-jsonb</artifactId>
+      <artifactId>quarkus-rest-jackson</artifactId>
     </dependency>
     <dependency>
       <groupId>io.quarkus</groupId>
@@ -63,7 +63,7 @@
     <dependency>
       <groupId>io.quarkiverse.bucket4j</groupId>
       <artifactId>quarkus-bucket4j</artifactId>
-      <version>1.0.7</version>
+      <version>4.0.0</version>
     </dependency>
     <dependency>
       <groupId>io.quarkus</groupId>
@@ -137,14 +137,6 @@
       <groupId>com.googlecode.owasp-java-html-sanitizer</groupId>
       <artifactId>owasp-java-html-sanitizer</artifactId>
       <version>20261110.1</version>
-    </dependency>
-    <dependency>
-      <groupId>com.fasterxml.jackson.core</groupId>
-      <artifactId>jackson-annotations</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>com.fasterxml.jackson.core</groupId>
-      <artifactId>jackson-databind</artifactId>
     </dependency>
   </dependencies>
   <build>

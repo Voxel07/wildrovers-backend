@@ -5,8 +5,7 @@ import java.util.List;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.json.bind.Jsonb;
-import jakarta.json.bind.JsonbBuilder;
+import tools.jackson.databind.json.JsonMapper;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.transaction.Transactional;
@@ -28,10 +27,12 @@ public class TeamRulesOrm {
     static final int MAX_LEVEL = 2;
     private static final java.util.regex.Pattern BYLAW_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,64}");
 
-    private static final Jsonb JSONB = JsonbBuilder.create();
-
     @Inject
     EntityManager em;
+
+    /** Quarkus' configured mapper, so stored rules JSON is written like API responses (nulls left out). */
+    @Inject
+    JsonMapper json;
 
     /** A version without its text, for the version list. */
     @io.quarkus.runtime.annotations.RegisterForReflection
@@ -63,7 +64,7 @@ public class TeamRulesOrm {
         List<TeamRulesVersion> versions = em.createQuery(
                 "SELECT v FROM TeamRulesVersion v ORDER BY v.versionNumber DESC", TeamRulesVersion.class)
                 .getResultList();
-        Integer newest = versions.isEmpty() ? null : versions.get(0).getVersionNumber();
+        Integer newest = versions.isEmpty() ? null : versions.getFirst().getVersionNumber();
         return versions.stream().map(v -> new VersionSummary(v.getId(), v.getVersionNumber(), v.getLabel(),
                 v.getChangeNote(), v.getEffectiveFrom(), v.getCreatedAt(), v.getCreatedByName(),
                 v.getUpdatedAt(), v.getUpdatedByName(), v.getVersionNumber().equals(newest))).toList();
@@ -80,9 +81,9 @@ public class TeamRulesOrm {
                 "SELECT v FROM TeamRulesVersion v WHERE v.versionNumber = :number", TeamRulesVersion.class)
                 .setParameter("number", wanted).getResultList();
         if (found.isEmpty()) return null;
-        TeamRulesVersion v = found.get(0);
+        TeamRulesVersion v = found.getFirst();
         return VersionDetail.of(v, v.getVersionNumber().equals(newest),
-                JSONB.fromJson(v.getContent(), TeamRulesContent.class));
+                json.readValue(v.getContent(), TeamRulesContent.class));
     }
 
     /** Outcome of {@link #clean}: the cleaned version, or the error message for the client. */
@@ -128,7 +129,7 @@ public class TeamRulesOrm {
             // Ids must be simple and unique; others are dropped (the section then has none).
             String id = bylaw.id() != null && BYLAW_ID.matcher(bylaw.id()).matches() && ids.add(bylaw.id()) ? bylaw.id() : null;
             // The first section is a main one, and a section is at most one level below the one before.
-            int previousLevel = bylaws.isEmpty() ? -1 : bylaws.get(bylaws.size() - 1).level();
+            int previousLevel = bylaws.isEmpty() ? -1 : bylaws.getLast().level();
             int level = Math.max(0, Math.min(Math.min(MAX_LEVEL, previousLevel + 1),
                     bylaw.level() == null ? 0 : bylaw.level()));
             bylaws.add(new TeamRulesContent.Bylaw(id, section, level, paragraphs));
@@ -162,7 +163,7 @@ public class TeamRulesOrm {
         version.setLabel(cleaned.label());
         version.setChangeNote(cleaned.changeNote());
         version.setEffectiveFrom(cleaned.effectiveFrom());
-        version.setContent(JSONB.toJson(cleaned.content()));
+        version.setContent(json.writeValueAsString(cleaned.content()));
         version.setCreatedAt(System.currentTimeMillis());
         version.setCreatedByName(creatorName);
         em.persist(version);
@@ -181,11 +182,11 @@ public class TeamRulesOrm {
                 "SELECT v FROM TeamRulesVersion v WHERE v.versionNumber = :number", TeamRulesVersion.class)
                 .setParameter("number", number).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
         if (found.isEmpty()) return null;
-        TeamRulesVersion version = found.get(0);
+        TeamRulesVersion version = found.getFirst();
         version.setLabel(cleaned.label());
         version.setChangeNote(cleaned.changeNote());
         version.setEffectiveFrom(cleaned.effectiveFrom());
-        version.setContent(JSONB.toJson(cleaned.content()));
+        version.setContent(json.writeValueAsString(cleaned.content()));
         version.setUpdatedAt(System.currentTimeMillis());
         version.setUpdatedByName(editorName);
         Integer newest = em.createQuery("SELECT MAX(v.versionNumber) FROM TeamRulesVersion v", Integer.class)

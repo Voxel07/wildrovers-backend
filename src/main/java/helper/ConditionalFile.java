@@ -63,7 +63,7 @@ public final class ConditionalFile {
         try {
             long since = ZonedDateTime.parse(header.trim(), DateTimeFormatter.RFC_1123_DATE_TIME).toEpochSecond();
             return modifiedSeconds <= since;
-        } catch (DateTimeParseException e) {
+        } catch (DateTimeParseException _) {
             return false;
         }
     }

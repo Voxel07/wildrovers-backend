@@ -1,6 +1,8 @@
 package helper;
 
-import jakarta.json.Json;
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
+
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.container.ContainerResponseContext;
 import jakarta.ws.rs.container.ContainerResponseFilter;
@@ -23,7 +25,7 @@ public class ErrorResponseFilter implements ContainerResponseFilter {
 
         Object entity = response.getEntity();
         if (entity != null && !(entity instanceof String)) {
-            return; // JsonObject, records, validation reports: already structured
+            return; // ObjectNode, records, validation reports: already structured
         }
         String text = (String) entity;
         if (text != null && text.trim().startsWith("{")) {
@@ -33,11 +35,10 @@ public class ErrorResponseFilter implements ContainerResponseFilter {
         Response.StatusType statusInfo = Response.Status.fromStatusCode(status);
         String reason = statusInfo != null ? statusInfo.getReasonPhrase() : "Error";
         String message = text != null && !text.isBlank() ? text : defaultMessage(status, reason);
-        String body = Json.createObjectBuilder()
-                .add("status", "error")
-                .add("code", reason.toUpperCase(java.util.Locale.ROOT).replace(' ', '_'))
-                .add("message", message)
-                .build()
+        String body = JsonNodeFactory.instance.objectNode()
+                .put("status", "error")
+                .put("code", reason.toUpperCase(java.util.Locale.ROOT).replace(' ', '_'))
+                .put("message", message)
                 .toString();
         response.setEntity(body, null, MediaType.APPLICATION_JSON_TYPE);
     }

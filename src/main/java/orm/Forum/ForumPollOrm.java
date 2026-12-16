@@ -1,5 +1,8 @@
 package orm.Forum;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ArrayNode;
+
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -138,7 +141,7 @@ public class ForumPollOrm {
                     || uri.getHost() == null) {
                 return "Der Link muss mit http:// oder https:// beginnen.";
             }
-        } catch (java.net.URISyntaxException e) {
+        } catch (java.net.URISyntaxException _) {
             return "Der Link ist keine gültige Adresse.";
         }
         return null;
@@ -312,16 +315,16 @@ public class ForumPollOrm {
      * exist or its category is not visible to the given role (same rule as post reads).
      */
     @WithSpan
-    public jakarta.json.JsonArray getVoterNames(Long pollId, String viewerRole) {
+    public ArrayNode getVoterNames(Long pollId, String viewerRole) {
         Polls poll = em.find(Polls.class, pollId);
         if (poll == null || !canView(poll, viewerRole)) {
             return null;
         }
 
-        jakarta.json.JsonArrayBuilder result = jakarta.json.Json.createArrayBuilder();
+        ArrayNode result = JsonNodeFactory.instance.arrayNode();
 
         for (PollOptions option : poll.getOptions()) {
-            jakarta.json.JsonArrayBuilder names = jakarta.json.Json.createArrayBuilder();
+            ArrayNode names = JsonNodeFactory.instance.arrayNode();
 
             // Only expose voter names if the poll is NOT anonymous
             if (!Boolean.TRUE.equals(poll.getAnonymous())) {
@@ -334,13 +337,12 @@ public class ForumPollOrm {
                 }
             }
 
-            result.add(jakarta.json.Json.createObjectBuilder()
-                .add("optionId", option.getId())
-                .add("voterNames", names)
-                .build());
+            result.add(JsonNodeFactory.instance.objectNode()
+                .put("optionId", option.getId())
+                .set("voterNames", names));
         }
 
-        return result.build();
+        return result;
     }
 
     private static boolean canView(Polls poll, String viewerRole) {

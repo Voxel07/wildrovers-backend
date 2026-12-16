@@ -100,7 +100,7 @@ public class EventResource {
             } else {
                 list = eventOrm.getAllEvents(!summary);
             }
-        } catch (java.time.format.DateTimeParseException e) {
+        } catch (java.time.format.DateTimeParseException _) {
             return Response.status(400).entity("Datum muss im Format JJJJ-MM-TT angegeben werden").build();
         }
         return privateResponse(summary ? summariesForReader(list) : forReader(list));
@@ -421,7 +421,7 @@ public class EventResource {
             // Most forum posts are not event announcements, so this is optional.
             return Response.noContent().build();
         }
-        return privateResponse(forReader(events.get(0)));
+        return privateResponse(forReader(events.getFirst()));
     }
 
     @GET
@@ -523,6 +523,6 @@ public class EventResource {
     }
 
     private Event forReader(Event event) {
-        return event == null ? null : forReader(java.util.Collections.singletonList(event)).get(0);
+        return event == null ? null : forReader(java.util.Collections.singletonList(event)).getFirst();
     }
 }

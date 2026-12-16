@@ -56,7 +56,7 @@ public class AsyncMail {
         int status;
         try {
             status = txRegistry.getTransactionStatus();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException _) {
             status = Status.STATUS_NO_TRANSACTION;
         }
         if (status != Status.STATUS_ACTIVE) {

@@ -91,6 +91,8 @@ public class Address {
     public void setAddressSupplements(String addressSupplements) {
         this.addressSupplements = addressSupplements;
     }
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public Address(){
 
     }

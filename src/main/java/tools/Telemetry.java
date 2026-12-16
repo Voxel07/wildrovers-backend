@@ -87,7 +87,7 @@ public final class Telemetry {
      */
     private static boolean withinConsoleBudget(String event) {
         long minute = System.currentTimeMillis() / 60_000L;
-        long[] state = CONSOLE_BUDGET.computeIfAbsent(event, k -> new long[] { minute, 0 });
+        long[] state = CONSOLE_BUDGET.computeIfAbsent(event, _ -> new long[] { minute, 0 });
         synchronized (state) {
             if (state[0] != minute) {
                 if (state[1] > CONSOLE_EVENTS_PER_MINUTE) {

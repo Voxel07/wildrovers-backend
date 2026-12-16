@@ -97,7 +97,7 @@ public class EventCalendarSync {
                 return;
             }
             eventOrm.markCalendarSynced(work, remoteId);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
             Telemetry.error("Calendar sync failed; will retry", e, "event.id", eventId);
@@ -117,7 +117,7 @@ public class EventCalendarSync {
             }
             calendar.deleteEvent(entry.getCalendarId(), remoteId);
             eventOrm.clearCalendarEntry(entry, true);
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
             Telemetry.error("Calendar delete failed; will retry", e, "event.id", eventId);
@@ -138,7 +138,7 @@ public class EventCalendarSync {
         for (java.util.concurrent.Future<?> future : queued) {
             try {
                 future.get();
-            } catch (InterruptedException e) {
+            } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
                 return;
             } catch (java.util.concurrent.ExecutionException e) {

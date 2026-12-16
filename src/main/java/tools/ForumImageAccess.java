@@ -26,7 +26,7 @@ public class ForumImageAccess {
         if (!missing.isEmpty()) {
             User user;
             try { user = resolver.resolveUser(); }
-            catch (WebApplicationException e) { user = null; }
+            catch (WebApplicationException _) { user = null; }
             String role = user == null ? Roles.VSISITOR : user.getRole();
             missing.forEach(id -> readable.put(id, false));
             List<Object[]> rows = em.createQuery(

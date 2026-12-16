@@ -4,7 +4,6 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
-import jakarta.json.bind.annotation.JsonbTransient;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -114,7 +113,6 @@ public class User {
 
 
     @JsonIgnore
-    @JsonbTransient
     // LAZY: only login, verification and password changes need the secret; loading it eagerly
     // read every author's password hash on each forum page.
     @OneToOne(cascade = { CascadeType.ALL }, mappedBy = "user", fetch = FetchType.LAZY)
@@ -139,7 +137,6 @@ public class User {
     private String ribbon;
 
     @JsonIgnore
-    @JsonbTransient
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.LAZY, orphanRemoval = true)
     private List<YearlyFee> yearlyFees = new ArrayList<>();
 
@@ -166,12 +163,10 @@ public class User {
 
     /** Immutable OIDC identity (issuer + subject) this account is bound to. */
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "oidcIssuer", length = 512)
     private String oidcIssuer;
 
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "oidcSubject", length = 255)
     private String oidcSubject;
 
@@ -181,7 +176,6 @@ public class User {
      * were issued with and are rejected once it no longer matches.
      */
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "tokenVersion", nullable = false, columnDefinition = "integer default 0")
     private Integer tokenVersion = 0;
 
@@ -216,13 +210,11 @@ public class User {
     private Long lastForumActivity = null;
 
     @JsonIgnore
-    @JsonbTransient
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "mentor_id")
     private User mentor;
 
     @JsonIgnore
-    @JsonbTransient
     @OneToMany(mappedBy = "mentor", fetch = FetchType.LAZY)
     private List<User> mentees = new ArrayList<>();
 
@@ -247,6 +239,8 @@ public class User {
     @OneToMany(mappedBy = "editor", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.REFRESH, CascadeType.DETACH }, fetch = FetchType.LAZY)
     private List<ForumPost> editedAnswers = new ArrayList<>();
 
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public User() {
 
     }
@@ -290,8 +284,8 @@ public class User {
         this.userName = username;
     }
 
-    @JsonIgnore
-    @JsonbTransient
+    /** Accepted from requests (login, profile update), never written to a response. */
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
     public String getPassword() {
         return password;
     }
@@ -353,7 +347,7 @@ public class User {
         this.memberSince = memberSince;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public Address getAddress() {
         return address;
     }
@@ -362,7 +356,7 @@ public class User {
         this.address = address;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public List<Phone> getPhones() {
         return this.phones;
     }
@@ -432,7 +426,7 @@ public class User {
         return isActive;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public List<ForumCategory> getCategories() {
         return categories;
     }
@@ -441,7 +435,7 @@ public class User {
         this.categories = categories;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public List<ForumTopic> getTopics() {
         return topics;
     }
@@ -450,7 +444,7 @@ public class User {
         this.topics = topics;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public List<ForumPost> getEditedPosts() {
         return editedPosts;
     }
@@ -459,7 +453,7 @@ public class User {
         this.editedPosts = editedPosts;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public List<ForumPost> getEditedAnswers() {
         return editedAnswers;
     }
@@ -508,7 +502,7 @@ public class User {
         this.lastForumActivity = lastForumActivity;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public List<ForumPost> getPosts() {
         return posts;
     }
@@ -517,19 +511,17 @@ public class User {
         this.posts = posts;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public List<ForumAnswer> getAnswers() {
         return answers;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public Secret getSecret() {
         return secret;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setSecret(Secret secret) {
         this.secret = secret;
     }
@@ -639,7 +631,6 @@ public class User {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getOidcIssuer() {
         return oidcIssuer;
     }
@@ -649,7 +640,6 @@ public class User {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getOidcSubject() {
         return oidcSubject;
     }
@@ -659,7 +649,6 @@ public class User {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public int getTokenVersion() {
         return tokenVersion != null ? tokenVersion : 0;
     }
@@ -711,37 +700,31 @@ public class User {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public User getMentor() {
         return mentor;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setMentor(User mentor) {
         this.mentor = mentor;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public List<User> getMentees() {
         return mentees;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setMentees(List<User> mentees) {
         this.mentees = mentees;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getMentorName() {
         return mentor != null ? mentor.getUserName() : null;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public List<String> getMentorOf() {
         List<String> list = new ArrayList<>();
         if (mentees != null) {

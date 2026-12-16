@@ -123,7 +123,7 @@ public class ForumImageCleanup {
             return paths.allMatch(p -> {
                 try {
                     return Files.getLastModifiedTime(p).toInstant().isBefore(limit);
-                } catch (IOException e) {
+                } catch (IOException _) {
                     return false;
                 }
             });

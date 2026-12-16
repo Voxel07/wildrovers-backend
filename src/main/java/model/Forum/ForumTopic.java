@@ -5,7 +5,6 @@ import java.util.List;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import jakarta.persistence.FetchType;
-import jakarta.json.bind.annotation.JsonbTransient;
 import jakarta.persistence.CascadeType;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.Column;
@@ -72,7 +71,6 @@ public class ForumTopic {
      * marker ({@link ForumTopicView}) is older see the topic as unread. Null: never changed.
      */
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "content_changed_at")
     private Long contentChangedAt;
 
@@ -82,13 +80,11 @@ public class ForumTopic {
     private User creator;
 
     @JsonIgnore
-    @JsonbTransient
     @ManyToOne(fetch=FetchType.LAZY)
     @JoinColumn(name ="category_id", referencedColumnName="id")
     private ForumCategory category;
 
     @JsonIgnore
-    @JsonbTransient
     @OneToMany(mappedBy = "topic",cascade = {CascadeType.ALL},fetch = FetchType.LAZY)
     private List<ForumPost> posts = new ArrayList<>();
 
@@ -106,6 +102,8 @@ public class ForumTopic {
     @jakarta.persistence.Transient
     private Boolean allViewed;
 
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public ForumTopic(){}
 
     public LatestPost getLatestPost() {
@@ -159,7 +157,6 @@ public class ForumTopic {
         this.creationDate = creationDate;
     }
     @JsonIgnore
-    @JsonbTransient
     public User getCreatorObj(){
         return creator;
     }
@@ -171,13 +168,11 @@ public class ForumTopic {
         this.creator = creator;
     }
     @JsonIgnore
-    @JsonbTransient
     public ForumCategory getCategory() {
         return category;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setCategory(ForumCategory category) {
         this.category = category;
     }
@@ -195,13 +190,11 @@ public class ForumTopic {
         return category != null && org.hibernate.Hibernate.isInitialized(category) ? category.effectivePostRole() : null;
     }
     @JsonIgnore
-    @JsonbTransient
     public List<ForumPost> getPosts() {
         return posts;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setPosts(List<ForumPost> posts) {
         this.posts = posts;
     }
@@ -227,7 +220,6 @@ public class ForumTopic {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public Long getContentChangedAt() {
         return contentChangedAt;
     }

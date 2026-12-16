@@ -13,7 +13,6 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
-import jakarta.json.bind.annotation.JsonbTransient;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.CascadeType;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -62,7 +61,6 @@ public class Event {
     private String googleCalendarEventId;
 
     @JsonIgnore
-    @JsonbTransient
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "creator_id")
     private User creator;
@@ -83,7 +81,6 @@ public class Event {
      * is in sync. Calendar calls run after the database commit and are retried by a scheduler.
      */
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "calendar_sync_requested")
     private Long calendarSyncRequested;
 
@@ -186,13 +183,11 @@ public class Event {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public User getCreator() {
         return creator;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setCreator(User creator) {
         this.creator = creator;
     }
@@ -227,13 +222,11 @@ public class Event {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public Long getCalendarSyncRequested() {
         return calendarSyncRequested;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setCalendarSyncRequested(Long calendarSyncRequested) {
         this.calendarSyncRequested = calendarSyncRequested;
     }

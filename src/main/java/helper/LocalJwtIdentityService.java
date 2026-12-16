@@ -84,7 +84,7 @@ public class LocalJwtIdentityService {
         if (subject == null || subject.isBlank()) return null;
         try {
             return Long.valueOf(subject);
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             return null;
         }
     }
@@ -95,7 +95,7 @@ public class LocalJwtIdentityService {
         if (claim instanceof Number number) return number.intValue();
         try {
             return Integer.valueOf(claim.toString());
-        } catch (NumberFormatException e) {
+        } catch (NumberFormatException _) {
             return null;
         }
     }

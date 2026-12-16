@@ -74,7 +74,7 @@ public class NotificationPreferenceResource {
             service.recordWebhookResult(target.id(), success, "HTTP " + status);
             return success ? Response.ok(Map.of("message", "Webhook erfolgreich getestet")).build()
                     : Response.status(502).entity(Map.of("message", "Webhook antwortete mit HTTP " + status)).build();
-        } catch (WebhookSender.UrlRejectedException e) {
+        } catch (WebhookSender.UrlRejectedException _) {
             // The address checks failed (the details are in the server log): one generic answer.
             service.recordWebhookResult(target.id(), false, WebhookSender.CONNECTION_FAILED);
             return Response.status(400).entity(Map.of("message", WebhookSender.URL_REJECTED_MESSAGE)).build();

@@ -303,7 +303,7 @@ public class ForumImageStore {
             if (tmp.matches() && tmp.group(1).equals(String.valueOf(authorId))) {
                 String file = m.group(5);
                 String key = id + "/" + file;
-                String newName = moved.computeIfAbsent(key, k -> moveUpload(id, tmp.group(2), file, postId, moves));
+                String newName = moved.computeIfAbsent(key, _ -> moveUpload(id, tmp.group(2), file, postId, moves));
                 if (newName != null) {
                     replacement = m.group(1) + "=" + m.group(2)
                             + canonicalPath(String.valueOf(postId), m.group(4), newName) + m.group(2);
@@ -429,7 +429,7 @@ public class ForumImageStore {
         // Deliberately loose (any origin, attribute or quoting): a missed reference deletes a live image.
         Matcher m = IMAGE_REFERENCE.matcher(html);
         while (m.find()) {
-            into.computeIfAbsent(m.group(1), k -> new java.util.HashSet<>()).add(m.group(2));
+            into.computeIfAbsent(m.group(1), _ -> new java.util.HashSet<>()).add(m.group(2));
         }
     }
 
@@ -463,7 +463,7 @@ public class ForumImageStore {
         Files.createDirectories(dir);
         try {
             Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
-        } catch (UnsupportedOperationException ignored) { /* Windows */ }
+        } catch (UnsupportedOperationException _) { /* Windows */ }
         return dir;
     }
 
