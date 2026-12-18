@@ -6,14 +6,13 @@ All notable changes to the Wild Rovers backend. The format follows
 ## [Unreleased]
 
 ### Upgrade notes
-- Quarkus 4.0 and Java 25. The database must be MariaDB 12.4 or newer: Hibernate ORM 8 targets
-  that version (`quarkus.datasource.db-version`) and refuses to start against an older server.
+- Quarkus 4.0 and Java 25. The database must be MariaDB 12.3 or newer
+  (`quarkus.datasource.db-version`); the backend refuses to start against an older server.
 - Metrics: the Micrometer-to-OpenTelemetry bridge now reports durations in seconds instead of
   milliseconds. Divide thresholds of OpenObserve panels and alerts on `http.server.requests` and
   other timers by 1000.
 
 ### Changed
-- Requests with a blocking signature run on virtual threads instead of the worker pool.
 - JSON is handled by Jackson 3 only (JSON-B and the JSON-P builders are gone). Responses are
   unchanged: null properties are still left out.
 - One password policy (8 to 256 characters, Hibernate Validator `@PasswordPolicy`) for signup,
