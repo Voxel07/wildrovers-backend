@@ -67,6 +67,10 @@ public class CollectiveOrder {
     @Column(name = "created_at", nullable = false)
     private Long createdAt;
 
+    /** Signed-in users from Frischling up may add items while the order is open. */
+    @Column(name = "allow_member_items", nullable = false)
+    private Boolean allowMemberItems = false;
+
     @OneToMany(mappedBy = "collectiveOrder", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @OrderBy("position ASC, id ASC")
     private List<OrderItem> items = new ArrayList<>();
@@ -106,6 +110,9 @@ public class CollectiveOrder {
 
     public Long getCreatedAt() { return createdAt; }
     public void setCreatedAt(Long createdAt) { this.createdAt = createdAt; }
+
+    public boolean isAllowMemberItems() { return Boolean.TRUE.equals(allowMemberItems); }
+    public void setAllowMemberItems(Boolean allowMemberItems) { this.allowMemberItems = allowMemberItems; }
 
     public List<OrderItem> getItems() { return items; }
     public void setItems(List<OrderItem> items) { this.items = items; }

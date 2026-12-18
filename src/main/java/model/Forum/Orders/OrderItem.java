@@ -36,8 +36,16 @@ public class OrderItem {
     @Column(name = "price", precision = 10, scale = 2)
     private BigDecimal price;
 
+    /** Optional http(s) link to this item, e.g. its page in the shop. */
+    @Column(name = "link", length = 2048)
+    private String link;
+
     @Column(name = "position", nullable = false)
     private Integer position = 0;
+
+    /** Member who added the item to an existing order (no foreign key); null when the organizer created it. */
+    @Column(name = "added_by")
+    private Long addedBy;
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -51,6 +59,12 @@ public class OrderItem {
     public BigDecimal getPrice() { return price; }
     public void setPrice(BigDecimal price) { this.price = price; }
 
+    public String getLink() { return link; }
+    public void setLink(String link) { this.link = link; }
+
     public Integer getPosition() { return position; }
     public void setPosition(Integer position) { this.position = position; }
+
+    public Long getAddedBy() { return addedBy; }
+    public void setAddedBy(Long addedBy) { this.addedBy = addedBy; }
 }

@@ -5,6 +5,23 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+## [0.4.4] 19.12.2026
+
+### Upgrade notes
+- Apply `migrations/2026-12-19_order_member_items.sql` before deploying (schema validation). It adds
+  `FORUM_ORDERS.allow_member_items`, `FORUM_ORDER_ITEMS.added_by` and `FORUM_ORDER_ITEMS.link`.
+  Safe to re-run.
+
+### Added
+- Collective orders: the organizer can let members from Frischling up add items to an open order
+  (`allowMemberItems` on create and update). New `POST /forum/order/items` appends items;
+  `DELETE /forum/order/item` lets a member remove an item they added while nobody else ordered it.
+  Orders report `allowMemberItems` and `canAddItems`, items `addedById` and `addedByName`.
+- Collective order items take an optional `link` (http/https, e.g. the product page).
+
+### Changed
+- `quarkus-bucket4j` 1.0.7 → 1.1.0.
+
 ## [0.4.3] 16.12.2026
 
 ### Upgrade notes

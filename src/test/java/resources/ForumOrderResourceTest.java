@@ -31,6 +31,8 @@ class ForumOrderResourceTest {
 
     @BeforeEach @Transactional
     void setup() {
+        Number freshman = (Number) em.createNativeQuery("SELECT COUNT(*) FROM \"USER\" WHERE id = 724").getSingleResult();
+        if (freshman.intValue() == 0) insertUser(724, "orderFreshman", "Frischling");
         Number existing = (Number) em.createNativeQuery("SELECT COUNT(*) FROM \"USER\" WHERE id = 720").getSingleResult();
         if (existing.intValue() > 0) return;
         insertUser(720, "orderOwner", "Mitglied");
@@ -150,6 +152,97 @@ class ForumOrderResourceTest {
                 .body("items[2].entries", hasSize(0));
         as("orderVisitor").queryParam("post", POST_ID).get("/forum/order").then().statusCode(200)
                 .body("find { it.id == " + orderId + " }.items[0].quantity", is(3));
+    }
+
+    private static long createOrderAllowingMemberItems() {
+        return owner().queryParam("post", POST_ID)
+                .body("{\"title\":\"Hosen\",\"allowMemberItems\":true,\"items\":[{\"name\":\"Hose M\",\"price\":40}]}")
+                .post("/forum/order/create").then().statusCode(201)
+                .body("allowMemberItems", is(true)).body("canAddItems", is(true))
+                .extract().jsonPath().getLong("id");
+    }
+
+    @Test
+    void membersFromFrischlingAddItemsWhenAllowed() {
+        long orderId = createOrderAllowingMemberItems();
+        String items = "{\"items\":[{\"name\":\"Hose S\",\"price\":40},{\"name\":\"Hose L\",\"price\":\"40.00\"}]}";
+
+        // A Besucher can read the order but not add items.
+        as("orderVisitor").queryParam("post", POST_ID).get("/forum/order").then().statusCode(200)
+                .body("find { it.id == " + orderId + " }.canAddItems", is(false));
+        as("orderVisitor").queryParam("order", orderId).body(items).post("/forum/order/items").then().statusCode(403);
+
+        // A Frischling appends items at the end; they record who added them.
+        as("orderFreshman").queryParam("order", orderId).body(items).post("/forum/order/items").then().statusCode(200)
+                .body("items.name", contains("Hose M", "Hose S", "Hose L"))
+                .body("items[1].addedByName", is("orderFreshman"))
+                .body("items[0].addedById", is((Object) null))
+                .body("canManage", is(false)).body("canAddItems", is(true));
+
+        // Names already in the order (any case) are rejected; so are invalid prices.
+        other().queryParam("order", orderId).body("{\"items\":[{\"name\":\"hose s\"}]}").post("/forum/order/items")
+                .then().statusCode(409);
+        other().queryParam("order", orderId).body("{\"items\":[{\"name\":\"Gürtel\",\"price\":-1}]}").post("/forum/order/items")
+                .then().statusCode(400);
+    }
+
+    @Test
+    void membersCannotAddItemsWhenNotAllowedOrClosed() {
+        long orderId = createOrder().getLong("id");
+        String item = "{\"items\":[{\"name\":\"Mütze\"}]}";
+        other().queryParam("order", orderId).body(item).post("/forum/order/items").then().statusCode(403);
+        // The organizer always can.
+        owner().queryParam("order", orderId).body(item).post("/forum/order/items").then().statusCode(200)
+                .body("items", hasSize(4));
+
+        long allowing = createOrderAllowingMemberItems();
+        owner().queryParam("order", allowing).post("/forum/order/close").then().statusCode(200).body("canAddItems", is(true));
+        other().queryParam("order", allowing).body(item).post("/forum/order/items").then().statusCode(409);
+        other().queryParam("post", POST_ID).get("/forum/order").then().statusCode(200)
+                .body("find { it.id == " + allowing + " }.canAddItems", is(false));
+    }
+
+    @Test
+    void membersRemoveOwnItemsUntilOthersOrderThem() {
+        long orderId = createOrderAllowingMemberItems();
+        var added = as("orderFreshman").queryParam("order", orderId)
+                .body("{\"items\":[{\"name\":\"Hose S\"},{\"name\":\"Hose XL\"}]}")
+                .post("/forum/order/items").then().statusCode(200).extract().jsonPath();
+        long small = added.getLong("items[1].id");
+        long xl = added.getLong("items[2].id");
+
+        // Own entry does not block removal; somebody else's does.
+        as("orderFreshman").queryParam("order", orderId).body(entry(small, 1)).put("/forum/order/entry").then().statusCode(200);
+        other().queryParam("order", orderId).body(entry(xl, 1)).put("/forum/order/entry").then().statusCode(200);
+        other().queryParam("order", orderId).queryParam("item", small).delete("/forum/order/item").then().statusCode(403);
+        as("orderFreshman").queryParam("order", orderId).queryParam("item", xl).delete("/forum/order/item").then().statusCode(409);
+        as("orderFreshman").queryParam("order", orderId).queryParam("item", small).delete("/forum/order/item").then().statusCode(200)
+                .body("items.name", contains("Hose M", "Hose XL"));
+
+        // Editing the order keeps who added an item; the organizer removes any item.
+        owner().queryParam("order", orderId)
+                .body("{\"title\":\"Hosen\",\"items\":[{\"id\":" + xl + ",\"name\":\"Hose XL\"},{\"name\":\"Hose M\"}]}")
+                .post("/forum/order/update").then().statusCode(200)
+                .body("allowMemberItems", is(true))
+                .body("items[0].addedByName", is("orderFreshman"));
+        owner().queryParam("order", orderId).queryParam("item", xl).delete("/forum/order/item").then().statusCode(200)
+                .body("items.name", contains("Hose M"));
+        assertEquals(0, entryCount(orderId));
+    }
+
+    @Test
+    void itemsKeepAnOptionalLink() {
+        long orderId = owner().queryParam("post", POST_ID)
+                .body("{\"title\":\"Shirts\",\"allowMemberItems\":true,\"items\":["
+                        + "{\"name\":\"Shirt S\",\"link\":\" https://shop.example/shirt \"},{\"name\":\"Shirt M\",\"link\":\"\"}]}")
+                .post("/forum/order/create").then().statusCode(201)
+                .body("items[0].link", is("https://shop.example/shirt"))
+                .body("items[1].link", is((Object) null))
+                .extract().jsonPath().getLong("id");
+        other().queryParam("order", orderId).body("{\"items\":[{\"name\":\"Shirt L\",\"link\":\"javascript:alert(1)\"}]}")
+                .post("/forum/order/items").then().statusCode(400);
+        other().queryParam("order", orderId).body("{\"items\":[{\"name\":\"Shirt L\",\"link\":\"https://shop.example/shirt\"}]}")
+                .post("/forum/order/items").then().statusCode(200).body("items[2].link", is("https://shop.example/shirt"));
     }
 
     @Test

@@ -18,6 +18,7 @@ import helper.UserPrincipalResolver;
 import model.User;
 import model.Users.Roles;
 import orm.Forum.ForumOrderOrm;
+import orm.Forum.ForumOrderOrm.AddItemsRequest;
 import orm.Forum.ForumOrderOrm.EntryRequest;
 import orm.Forum.ForumOrderOrm.OrderRequest;
 import orm.Forum.ForumOrderOrm.PaidRequest;
@@ -94,6 +95,28 @@ public class ForumOrderResource {
         User user = currentUser();
         ForumOrderOrm.OrderView order = orderOrm.reopen(orderId, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", ENTITY, orderId, "reopen");
+        return Response.ok(order).build();
+    }
+
+    /** Appends items: the organizer, or members from Frischling up when the order allows it. */
+    @POST
+    @Path("/items")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response addItems(@QueryParam("order") Long orderId, AddItemsRequest req) {
+        User user = currentUser();
+        ForumOrderOrm.OrderView order = orderOrm.addItems(orderId, req, user);
+        AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", ENTITY, orderId,
+                "addItems=" + (req == null || req.items == null ? 0 : req.items.size()));
+        return Response.ok(order).build();
+    }
+
+    /** Removes an item: the organizer, or the member who added it while nobody else ordered it. */
+    @DELETE
+    @Path("/item")
+    public Response removeItem(@QueryParam("order") Long orderId, @QueryParam("item") Long itemId) {
+        User user = currentUser();
+        ForumOrderOrm.OrderView order = orderOrm.removeItem(orderId, itemId, user);
+        AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", ENTITY, orderId, "removeItem=" + itemId);
         return Response.ok(order).build();
     }
 
