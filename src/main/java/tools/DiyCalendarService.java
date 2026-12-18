@@ -1,15 +1,15 @@
 package tools;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.json.Json;
 import model.Event;
 import model.EventCalendarEntry;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.owasp.html.Encoding;
 
 import java.io.IOException;
-import java.io.StringReader;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -69,13 +69,12 @@ public class DiyCalendarService {
         }
         String location = event.getLocation() == null ? "" : Encoding.decodeHtml(event.getLocation(), false);
 
-        return Json.createObjectBuilder()
-                .add("title", calendarText(Encoding.decodeHtml(event.getTitle(), false), 160))
-                .add("description", calendarText(description, 4000))
-                .add("location", calendarText(location, 250))
-                .add("starts_at", start.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
-                .add("ends_at", end.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
-                .build().toString();
+        return JsonNodeFactory.instance.objectNode()
+                .put("title", calendarText(Encoding.decodeHtml(event.getTitle(), false), 160))
+                .put("description", calendarText(description, 4000))
+                .put("location", calendarText(location, 250))
+                .put("starts_at", start.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                .put("ends_at", end.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)).toString();
     }
 
     private static String calendarText(String text, int limit) {
@@ -93,9 +92,8 @@ public class DiyCalendarService {
         if (response.statusCode() != 200 && response.statusCode() != 201) {
             throw requestFailed("create", response.statusCode());
         }
-        try (var reader = Json.createReader(new StringReader(response.body()))) {
-            return UUID.fromString(reader.readObject().getString("id")).toString();
-        }
+        return UUID.fromString(tools.jackson.databind.json.JsonMapper.shared().readTree(response.body())
+                .required("id").stringValue()).toString();
     }
 
     @WithSpan

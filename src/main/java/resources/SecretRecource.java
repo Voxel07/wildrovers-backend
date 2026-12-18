@@ -1,5 +1,7 @@
 package resources;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+
 //Quarkus zeug
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -33,13 +35,14 @@ public class SecretRecource {
     @Inject tools.AsyncMail asyncMail;
     @Inject helper.AccountSnapshotCache accountSnapshots;
     @Inject orm.AuthSessionOrm authSessions;
+    @Inject tools.PasswordRules passwordRules;
 
     @org.eclipse.microprofile.config.inject.ConfigProperty(name = "app.password-reset.ttl", defaultValue = "30m")
     java.time.Duration resetTokenTtl;
 
     private static Response json(Response.Status status, String state, String message) {
-        return Response.status(status).entity(jakarta.json.Json.createObjectBuilder()
-                .add("status", state).add("message", message).build()).build();
+        return Response.status(status).entity(JsonNodeFactory.instance.objectNode()
+                .put("status", state).put("message", message)).build();
     }
 
     public static class VerificationRequest {
@@ -127,11 +130,15 @@ public class SecretRecource {
     @Consumes(MediaType.APPLICATION_JSON)
     @jakarta.transaction.Transactional(jakarta.transaction.Transactional.TxType.NOT_SUPPORTED)
     public Response resetPassword(ResetPasswordRequest request) {
-        if (request == null || request.token == null || request.token.isBlank() || request.password == null
-                || request.password.length() < 8 || request.password.length() > 256) {
+        if (request == null || request.token == null || request.token.isBlank() || request.password == null) {
             return Response.status(Response.Status.BAD_REQUEST)
                     .entity("{\"status\":\"error\", \"message\":\"Token und neues Passwort müssen ausgefüllt sein\"}")
                     .build();
+        }
+
+        String invalid = passwordRules.violation(request.password);
+        if (invalid != null) {
+            return json(Response.Status.BAD_REQUEST, "error", invalid);
         }
 
         String passwordHash = tools.PasswordHasher.hash(request.password);

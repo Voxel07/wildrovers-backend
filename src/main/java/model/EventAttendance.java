@@ -9,7 +9,6 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
-import jakarta.json.bind.annotation.JsonbTransient;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 @Entity
@@ -27,13 +26,11 @@ public class EventAttendance {
     private Long id;
 
     @JsonIgnore
-    @JsonbTransient
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "user_id")
     private User user;
 
     @JsonIgnore
-    @JsonbTransient
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "event_id")
     private Event event;
@@ -53,25 +50,21 @@ public class EventAttendance {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public User getUser() {
         return user;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setUser(User user) {
         this.user = user;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public Event getEvent() {
         return event;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setEvent(Event event) {
         this.event = event;
     }

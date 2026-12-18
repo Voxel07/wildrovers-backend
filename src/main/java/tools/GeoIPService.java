@@ -54,7 +54,7 @@ public class GeoIPService {
     void close() {
         try {
             if (reader != null) reader.close();
-        } catch (Exception ignored) {
+        } catch (Exception _) {
             // shutting down
         }
     }
@@ -72,7 +72,7 @@ public class GeoIPService {
             // Only literal addresses reach this point; never resolve host names.
             if (!ip.matches("[0-9a-fA-F:.]+")) return "Unknown";
             address = InetAddress.getByName(ip);
-        } catch (Exception e) {
+        } catch (Exception _) {
             return "Unknown";
         }
         if (isPrivateOrLocal(address)) {
@@ -86,7 +86,7 @@ public class GeoIPService {
                     .map(r -> r.getCountry().getName())
                     .filter(name -> name != null && !name.isBlank())
                     .orElse("Unknown");
-        } catch (Exception e) {
+        } catch (Exception _) {
             Telemetry.event("geoip.lookup_failed");
             return "Unknown";
         }

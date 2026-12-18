@@ -1,5 +1,8 @@
 package resources;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
+
 import helper.AccountStatus;
 import helper.AuthCookies;
 import helper.OidcRoleMapper;
@@ -8,9 +11,6 @@ import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.annotation.security.PermitAll;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
-import jakarta.json.Json;
-import jakarta.json.JsonObject;
-import jakarta.json.JsonObjectBuilder;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.CookieParam;
 import jakarta.ws.rs.DefaultValue;
@@ -189,8 +189,8 @@ public class AuthResource {
     public Response session(@CookieParam(AuthCookies.REFRESH_COOKIE) String refreshToken) {
         User user = identity.isAnonymous() ? null : userPrincipalResolver.resolveUser();
         if (user == null) {
-            return Response.ok(Json.createObjectBuilder().add("authenticated", false)
-                    .add("canRefresh", !isBlank(refreshToken)).build())
+            return Response.ok(JsonNodeFactory.instance.objectNode().put("authenticated", false)
+                    .put("canRefresh", !isBlank(refreshToken)))
                     .header("Cache-Control", "private, no-store").build();
         }
         Long expiresAt = identity.getPrincipal() instanceof org.eclipse.microprofile.jwt.JsonWebToken jwt
@@ -271,28 +271,28 @@ public class AuthResource {
      * {@code accessExpiresIn} (milliseconds left) lets the frontend refresh before the access
      * cookie lapses without trusting the browser's clock; {@code accessExpiresAt} is server time.
      */
-    private JsonObject sessionJson(User user, Long accessExpiresAt) {
-        JsonObjectBuilder builder = Json.createObjectBuilder()
-                .add("authenticated", true)
-                .add("userId", user.getId())
-                .add("userName", user.getUserName())
-                .add("role", user.getRole())
-                .add("canCreateCategory", Boolean.TRUE.equals(user.getCanCreateCategory()))
-                .add("oidcLinked", user.isOidcLinked());
+    private ObjectNode sessionJson(User user, Long accessExpiresAt) {
+        ObjectNode builder = JsonNodeFactory.instance.objectNode()
+                .put("authenticated", true)
+                .put("userId", user.getId())
+                .put("userName", user.getUserName())
+                .put("role", user.getRole())
+                .put("canCreateCategory", Boolean.TRUE.equals(user.getCanCreateCategory()))
+                .put("oidcLinked", user.isOidcLinked());
         if (accessExpiresAt != null) {
-            builder.add("accessExpiresAt", accessExpiresAt);
-            builder.add("accessExpiresIn", Math.max(0L, accessExpiresAt - System.currentTimeMillis()));
+            builder.put("accessExpiresAt", accessExpiresAt);
+            builder.put("accessExpiresIn", Math.max(0L, accessExpiresAt - System.currentTimeMillis()));
         }
         if (user.getPhotoUrl() != null) {
-            builder.add("photoUrl", user.getPhotoUrl());
+            builder.put("photoUrl", user.getPhotoUrl());
         } else {
-            builder.addNull("photoUrl");
+            builder.putNull("photoUrl");
         }
-        return builder.build();
+        return builder;
     }
 
-    private static JsonObject anonymous() {
-        return Json.createObjectBuilder().add("authenticated", false).build();
+    private static ObjectNode anonymous() {
+        return JsonNodeFactory.instance.objectNode().put("authenticated", false);
     }
 
     private static UserOrm.OidcProfile profile(OidcClient.Tokens tokens) {

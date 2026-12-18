@@ -1,5 +1,8 @@
 package orm;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
+
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
@@ -19,7 +22,6 @@ import org.wildfly.security.password.WildFlyElytronPasswordProvider;
 import org.wildfly.security.password.interfaces.BCryptPassword;
 import org.wildfly.security.password.util.ModularCrypt;
 
-import jakarta.json.JsonObject;
 
 //Eigene
 import model.User;
@@ -49,6 +51,9 @@ public class UserOrm {
 
     @Inject
     EntityManager em;
+
+    @Inject
+    tools.PasswordRules passwordRules;
 
     @Inject
     SecretOrm secretOrm;
@@ -342,7 +347,7 @@ public class UserOrm {
 
             java.util.Map<Long, java.util.List<Integer>> feesByUser = new java.util.HashMap<>();
             for (YearlyFee yf : allFees) {
-                feesByUser.computeIfAbsent(yf.getUser().getId(), k -> new java.util.ArrayList<>())
+                feesByUser.computeIfAbsent(yf.getUser().getId(), _ -> new java.util.ArrayList<>())
                         .add(yf.getFeeYear());
             }
 
@@ -387,7 +392,7 @@ public class UserOrm {
                         + "GROUP BY a.user.id, e.id, e.eventDate, e.title ORDER BY e.eventDate, e.id", Object[].class)
                 .setParameter("users", users.stream().map(User::getId).toList())
                 .setParameter("from", start).setParameter("to", start.plusYears(1)).getResultList()) {
-            eventTitles.computeIfAbsent((Long) row[0], id -> new ArrayList<>()).add((String) row[1]);
+            eventTitles.computeIfAbsent((Long) row[0], _ -> new ArrayList<>()).add((String) row[1]);
         }
         return new AdminUserPage(users, total, page, eventTitles);
     }
@@ -436,7 +441,7 @@ public class UserOrm {
             return em.createQuery("SELECT u FROM User u WHERE u.userName = :val", User.class)
                     .setParameter("val", username)
                     .getSingleResult();
-        } catch (jakarta.persistence.NoResultException e) {
+        } catch (jakarta.persistence.NoResultException _) {
             return null;
         } catch (RuntimeException e) {
             Telemetry.warn("User lookup by username failed", e);
@@ -450,7 +455,7 @@ public class UserOrm {
             return em.createQuery("SELECT u FROM User u WHERE u.email = :val", User.class)
                     .setParameter("val", email)
                     .getSingleResult();
-        } catch (jakarta.persistence.NoResultException e) {
+        } catch (jakarta.persistence.NoResultException _) {
             return null;
         } catch (Exception e) {
             Telemetry.warn("User lookup by email failed", e);
@@ -476,7 +481,7 @@ public class UserOrm {
     public String findEmail(Long userId) {
         List<String> emails = em.createQuery("SELECT u.email FROM User u WHERE u.id = :id", String.class)
                 .setParameter("id", userId).getResultList();
-        return emails.isEmpty() ? null : emails.get(0);
+        return emails.isEmpty() ? null : emails.getFirst();
     }
 
     /** True for an existing account that is neither blocked nor deactivated (its profile images may be shown). */
@@ -522,7 +527,7 @@ public class UserOrm {
                 .setParameter("issuer", issuer)
                 .setParameter("subject", subject)
                 .getResultList();
-        return users.isEmpty() ? null : users.get(0);
+        return users.isEmpty() ? null : users.getFirst();
     }
 
     /** Claims of an OIDC access token relevant for account binding. */
@@ -767,8 +772,14 @@ public class UserOrm {
     @WithSpan
     public Response updateUser(User u) {
         String incoming = u.getPassword();
-        String passwordHash = incoming != null && !incoming.isBlank() && !incoming.startsWith("$2")
-                ? tools.PasswordHasher.hash(incoming) : null;
+        boolean newPassword = incoming != null && !incoming.isBlank() && !incoming.startsWith("$2");
+        if (newPassword) {
+            String invalid = passwordRules.violation(incoming);
+            if (invalid != null) {
+                return Response.status(Response.Status.BAD_REQUEST).entity(invalid).build();
+            }
+        }
+        String passwordHash = newPassword ? tools.PasswordHasher.hash(incoming) : null;
         return updateUserTransactional(u, passwordHash);
     }
 
@@ -882,10 +893,9 @@ public class UserOrm {
             }
         }
         accountSnapshots.invalidate(dbUser.getId());
-        return Response.ok(jakarta.json.Json.createObjectBuilder()
-                .add("status", "success")
-                .add("message", "User erfolgreich aktualisiert")
-                .build()).build();
+        return Response.ok(JsonNodeFactory.instance.objectNode()
+                .put("status", "success")
+                .put("message", "User erfolgreich aktualisiert")).build();
     }
 
     /** Outcome of a password login: either the account or the error response to return. */
@@ -939,18 +949,16 @@ public class UserOrm {
 
         // Authentik owns linked accounts: a local password would bypass a block or group change there.
         if (user.isOidcLinked()) {
-            JsonObject response = jakarta.json.Json.createObjectBuilder()
-                    .add("code", "OIDC_ACCOUNT")
-                    .add("message", "Dieses Konto wird über Authentik verwaltet. Bitte melde dich über Authentik an.")
-                    .build();
+            ObjectNode response = JsonNodeFactory.instance.objectNode()
+                    .put("code", "OIDC_ACCOUNT")
+                    .put("message", "Dieses Konto wird über Authentik verwaltet. Bitte melde dich über Authentik an.");
             return new LoginResult(null, Response.status(401).entity(response).build());
         }
 
         if (!candidate.verified()) {
-            JsonObject response = jakarta.json.Json.createObjectBuilder()
-                    .add("code", "ACCOUNT_NOT_VERIFIED")
-                    .add("message", "Bitte verifiziere dein Konto")
-                    .build();
+            ObjectNode response = JsonNodeFactory.instance.objectNode()
+                    .put("code", "ACCOUNT_NOT_VERIFIED")
+                    .put("message", "Bitte verifiziere dein Konto");
             return new LoginResult(null, Response.status(401).entity(response).build());
         }
 
@@ -1002,7 +1010,7 @@ public class UserOrm {
                 .setParameter("id", candidate.user().getId())
                 .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList();
         if (secrets.isEmpty()) return null;
-        model.Users.Secret secret = secrets.get(0);
+        model.Users.Secret secret = secrets.getFirst();
         em.refresh(secret, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         User user = em.find(User.class, candidate.user().getId(), jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if (user == null) return null;
@@ -1033,7 +1041,7 @@ public class UserOrm {
                 .setParameter("val", identifier)
                 .setMaxResults(1)
                 .getResultList();
-        return found.isEmpty() ? null : found.get(0);
+        return found.isEmpty() ? null : found.getFirst();
     }
 
     /**
@@ -1097,7 +1105,7 @@ public class UserOrm {
             passwordMatches = verifyBCryptPassword(
                     storedPasswordHash != null ? storedPasswordHash : DUMMY_PASSWORD_HASH, credentials.getPassword())
                     && storedPasswordHash != null;
-        } catch (Exception e) {
+        } catch (Exception _) {
             Telemetry.event("verification.resend_rejected");
             passwordMatches = false;
         }
@@ -1127,9 +1135,8 @@ public class UserOrm {
         // The recipient always comes from the authenticated account record, never
         // from a caller-controlled email address. Sent after commit, off the request thread.
         asyncMail.verification(user.getEmail(), verificationId);
-        return Response.ok(jakarta.json.Json.createObjectBuilder()
-                .add("message", "Ein neuer Verifizierungscode wurde gesendet.")
-                .build()).build();
+        return Response.ok(JsonNodeFactory.instance.objectNode()
+                .put("message", "Ein neuer Verifizierungscode wurde gesendet.")).build();
     }
 
     private Response invalidCredentialsResponse() {
@@ -1244,7 +1251,7 @@ public class UserOrm {
             if (!userName.equals(user.getUserName())) {
                 try {
                     forumCategoryOrm.invalidateCategoryCaches();
-                } catch (Exception e) {
+                } catch (Exception _) {
                     throw new IllegalArgumentException("Fehler beim Invalidate der Kategorien-Caches.");
                 }
             }
@@ -1274,7 +1281,7 @@ public class UserOrm {
                 .setParameter("uid", userId)
                 .setMaxResults(1)
                 .getResultList();
-        return pending.isEmpty() ? null : pending.get(0);
+        return pending.isEmpty() ? null : pending.getFirst();
     }
 
     /**

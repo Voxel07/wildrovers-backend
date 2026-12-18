@@ -14,7 +14,6 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.FetchType;
-import jakarta.json.bind.annotation.JsonbTransient;
 import jakarta.persistence.Transient;
 import java.time.LocalDate;
 
@@ -56,17 +55,19 @@ public class PollOptions {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "poll_id")
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private Polls poll;
 
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(name = "FORUM_POLL_OPTION_VOTES", joinColumns = @JoinColumn(name = "option_id"), inverseJoinColumns = @JoinColumn(name = "user_id"))
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private List<User> votedUsers = new ArrayList<>();
 
     @Transient
     private List<String> voterNames;
 
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public PollOptions() {}
 
     public PollOptions(String optionText) {

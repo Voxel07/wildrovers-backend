@@ -5,16 +5,14 @@ import io.smallrye.jwt.auth.principal.DefaultJWTParser;
 import io.smallrye.jwt.auth.principal.JWTAuthContextInfo;
 import io.smallrye.jwt.auth.principal.JWTParser;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.json.Json;
 import jakarta.json.JsonArray;
-import jakarta.json.JsonObject;
-import jakarta.json.JsonReader;
 import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.eclipse.microprofile.jwt.JsonWebToken;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
-import java.io.StringReader;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -89,7 +87,7 @@ public class OidcClient {
         return tokens(postToken(form), refreshToken);
     }
 
-    private JsonObject postToken(Map<String, String> form) throws GrantRejectedException, Exception {
+    private JsonNode postToken(Map<String, String> form) throws GrantRejectedException, Exception {
         form.put("client_id", clientId);
         clientSecret.filter(s -> !s.isBlank()).ifPresent(s -> form.put("client_secret", s));
         String body = form.entrySet().stream()
@@ -112,9 +110,9 @@ public class OidcClient {
         return parse(response.body());
     }
 
-    private Tokens tokens(JsonObject response, String previousRefreshToken) throws Exception {
-        String idToken = response.getString("id_token", null);
-        String accessToken = response.getString("access_token", null);
+    private Tokens tokens(JsonNode response, String previousRefreshToken) throws Exception {
+        String idToken = optionalString(response, "id_token", null);
+        String accessToken = optionalString(response, "access_token", null);
         if (idToken == null && accessToken == null) {
             throw new IllegalStateException("Token response without id_token or access_token");
         }
@@ -124,7 +122,7 @@ public class OidcClient {
         if (accessToken != null && idToken != null) {
             try {
                 access = parser.parse(accessToken);
-            } catch (Exception e) {
+            } catch (Exception _) {
                 Telemetry.event("oidc.access_token_not_jwt");
             }
         }
@@ -132,8 +130,8 @@ public class OidcClient {
         if (groups.isEmpty() && access != null) {
             groups = groups(access);
         }
-        long expiresIn = response.containsKey("expires_in") ? response.getJsonNumber("expires_in").longValue() : 300L;
-        String refreshToken = response.getString("refresh_token", previousRefreshToken);
+        long expiresIn = response.path("expires_in").isNumber() ? response.path("expires_in").asLong() : 300L;
+        String refreshToken = optionalString(response, "refresh_token", previousRefreshToken);
         // Both tokens are signed by the same issuer and validated above; either may carry the claim.
         boolean emailVerified = isTrue(claim(primary, "email_verified")) || (access != null && isTrue(claim(access, "email_verified")));
         if (!emailVerified) {
@@ -214,17 +212,23 @@ public class OidcClient {
         if (response.statusCode() != 200) {
             throw new IllegalStateException("OIDC discovery returned " + response.statusCode());
         }
-        JsonObject config = parse(response.body());
-        String issuer = config.getString("issuer");
-        JWTAuthContextInfo info = new JWTAuthContextInfo(config.getString("jwks_uri"), issuer);
+        JsonNode config = parse(response.body());
+        String issuer = config.required("issuer").stringValue();
+        JWTAuthContextInfo info = new JWTAuthContextInfo(config.required("jwks_uri").stringValue(), issuer);
         info.setExpectedAudience(Set.of(clientId));
         info.setSignatureAlgorithm(Set.of(SignatureAlgorithm.RS256, SignatureAlgorithm.ES256));
-        return new Discovery(issuer, config.getString("token_endpoint"), new DefaultJWTParser(info));
+        return new Discovery(issuer, config.required("token_endpoint").stringValue(), new DefaultJWTParser(info));
     }
 
-    private static JsonObject parse(String body) {
-        try (JsonReader reader = Json.createReader(new StringReader(body))) {
-            return reader.readObject();
-        }
+    private static JsonNode parse(String body) {
+        JsonNode node = JsonMapper.shared().readTree(body);
+        if (!node.isObject()) throw new IllegalStateException("Expected a JSON object from the OIDC provider");
+        return node;
+    }
+
+    /** The string member {@code name}, or {@code fallback} when it is missing or not a string. */
+    private static String optionalString(JsonNode object, String name, String fallback) {
+        JsonNode value = object.path(name);
+        return value.isString() ? value.stringValue() : fallback;
     }
 }

@@ -237,7 +237,7 @@ public final class SafeImageReader {
         try {
             java.nio.file.Files.setPosixFilePermissions(path,
                     java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
-        } catch (UnsupportedOperationException ignored) {
+        } catch (UnsupportedOperationException _) {
             // Windows — permissions must be set at the folder level externally
         }
     }

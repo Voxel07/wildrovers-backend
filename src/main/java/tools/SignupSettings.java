@@ -48,7 +48,7 @@ public class SignupSettings {
                     .build();
 
     public boolean isSignupEnabled() {
-        return signupEnabledCache.get(SETTINGS_ID, id -> getSettings().isSignupEnabled());
+        return signupEnabledCache.get(SETTINGS_ID, _ -> getSettings().isSignupEnabled());
     }
 
     /** Stores the flag and forgets the cached value once the change is committed. */

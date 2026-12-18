@@ -408,7 +408,7 @@ public class PackingOrm {
             for (Object[] row : rows) {
                 Long entryId = (Long) row[0];
                 if ((Boolean) row[1]) {
-                    shared.computeIfAbsent(entryId, ignored -> new ArrayList<>()).add(new Contribution(
+                    shared.computeIfAbsent(entryId, _ -> new ArrayList<>()).add(new Contribution(
                             (String) row[3], viewer.getId().equals(row[2]), (Integer) row[4], (Integer) row[5], (Boolean) row[6]));
                 } else {
                     checked.add(entryId);

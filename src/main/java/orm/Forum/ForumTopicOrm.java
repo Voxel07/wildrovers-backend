@@ -282,7 +282,7 @@ public class ForumTopicOrm {
                 .setParameter("type", specialType)
                 .setMaxResults(1)
                 .getResultList();
-        return found.isEmpty() ? null : found.get(0);
+        return found.isEmpty() ? null : found.getFirst();
     }
 
     /**

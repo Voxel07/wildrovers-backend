@@ -46,7 +46,7 @@ public class TreasuryReceiptStore {
         BufferedImage image;
         try {
             image = SafeImageReader.readOriented(upload, MAX_PIXELS, MAX_EDGE, format);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException _) {
             // Corrupt data or too many pixels: not an image we accept.
             return null;
         }
@@ -70,7 +70,7 @@ public class TreasuryReceiptStore {
         if (path == null) return;
         try {
             Files.deleteIfExists(path);
-        } catch (IOException e) {
+        } catch (IOException _) {
             Telemetry.warn("Could not delete treasury receipt file", "treasury.receipt.file", fileName);
         }
     }

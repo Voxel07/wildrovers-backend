@@ -1,4 +1,7 @@
 package resources.Forum;
+
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
 //Datentypen
 import java.util.List;
 
@@ -129,14 +132,14 @@ public class ForumPostResource {
         Long previous = null;
         try {
             previous = forumPostOrm.recordPostView(postId, user.getId()).previousViewedAt();
-        } catch (Exception e) {
+        } catch (Exception _) {
             // A parallel request recorded the same view first (unique key); nothing to do.
             Telemetry.event("forum.post.view_already_recorded", "forum.post.id", postId);
         }
-        jakarta.json.JsonObjectBuilder result = jakarta.json.Json.createObjectBuilder();
-        if (previous != null) result.add("previousViewedAt", previous);
-        else result.addNull("previousViewedAt");
-        return Response.ok(result.build()).build();
+        ObjectNode result = JsonNodeFactory.instance.objectNode();
+        if (previous != null) result.put("previousViewedAt", previous);
+        else result.putNull("previousViewedAt");
+        return Response.ok(result).build();
     }
 
     /** Forum notifications only reach subscribers who may read the post's category. */
@@ -271,10 +274,10 @@ public class ForumPostResource {
             return Response.status(404).entity("Post nicht gefunden").build();
         }
         String myVote = forumPostOrm.getMyVote(postId, userId);
-        jakarta.json.JsonObjectBuilder result = jakarta.json.Json.createObjectBuilder();
-        if (myVote != null) result.add("myVote", myVote);
-        else result.addNull("myVote");
-        return Response.ok(result.build()).build();
+        ObjectNode result = JsonNodeFactory.instance.objectNode();
+        if (myVote != null) result.put("myVote", myVote);
+        else result.putNull("myVote");
+        return Response.ok(result).build();
     }
 
     @POST

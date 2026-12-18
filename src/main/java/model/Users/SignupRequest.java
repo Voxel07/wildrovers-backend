@@ -3,6 +3,8 @@ package model.Users;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.hibernate.validator.constraints.PasswordPolicy;
+import tools.AccountPasswordPolicy;
 
 /**
  * Self-registration payload. Only these fields are accepted from visitors;
@@ -20,7 +22,7 @@ public class SignupRequest {
     public String userName;
 
     @NotBlank(message = "Das Passwort muss gesetzt sein.")
-    @Size(min = 8, max = 256)
+    @PasswordPolicy(AccountPasswordPolicy.class)
     public String password;
 
     @NotBlank(message = "Der Vorname muss gesetzt sein.")

@@ -57,7 +57,7 @@ final class NotificationMail {
         for (String resource : SECTIONS.keySet())
             grouped.put(resource, new ArrayList<>());
         for (NotificationService.DeliveryItem item : items)
-            grouped.computeIfAbsent(item.resource(), k -> new ArrayList<>()).add(item);
+            grouped.computeIfAbsent(item.resource(), _ -> new ArrayList<>()).add(item);
 
         StringBuilder body = new StringBuilder();
         StringBuilder text = new StringBuilder();
@@ -89,7 +89,7 @@ final class NotificationMail {
     }
 
     static Rendered event(NotificationService.DeliveryBatch batch, String frontendUrl) {
-        NotificationService.DeliveryItem item = batch.items().get(0);
+        NotificationService.DeliveryItem item = batch.items().getFirst();
         boolean deleted = "DELETED".equals(item.action());
         String label = actionLabel(item);
         String subject = "Wild Rovers - " + label + ": " + nullToEmpty(item.title());

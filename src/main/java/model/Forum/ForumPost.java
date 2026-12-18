@@ -14,7 +14,6 @@ import jakarta.persistence.OneToMany;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
-import jakarta.json.bind.annotation.JsonbTransient;
 import jakarta.persistence.CascadeType;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
@@ -57,7 +56,6 @@ public class ForumPost {
      * list of a Mitgliedsbeiträge post (epoch ms). Read markers older than this count as unread.
      */
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "content_changed_at")
     private Long contentChangedAt;
 
@@ -78,7 +76,6 @@ public class ForumPost {
 
     /** Title and content as plain text for the forum search; kept in step by the setters. */
     @JsonIgnore
-    @JsonbTransient
     @Column(name = "search_text", columnDefinition = "LONGTEXT")
     private String searchText;
 
@@ -96,19 +93,16 @@ public class ForumPost {
     private User creator;
 
     @JsonIgnore
-    @JsonbTransient
     @ManyToOne(fetch=FetchType.LAZY)
     @JoinColumn(name="topic_id", referencedColumnName="id")
     private ForumTopic topic;
 
     @JsonIgnore
-    @JsonbTransient
     @ManyToOne(fetch=FetchType.LAZY)
     @JoinColumn(name = "editor_id",referencedColumnName = "id")
     private User editor;
 
     @JsonIgnore
-    @JsonbTransient
     @OneToMany(mappedBy="post",cascade = {CascadeType.ALL},fetch = FetchType.LAZY )
     private List<ForumAnswer> answers = new ArrayList<>();
 
@@ -120,6 +114,8 @@ public class ForumPost {
     private boolean viewed;
 
 
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public ForumPost(){}
 
     public ForumPost(String title, String content, Long creationDate, Long editDate, Long likes,
@@ -149,7 +145,7 @@ public class ForumPost {
         refreshSearchText();
     }
 
-    @jakarta.json.bind.annotation.JsonbTypeSerializer(tools.ForumContentSerializer.class)
+    @tools.jackson.databind.annotation.JsonSerialize(using = tools.ForumContentSerializer.class)
     public String getContent() {
         return content;
     }
@@ -167,7 +163,6 @@ public class ForumPost {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public String getSearchText() {
         return searchText;
     }
@@ -228,7 +223,6 @@ public class ForumPost {
         this.dislikes = dislikes;
     }
     @JsonIgnore
-    @JsonbTransient
     public User getCreatorObj(){
         return creator;
     }
@@ -244,18 +238,15 @@ public class ForumPost {
         this.creator = creator;
     }
     @JsonIgnore
-    @JsonbTransient
     public User getEditor() {
         return editor;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setEditor(User editor) {
         this.editor = editor;
     }
     @JsonIgnore
-    @JsonbTransient
     public List<ForumAnswer> getAnswers() {
         return answers;
     }
@@ -268,18 +259,15 @@ public class ForumPost {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setAnswers(List<ForumAnswer> answers) {
         this.answers = answers;
     }
     @JsonIgnore
-    @JsonbTransient
     public ForumTopic getTopic() {
         return topic;
     }
 
     @JsonIgnore
-    @JsonbTransient
     public void setTopic(ForumTopic topic) {
         this.topic = topic;
     }
@@ -324,7 +312,6 @@ public class ForumPost {
     }
 
     @JsonIgnore
-    @JsonbTransient
     public Long getContentChangedAt() {
         return contentChangedAt;
     }
@@ -333,7 +320,7 @@ public class ForumPost {
         this.contentChangedAt = contentChangedAt;
     }
 
-    @jakarta.json.bind.annotation.JsonbTypeSerializer(tools.ForumPollsSerializer.class)
+    @tools.jackson.databind.annotation.JsonSerialize(using = tools.ForumPollsSerializer.class)
     public List<model.Forum.Polls.Polls> getPolls() {
         return polls;
     }

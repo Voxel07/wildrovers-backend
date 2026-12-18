@@ -1,5 +1,7 @@
 package resources.Forum;
 
+import tools.jackson.databind.node.ObjectNode;
+
 //Datentypen
 import java.util.List;
 
@@ -87,7 +89,7 @@ public class ForumAnswerResource{
         if (!forumPostOrm.isVisible(postId, Roles.visibleTo(userRole))) {
             return Response.status(404).entity("Post nicht gefunden").build();
         }
-        jakarta.json.JsonObject location = forumAnswerOrm.locate(postId, answerId, since);
+        ObjectNode location = forumAnswerOrm.locate(postId, answerId, since);
         // No answer since then is the usual case for a reader coming back: not an error.
         if (location == null && answerId == null) return Response.noContent().build();
         if (location == null) return Response.status(404).entity("Antwort nicht gefunden").build();

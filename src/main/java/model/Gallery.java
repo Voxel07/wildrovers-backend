@@ -12,7 +12,6 @@ import jakarta.persistence.Table;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.time.LocalDate;
-import jakarta.json.bind.annotation.JsonbTransient;
 
 @Entity
 @Table(name = "GALLERY")
@@ -87,7 +86,7 @@ public class Gallery {
         this.location = location;
     }
 
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public User getCreator() {
         return creator;
     }

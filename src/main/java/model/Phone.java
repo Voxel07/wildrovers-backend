@@ -8,7 +8,6 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
-import jakarta.json.bind.annotation.JsonbTransient;
 import jakarta.persistence.Column;
 
 
@@ -34,6 +33,8 @@ public class Phone{
     private User user;
     
       
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public Phone() {
     	
     }
@@ -66,7 +67,7 @@ public class Phone{
         this.type = name;
     }
     
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public User getUsr() {
 		return user;
 	}

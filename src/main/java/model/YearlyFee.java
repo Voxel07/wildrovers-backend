@@ -38,6 +38,8 @@ public class YearlyFee {
     @Column(name = "marked_by_name", length = 100)
     private String markedByName;
 
+    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
+    @com.fasterxml.jackson.annotation.JsonCreator
     public YearlyFee() {
     }
 

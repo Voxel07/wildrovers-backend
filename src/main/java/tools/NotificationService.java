@@ -171,7 +171,7 @@ public class NotificationService {
                     receipt.setWebhookRequested(false);
                     em.persist(receipt);
                 } else {
-                    receipt = existing.get(0);
+                    receipt = existing.getFirst();
                     if (receipt.getAcknowledgedAt() != null)
                         continue;
                 }
@@ -315,7 +315,7 @@ public class NotificationService {
                 return !currentlyEnabled(userId, r.getItem().getResourceType(), channel);
             });
             if (!receipts.isEmpty())
-                result.add(batch(receipts.get(0).getUser(), receipts));
+                result.add(batch(receipts.getFirst().getUser(), receipts));
         }
         return result;
     }

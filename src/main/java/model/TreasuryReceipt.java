@@ -1,6 +1,5 @@
 package model;
 
-import jakarta.json.bind.annotation.JsonbTransient;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -30,12 +29,12 @@ public class TreasuryReceipt {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "entry_id", nullable = false)
     @OnDelete(action = OnDeleteAction.CASCADE)
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private TreasuryEntry entry;
 
     /** Server-chosen name of the stored file: a random UUID plus jpg or png. */
     @Column(name = "file_name", nullable = false, length = 64)
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private String fileName;
 
     @Column(name = "width", nullable = false)
@@ -89,7 +88,7 @@ public class TreasuryReceipt {
     }
 
     /** image/jpeg or image/png, from the stored file's extension. */
-    @JsonbTransient
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public String getMediaType() {
         return fileName != null && fileName.endsWith(".png") ? "image/png" : "image/jpeg";
     }

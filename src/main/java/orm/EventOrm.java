@@ -189,7 +189,7 @@ public class EventOrm {
                 "SELECT a.event.id, a.status, COUNT(a) FROM EventAttendance a "
                         + "WHERE a.event.id IN :ids AND a.status IN ('YES', 'NO', 'MAYBE') GROUP BY a.event.id, a.status",
                 Object[].class).setParameter("ids", eventIds).getResultList()) {
-            counts.computeIfAbsent((Long) row[0], id -> new HashMap<>()).put((String) row[1], (Long) row[2]);
+            counts.computeIfAbsent((Long) row[0], _ -> new HashMap<>()).put((String) row[1], (Long) row[2]);
         }
         return counts;
     }
@@ -219,7 +219,7 @@ public class EventOrm {
         TypedQuery<Event> query = em.createQuery(WITH_ATTENDANCES + " WHERE e.id = :id", Event.class);
         query.setParameter("id", id);
         List<Event> results = query.getResultList();
-        return results.isEmpty() ? null : results.get(0);
+        return results.isEmpty() ? null : results.getFirst();
     }
 
     /**
@@ -495,7 +495,7 @@ public class EventOrm {
             attendance.setStatus(status);
             em.persist(attendance);
         } else {
-            model.EventAttendance attendance = list.get(0);
+            model.EventAttendance attendance = list.getFirst();
             attendance.setStatus(status);
             em.merge(attendance);
         }

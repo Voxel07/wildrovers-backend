@@ -1,5 +1,8 @@
 package resources;
 
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.ObjectNode;
+
 //Datentypen
 import java.util.List;
 
@@ -166,7 +169,7 @@ public class UserResouce {
             if (targets.isEmpty()) {
                 return Response.status(404).entity("Benutzer nicht gefunden.").build();
             }
-            if (Roles.ADMIN.equals(targets.get(0).getRole()) || Roles.ADMIN.equals(user.getRole())) {
+            if (Roles.ADMIN.equals(targets.getFirst().getRole()) || Roles.ADMIN.equals(user.getRole())) {
                 Telemetry.warn("Vorstand attempted a forbidden Admin account change", "user.id", user.getId(), "security.event", "forbidden_admin_change");
                 return Response.status(403).entity("Vorstand darf Admin-Benutzer weder bearbeiten noch ernennen.").build();
             }
@@ -228,9 +231,8 @@ public class UserResouce {
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
     public Response getSignupStatus() {
-        jakarta.json.JsonObject result = jakarta.json.Json.createObjectBuilder()
-                .add("signupEnabled", signupSettings.isSignupEnabled())
-                .build();
+        ObjectNode result = JsonNodeFactory.instance.objectNode()
+                .put("signupEnabled", signupSettings.isSignupEnabled());
         return Response.ok(result).build();
     }
 
@@ -249,9 +251,8 @@ public class UserResouce {
                 admin != null ? admin.getId() : null,
                 "TOGGLE", "SignupSettings", null, "enabled=" + enabled);
         signupSettings.setSignupEnabled(enabled);
-        jakarta.json.JsonObject result = jakarta.json.Json.createObjectBuilder()
-                .add("signupEnabled", signupSettings.isSignupEnabled())
-                .build();
+        ObjectNode result = JsonNodeFactory.instance.objectNode()
+                .put("signupEnabled", signupSettings.isSignupEnabled());
         return Response.ok(result).build();
     }
 
@@ -276,7 +277,7 @@ public class UserResouce {
         // Block Vorstand from deleting Admin users
         if (admin != null && "Vorstand".equals(admin.getRole())) {
             List<User> targetUsers = userOrm.getUserById(userId);
-            if (!targetUsers.isEmpty() && "Admin".equals(targetUsers.get(0).getRole())) {
+            if (!targetUsers.isEmpty() && "Admin".equals(targetUsers.getFirst().getRole())) {
                 return Response.status(403).entity("Vorstand darf keine Admin-Benutzer löschen.").build();
             }
         }
@@ -307,7 +308,7 @@ public class UserResouce {
                 asyncMail.emailChange(update.pendingEmail(), update.code());
             }
             userOrm.detach(user);
-            User updated = userOrm.getUserById(user.getId()).get(0);
+            User updated = userOrm.getUserById(user.getId()).getFirst();
             updated.setPendingEmail(userOrm.findPendingEmail(user.getId()));
             return Response.ok(updated).build();
         } catch (IllegalArgumentException e) {
@@ -337,10 +338,9 @@ public class UserResouce {
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "ProfileEmail", user.getId());
         // Built from the committed row: the request already holds the account as it was before.
         String email = userOrm.findEmail(user.getId());
-        return Response.ok(jakarta.json.Json.createObjectBuilder()
-                .add("email", email != null ? email : "")
-                .add("message", "Neue E-Mail-Adresse bestätigt.")
-                .build()).build();
+        return Response.ok(JsonNodeFactory.instance.objectNode()
+                .put("email", email != null ? email : "")
+                .put("message", "Neue E-Mail-Adresse bestätigt.")).build();
     }
 
     @DELETE
@@ -401,9 +401,8 @@ public class UserResouce {
             String photoUrl = "/user/photo/" + user.getId() + "?v=" + System.currentTimeMillis();
             userOrm.updateUserPhotoUrl(user.getId(), photoUrl);
 
-            jakarta.json.JsonObject result = jakarta.json.Json.createObjectBuilder()
-                    .add("photoUrl", photoUrl)
-                    .build();
+            ObjectNode result = JsonNodeFactory.instance.objectNode()
+                    .put("photoUrl", photoUrl);
             return Response.ok(result).build();
         }
     }
@@ -454,9 +453,8 @@ public class UserResouce {
             String backgroundUrl = "/user/background/" + user.getId() + "?v=" + System.currentTimeMillis();
             userOrm.updateUserBackgroundUrl(user.getId(), backgroundUrl);
 
-            jakarta.json.JsonObject result = jakarta.json.Json.createObjectBuilder()
-                    .add("backgroundUrl", backgroundUrl)
-                    .build();
+            ObjectNode result = JsonNodeFactory.instance.objectNode()
+                    .put("backgroundUrl", backgroundUrl);
             return Response.ok(result).build();
         }
     }
@@ -480,9 +478,8 @@ public class UserResouce {
             }
             userOrm.updateUserBackgroundUrl(user.getId(), null);
 
-            return Response.ok(jakarta.json.Json.createObjectBuilder()
-                    .add("message", "Hintergrundbild gelöscht")
-                    .build()).build();
+            return Response.ok(JsonNodeFactory.instance.objectNode()
+                    .put("message", "Hintergrundbild gelöscht")).build();
         } catch (Exception e) {
             Telemetry.error("Failed to delete background", e);
             return Response.status(500).entity("Fehler beim Löschen des Hintergrundbildes").build();
@@ -508,9 +505,8 @@ public class UserResouce {
             }
             userOrm.updateUserPhotoUrl(user.getId(), null);
 
-            return Response.ok(jakarta.json.Json.createObjectBuilder()
-                    .add("message", "Profilbild gelöscht")
-                    .build()).build();
+            return Response.ok(JsonNodeFactory.instance.objectNode()
+                    .put("message", "Profilbild gelöscht")).build();
         } catch (Exception e) {
             Telemetry.error("Failed to delete photo", e);
             return Response.status(500).entity("Fehler beim Löschen des Profilbildes").build();

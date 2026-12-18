@@ -67,12 +67,12 @@ public class ForumNotifier {
                     "SELECT a.post.id, a.searchText FROM ForumAnswer a WHERE a.id = :id", Object[].class)
                     .setParameter("id", answerId).getResultList();
             if (rows.isEmpty()) return;
-            Long postId = (Long) rows.get(0)[0];
+            Long postId = (Long) rows.getFirst()[0];
             ForumPostOrm.NotificationInfo info = forumPostOrm.notificationInfo(postId);
             if (info == null) return;
             String actor = userName(actorId);
             String url = frontendUrl + "/Forum/Post/" + postId + "#answer-" + answerId;
-            List<Long> mentioned = mentionedUserIds((String) rows.get(0)[1]);
+            List<Long> mentioned = mentionedUserIds((String) rows.getFirst()[1]);
             for (Long userId : mentioned) {
                 notificationService.recordForUser(userId, "answer:" + answerId, RESOURCE, "MENTIONED", postId,
                         title(actor + " hat dich in „", info.title(), "“ erwähnt"), url, actorId, info.requiredRole());
@@ -95,8 +95,8 @@ public class ForumNotifier {
                     "SELECT a.post.id, a.searchText FROM ForumAnswer a WHERE a.id = :id", Object[].class)
                     .setParameter("id", answerId).getResultList();
             if (rows.isEmpty()) return;
-            Long postId = (Long) rows.get(0)[0];
-            notifyMentions((String) rows.get(0)[1], postId, "answer:" + answerId,
+            Long postId = (Long) rows.getFirst()[0];
+            notifyMentions((String) rows.getFirst()[1], postId, "answer:" + answerId,
                     frontendUrl + "/Forum/Post/" + postId + "#answer-" + answerId, actorId);
         } catch (RuntimeException e) {
             Telemetry.warn("Recording mention notifications failed", e, "forum.answer.id", answerId);
@@ -109,7 +109,7 @@ public class ForumNotifier {
             List<String> rows = em.createQuery("SELECT p.searchText FROM ForumPost p WHERE p.id = :id", String.class)
                     .setParameter("id", postId).getResultList();
             if (rows.isEmpty()) return;
-            notifyMentions(rows.get(0), postId, "post:" + postId, frontendUrl + "/Forum/Post/" + postId, actorId);
+            notifyMentions(rows.getFirst(), postId, "post:" + postId, frontendUrl + "/Forum/Post/" + postId, actorId);
         } catch (RuntimeException e) {
             Telemetry.warn("Recording mention notifications failed", e, "forum.post.id", postId);
         }
@@ -144,7 +144,7 @@ public class ForumNotifier {
         if (userId == null) return "Jemand";
         List<String> names = em.createQuery("SELECT u.userName FROM User u WHERE u.id = :id", String.class)
                 .setParameter("id", userId).getResultList();
-        return names.isEmpty() || names.get(0) == null ? "Jemand" : names.get(0);
+        return names.isEmpty() || names.getFirst() == null ? "Jemand" : names.getFirst();
     }
 
     private static String title(String prefix, String postTitle, String suffix) {
