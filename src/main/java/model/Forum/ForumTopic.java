@@ -77,7 +77,8 @@ public class ForumTopic {
     private Long contentChangedAt;
 
     //relationships
-    @ManyToOne(fetch=FetchType.EAGER)
+    // Lazy: a post or answer loads its topic for the names, never the topic's creator. Topic lists fetch it.
+    @ManyToOne(fetch=FetchType.LAZY)
     @JoinColumn(name ="user_id", referencedColumnName="id")
     private User creator;
 

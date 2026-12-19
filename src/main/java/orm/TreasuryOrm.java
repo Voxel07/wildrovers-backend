@@ -175,6 +175,7 @@ public class TreasuryOrm {
         entry.setDescription(changes.getDescription());
         entry.setPartyUserId(changes.getPartyUserId());
         entry.setPartyName(changes.getPartyName());
+        entry.setDirectPayment(changes.isDirectPayment());
         entry.setUpdatedAt(System.currentTimeMillis());
         entry.setUpdatedByName(editorName);
         if (!sameFee && isMemberFee(entry)) {

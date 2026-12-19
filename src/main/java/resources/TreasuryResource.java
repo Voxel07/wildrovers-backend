@@ -88,6 +88,11 @@ public class TreasuryResource {
         public Long partyUserId;
         /** Free-text payer or recipient when it is not a member. */
         public String partyName;
+        /**
+         * Spending only: paid directly to a shop or seller (e.g. where an order was placed) instead
+         * of to a person. partyName is then the shop; partyUserId must be left out.
+         */
+        public Boolean directPayment;
         /** Member fees only: the year the fee is for (default: the booking's year). */
         public Integer feeYear;
     }
@@ -487,6 +492,14 @@ public class TreasuryResource {
             return Response.status(400).entity("Bitte angeben, wofür das Geld ist (höchstens 255 Zeichen).").build();
         }
 
+        boolean directPayment = Boolean.TRUE.equals(req.directPayment);
+        if (directPayment && !TreasuryEntry.OUT.equals(direction)) {
+            return Response.status(400).entity("Nur eine Ausgabe kann direkt an einen Händler gehen.").build();
+        }
+        if (directPayment && req.partyUserId != null) {
+            return Response.status(400).entity("Eine Direktzahlung geht an einen Händler, nicht an ein Mitglied.").build();
+        }
+
         Long partyUserId = null;
         String partyName = null;
         if (transfer) {
@@ -501,7 +514,8 @@ public class TreasuryResource {
         } else {
             partyName = clean(req.partyName);
             if (partyName.isEmpty() || partyName.length() > NAME_MAX) {
-                String who = TreasuryEntry.IN.equals(direction) ? "von wem das Geld kam" : "wer das Geld bekommen hat";
+                String who = TreasuryEntry.IN.equals(direction) ? "von wem das Geld kam"
+                        : directPayment ? "wo bezahlt wurde" : "wer das Geld bekommen hat";
                 return Response.status(400).entity("Bitte angeben, " + who + " (höchstens 100 Zeichen).").build();
             }
         }
@@ -525,6 +539,7 @@ public class TreasuryResource {
         entry.setDescription(description);
         entry.setPartyUserId(partyUserId);
         entry.setPartyName(partyName);
+        entry.setDirectPayment(directPayment);
         return null;
     }
 

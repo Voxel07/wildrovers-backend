@@ -72,7 +72,8 @@ public class ForumCategory {
     private String postRole;
 
     //relationships
-    @ManyToOne(fetch=FetchType.EAGER)
+    // Lazy: topics and posts load their category for name and visibility, never its creator. Category lists fetch it.
+    @ManyToOne(fetch=FetchType.LAZY)
     @JoinColumn(name ="user_id", referencedColumnName="id")
     private User creator;
 

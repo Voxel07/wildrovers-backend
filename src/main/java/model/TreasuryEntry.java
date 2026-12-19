@@ -20,7 +20,9 @@ import jakarta.persistence.Transient;
  * The member involved ({@code party}) and the Vorstand/Admin who entered the booking are stored
  * as id plus a copy of the name, without a foreign key, so deleting an account never changes
  * or removes bookings. {@code partyUserId} is null when the other side is not a forum member
- * (a shop, an outside donor); both party fields are null for transfers.
+ * (a shop, an outside donor); both party fields are null for transfers. A spending with
+ * {@link #directPayment} went straight to a shop or seller, named in {@code partyName}, rather
+ * than to a person.
  */
 @Entity
 @Table(name = "TREASURY_ENTRY", indexes = @Index(name = "ix_treasury_entry_date", columnList = "entry_date, id"))
@@ -77,6 +79,10 @@ public class TreasuryEntry {
 
     @Column(name = "party_name", length = 100)
     private String partyName;
+
+    /** Spending only: paid directly to the shop or seller in {@code partyName} (e.g. where an order was placed). */
+    @Column(name = "direct_payment", nullable = false)
+    private boolean directPayment;
 
     @Column(name = "recorded_by_id")
     private Long recordedById;
@@ -137,6 +143,9 @@ public class TreasuryEntry {
 
     public String getPartyName() { return partyName; }
     public void setPartyName(String partyName) { this.partyName = partyName; }
+
+    public boolean isDirectPayment() { return directPayment; }
+    public void setDirectPayment(boolean directPayment) { this.directPayment = directPayment; }
 
     public Long getRecordedById() { return recordedById; }
     public void setRecordedById(Long recordedById) { this.recordedById = recordedById; }

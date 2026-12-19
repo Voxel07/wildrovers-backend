@@ -5,6 +5,30 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+- Apply `migrations/2026-12-19_treasury_direct_payment.sql` before deploying (schema validation). It
+  adds `TREASURY_ENTRY.direct_payment`. Safe to re-run.
+
+### Added
+- Treasury: a spending can be a direct payment to a shop or seller (`directPayment: true` on
+  `POST`/`PUT /treasury`, with the shop in `partyName`), e.g. where an order was placed, instead
+  of money a member received. Only for `OUT`, and not together with `partyUserId` (400). Bookings
+  report `directPayment`.
+
+### Changed
+- Fewer database round trips (measured under load):
+  - Forum lists skip their COUNT query when the page shows the total (a page that is not full).
+  - The notifications for one new answer or one set of mentions are written in one transaction
+    instead of one per recipient (1.9 instead of 3.6 commits per answer in the benchmark).
+  - Reading or voting on a post no longer loads the author of its topic and category (topic and
+    category creators are now lazy). The first view of a post no longer loads the whole post.
+
+### Fixed
+- New answers no longer fail with "Record has changed since last read" (500) on MariaDB 11.6 and
+  later. The backend's own sessions turn `innodb_snapshot_isolation` off
+  (`quarkus.datasource.jdbc.new-connection-sql`); older servers skip the statement. Under load about 1 %
+  of new answers failed, even with the post row locked.
+
 ## [0.4.4] 19.12.2026
 
 ### Upgrade notes

@@ -30,6 +30,19 @@ public record ForumPage<T>(List<T> items, long total) {
     }
 
     /**
+     * The page plus its total, running {@code count} only when the page cannot tell: a page that
+     * is not full and not past the end is the last one, so the total is its offset plus its size.
+     * Most lists fit on their first page, which saves a COUNT query per request.
+     */
+    public static <T> ForumPage<T> of(List<T> items, Integer page, Integer size, java.util.function.LongSupplier count) {
+        int first = firstResult(page, size);
+        if (items.size() < pageSize(size) && (!items.isEmpty() || first == 0)) {
+            return new ForumPage<>(items, (long) first + items.size());
+        }
+        return new ForumPage<>(items, count.getAsLong());
+    }
+
+    /**
      * JPQL condition that keeps rows whose category the reader may see. Rows without a category
      * and categories without a visibility count as public, as in the per-item checks.
      */

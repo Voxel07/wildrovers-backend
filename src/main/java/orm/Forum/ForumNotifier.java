@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -73,15 +74,19 @@ public class ForumNotifier {
             String actor = userName(actorId);
             String url = frontendUrl + "/Forum/Post/" + postId + "#answer-" + answerId;
             List<Long> mentioned = mentionedUserIds((String) rows.get(0)[1]);
-            for (Long userId : mentioned) {
-                notificationService.recordForUser(userId, "answer:" + answerId, RESOURCE, "MENTIONED", postId,
-                        title(actor + " hat dich in „", info.title(), "“ erwähnt"), url, actorId, info.requiredRole());
-            }
-            for (Long userId : forumAnswerOrm.participantIds(postId)) {
-                if (mentioned.contains(userId)) continue;
-                notificationService.recordForUser(userId, "answer:" + answerId, RESOURCE, "ANSWERED", postId,
-                        title(actor + " hat auf „", info.title(), "“ geantwortet"), url, actorId, info.requiredRole());
-            }
+            List<Long> participants = forumAnswerOrm.participantIds(postId);
+            // One transaction for all recipients: each commit waits for the disk.
+            QuarkusTransaction.requiringNew().run(() -> {
+                for (Long userId : mentioned) {
+                    notificationService.recordForUser(userId, "answer:" + answerId, RESOURCE, "MENTIONED", postId,
+                            title(actor + " hat dich in „", info.title(), "“ erwähnt"), url, actorId, info.requiredRole());
+                }
+                for (Long userId : participants) {
+                    if (mentioned.contains(userId)) continue;
+                    notificationService.recordForUser(userId, "answer:" + answerId, RESOURCE, "ANSWERED", postId,
+                            title(actor + " hat auf „", info.title(), "“ geantwortet"), url, actorId, info.requiredRole());
+                }
+            });
         } catch (RuntimeException e) {
             // The answer is saved; a failed notification must not turn the request into an error.
             Telemetry.warn("Recording answer notifications failed", e, "forum.answer.id", answerId);
@@ -121,10 +126,12 @@ public class ForumNotifier {
         ForumPostOrm.NotificationInfo info = forumPostOrm.notificationInfo(postId);
         if (info == null) return;
         String actor = userName(actorId);
-        for (Long userId : mentioned) {
-            notificationService.recordForUser(userId, key, RESOURCE, "MENTIONED", postId,
-                    title(actor + " hat dich in „", info.title(), "“ erwähnt"), url, actorId, info.requiredRole());
-        }
+        QuarkusTransaction.requiringNew().run(() -> {
+            for (Long userId : mentioned) {
+                notificationService.recordForUser(userId, key, RESOURCE, "MENTIONED", postId,
+                        title(actor + " hat dich in „", info.title(), "“ erwähnt"), url, actorId, info.requiredRole());
+            }
+        });
     }
 
     /** Ids of active, unblocked accounts named in the text (case-insensitive), at most {@link #MAX_MENTIONS}. */

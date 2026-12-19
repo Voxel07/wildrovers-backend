@@ -68,7 +68,7 @@ public class ForumTopicOrm {
         }
         query.setFirstResult(ForumPage.firstResult(page, size));
         query.setMaxResults(ForumPage.pageSize(size));
-        return new ForumPage<>(query.getResultList(), count.getSingleResult());
+        return ForumPage.of(query.getResultList(), page, size, count::getSingleResult);
     }
 
     /** Topic names are unique per category; {@code excludeId} skips the topic being renamed. */

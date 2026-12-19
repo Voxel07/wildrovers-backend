@@ -60,7 +60,7 @@ public class ForumAnswerOrm {
         }
         query.setFirstResult(ForumPage.firstResult(page, size));
         query.setMaxResults(ForumPage.pageSize(size));
-        return new ForumPage<>(query.getResultList(), count.getSingleResult());
+        return ForumPage.of(query.getResultList(), page, size, count::getSingleResult);
     }
 
     /** Sets {@code myVote} on each answer for the given reader, with one query for the list. */

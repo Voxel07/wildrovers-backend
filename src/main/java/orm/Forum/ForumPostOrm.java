@@ -92,7 +92,7 @@ public class ForumPostOrm {
                 }
             }
         }
-        return new ForumPage<>(posts, count.getSingleResult());
+        return ForumPage.of(posts, page, size, count::getSingleResult);
     }
 
     /**
@@ -127,8 +127,9 @@ public class ForumPostOrm {
         }
         query.setFirstResult(ForumPage.firstResult(page, size));
         query.setMaxResults(ForumPage.pageSize(size));
-        List<PostSummary> rows = withLastAnswers(query.getResultList().stream().map(PostSummary::of).toList());
-        return new ForumPage<>(rows, count.getSingleResult());
+        ForumPage<PostSummary> result = ForumPage.of(query.getResultList().stream().map(PostSummary::of).toList(),
+                page, size, count::getSingleResult);
+        return new ForumPage<>(withLastAnswers(result.items()), result.total());
     }
 
     /** Fills author and date of the newest answer of each listed post, with one query for the page. */
@@ -608,8 +609,7 @@ public class ForumPostOrm {
         if (post == null) {
             return Response.status(404).entity("Post nicht gefunden").build();
         }
-        User user = em.find(User.class, userId);
-        if (user == null) {
+        if (userId == null) {
             return Response.status(401).entity("Nutzer nicht gefunden").build();
         }
 
@@ -633,7 +633,8 @@ public class ForumPostOrm {
         String myVote = targetType;
         if (votes.isEmpty()) {
             model.Forum.ForumPostVote newVote = new model.Forum.ForumPostVote();
-            newVote.setUser(user);
+            // The caller resolved the account for this request; only its id is needed here.
+            newVote.setUser(em.getReference(User.class, userId));
             newVote.setPost(post);
             newVote.setVoteType(targetType);
             em.persist(newVote);
@@ -737,19 +738,25 @@ public class ForumPostOrm {
                     .executeUpdate();
             return new ViewResult(true, markers.get(0));
         }
-        User user = em.find(User.class, userId);
-        ForumPost post = em.find(ForumPost.class, postId);
-        if (user == null || post == null) return new ViewResult(false, null);
+        // Only ids are needed: loading the post would read its whole text and its author.
+        List<Object[]> found = em.createQuery(
+                "SELECT p.id, p.topic.id, (SELECT u.id FROM User u WHERE u.id = :userId) FROM ForumPost p WHERE p.id = :postId",
+                Object[].class)
+                .setParameter("postId", postId)
+                .setParameter("userId", userId)
+                .getResultList();
+        if (found.isEmpty() || found.get(0)[2] == null) return new ViewResult(false, null);
+        Long topicId = (Long) found.get(0)[1];
 
         ForumPostView view = new ForumPostView();
-        view.setUser(user);
-        view.setPost(post);
+        view.setUser(em.getReference(User.class, userId));
+        view.setPost(em.getReference(ForumPost.class, postId));
         view.setViewedAt(now);
         em.persist(view);
         em.flush();
         ForumCounters.adjust(em, "ForumPost", "views", postId, 1);
-        if (post.getTopic() != null) {
-            ForumCounters.adjust(em, "ForumTopic", "views", post.getTopic().getId(), 1);
+        if (topicId != null) {
+            ForumCounters.adjust(em, "ForumTopic", "views", topicId, 1);
         }
         return new ViewResult(true, null);
     }

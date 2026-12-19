@@ -100,6 +100,38 @@ class TreasuryEditTest {
 
     @Test
     @TestSecurity(user = "editBoard", roles = "Vorstand")
+    void spendingPaidDirectlyToAShop() {
+        Map<String, Object> body = new HashMap<>(Map.of("direction", "OUT", "account", "BANK", "amount", 89.9,
+                "date", LocalDate.now().toString(), "category", "INVESTMENT",
+                "description", "Kochset", "partyName", "Globetrotter", "directPayment", true));
+        Number id = post(body);
+        given().get("/treasury").then().statusCode(200)
+                .body("entries.find { it.id == " + id + " }.directPayment", is(true))
+                .body("entries.find { it.id == " + id + " }.partyName", is("Globetrotter"))
+                .body("entries.find { it.id == " + id + " }.partyUserId", is((Object) null));
+
+        // Back to money a person received: the flag goes with the edit.
+        body.put("directPayment", false);
+        body.put("partyName", "Kassenwart privat");
+        given().contentType(ContentType.JSON).body(body).put("/treasury/" + id).then().statusCode(200)
+                .body("directPayment", is(false)).body("partyName", is("Kassenwart privat"));
+
+        // A direct payment names the shop, never a member, and is only for spending.
+        body.put("directPayment", true);
+        body.put("partyUserId", 761);
+        given().contentType(ContentType.JSON).body(body).put("/treasury/" + id).then().statusCode(400);
+        body.remove("partyUserId");
+        body.put("partyName", " ");
+        given().contentType(ContentType.JSON).body(body).put("/treasury/" + id).then().statusCode(400);
+        body.put("partyName", "Globetrotter");
+        body.put("direction", "IN");
+        body.put("category", "DONATION");
+        given().contentType(ContentType.JSON).body(body).put("/treasury/" + id).then().statusCode(400);
+        given().delete("/treasury/" + id).then().statusCode(204);
+    }
+
+    @Test
+    @TestSecurity(user = "editBoard", roles = "Vorstand")
     void changingTheMemberMovesThePaidMark() {
         clearFees();
         Number id = post(fee(761, YEAR));
