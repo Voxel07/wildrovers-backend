@@ -151,7 +151,7 @@ class PerfSecurityReviewTest {
 
     @Test
     void emailChangeCodeIsVoidAfterFiveWrongAttempts() {
-        UserOrm.ProfileUpdate update = userOrm.updateUserProfile(980L, null, null, null, null, "review-new@test.local", null);
+        UserOrm.ProfileUpdate update = userOrm.updateUserProfile(980L, null, null, null, null, "review-new@test.local", null, null, null, null);
         assertNotNull(update.code());
         String wrong = update.code().equals("000000") ? "111111" : "000000";
         for (int i = 0; i < 5; i++) {

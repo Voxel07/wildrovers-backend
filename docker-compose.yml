@@ -122,7 +122,7 @@ services:
       CSP_FRAME_SOURCES: "${CSP_FRAME_SOURCES:-https://kiosk.wild-rovers.de https://fotos.wild-rovers.de}"
 
   openobserve:
-    image: public.ecr.aws/zinclabs/openobserve:v0.90.3
+    image: public.ecr.aws/zinclabs/openobserve:v1.2.0
     container_name: openobserve
     restart: unless-stopped
     expose:
@@ -134,6 +134,10 @@ services:
       - ZO_ROOT_USER_PASSWORD=${ZO_ROOT_USER_PASSWORD}
       - ZO_RUM_ENABLED=${ZO_RUM_ENABLED:-true}
       - ZO_RUM_CLIENT_TOKEN=${ZO_RUM_CLIENT_TOKEN}
+      # On by default since v1.2; kept off so they do not compete for the memory limit above.
+      - ZO_SYNTHETICS_ENABLED=${ZO_SYNTHETICS_ENABLED:-false}
+      - ZO_FEATURE_PROFILING_ENABLED=${ZO_FEATURE_PROFILING_ENABLED:-false}
+      - ZO_USAGE_REPORTING_ENABLED=${ZO_USAGE_REPORTING_ENABLED:-false}
     volumes:
       - openobserve_data:/data
     networks:

@@ -33,7 +33,9 @@ import tools.Telemetry;
  * Collective orders (Sammelbestellungen) in forum posts. Everyone who can read the post signs up
  * for items with a quantity while the order is open. The organizer (creator of the order or of the
  * post) and moderators edit the order, close it, change any entry and mark who has paid. When the
- * organizer allows it, members from Frischling up add items to an open order as well.
+ * organizer allows it, members from Frischling up add items to an open order as well. The organizer
+ * marks items as ordered at the shop, with the day and an optional tracking link; members can then
+ * no longer change their entries for those items.
  */
 @ApplicationScoped
 public class ForumOrderOrm {
@@ -91,13 +93,28 @@ public class ForumOrderOrm {
         public Boolean paid;
     }
 
+    /**
+     * Body of PUT /forum/order/ordered: marks items as ordered at the shop (ordered true) or not.
+     * orderedOn defaults to today; trackingLink is an optional http(s) link to the shipment.
+     */
+    @RegisterForReflection
+    public static class OrderedRequest {
+        public List<Long> itemIds;
+        public Boolean ordered;
+        public LocalDate orderedOn;
+        public String trackingLink;
+    }
+
     @RegisterForReflection
     public record EntryView(Long id, Long userId, String userName, int quantity, boolean paid) { }
 
-    /** addedById/addedByName: the member who added the item to the open order; null for the organizer's items. */
+    /**
+     * addedById/addedByName: the member who added the item to the open order; null for the organizer's items.
+     * orderedOn: day the organizer ordered it at the shop, null while not ordered; trackingLink: shipment link.
+     */
     @RegisterForReflection
     public record ItemView(Long id, String name, BigDecimal price, String link, int quantity, Long addedById,
-            String addedByName, List<EntryView> entries) { }
+            String addedByName, LocalDate orderedOn, String trackingLink, List<EntryView> entries) { }
 
     /** An order as the viewer sees it; the overview (totals per item and member) is built from the items. */
     @RegisterForReflection
@@ -164,7 +181,8 @@ public class ForumOrderOrm {
                 List<EntryView> entries = entriesByItem.getOrDefault(item.getId(), List.of());
                 int quantity = entries.stream().mapToInt(EntryView::quantity).sum();
                 items.add(new ItemView(item.getId(), item.getName(), item.getPrice(), item.getLink(), quantity,
-                        item.getAddedBy(), creatorNames.get(item.getAddedBy()), entries));
+                        item.getAddedBy(), creatorNames.get(item.getAddedBy()), item.getOrderedOn(),
+                        item.getTrackingLink(), entries));
             }
             boolean closed = order.isClosed();
             result.add(new OrderView(order.getId(), order.getPost().getId(), order.getTitle(),
@@ -319,6 +337,48 @@ public class ForumOrderOrm {
         return view(order, user);
     }
 
+    /**
+     * Marks items as ordered at the shop with the day (today when left out) and an optional
+     * tracking link, or takes the mark back. Members can no longer change entries of ordered items.
+     */
+    @Transactional
+    @WithSpan
+    public OrderView setOrdered(Long orderId, OrderedRequest req, User user) {
+        CollectiveOrder order = lockManaged(orderId, user);
+        if (req == null || req.ordered == null || req.itemIds == null || req.itemIds.isEmpty()) {
+            throw error(400, "Artikel und Bestellstatus angeben.");
+        }
+        Map<Long, OrderItem> byId = new HashMap<>();
+        for (OrderItem item : order.getItems()) byId.put(item.getId(), item);
+        List<OrderItem> targets = new ArrayList<>();
+        for (Long itemId : new java.util.LinkedHashSet<>(req.itemIds)) {
+            OrderItem item = itemId == null ? null : byId.get(itemId);
+            if (item == null) throw error(400, "Ungültiger Artikel");
+            targets.add(item);
+        }
+        if (!req.ordered) {
+            for (OrderItem item : targets) {
+                item.setOrderedOn(null);
+                item.setTrackingLink(null);
+            }
+            return view(order, user);
+        }
+        LocalDate orderedOn = req.orderedOn != null ? req.orderedOn : CollectiveOrder.today();
+        if (orderedOn.isAfter(CollectiveOrder.today())) {
+            throw error(400, "Das Bestelldatum liegt in der Zukunft.");
+        }
+        String trackingLink = req.trackingLink == null || req.trackingLink.isBlank() ? null : req.trackingLink.trim();
+        if (trackingLink != null) {
+            String linkError = ForumPollOrm.linkError(trackingLink);
+            if (linkError != null) throw error(400, linkError);
+        }
+        for (OrderItem item : targets) {
+            item.setOrderedOn(orderedOn);
+            item.setTrackingLink(trackingLink);
+        }
+        return view(order, user);
+    }
+
     // ── Member actions ─────────────────────────────────────────────────────
 
     /**
@@ -362,6 +422,9 @@ public class ForumOrderOrm {
                 "SELECT e FROM OrderEntry e WHERE e.item.id = :itemId AND e.user.id = :userId", OrderEntry.class)
                 .setParameter("itemId", item.getId()).setParameter("userId", target.getId())
                 .getResultStream().findFirst().orElse(null);
+        if (!manager && item.getOrderedOn() != null) {
+            throw error(409, "Dieser Artikel ist schon bestellt. Für Änderungen wende dich bitte an den Organisator.");
+        }
         if (entry != null && !manager && Boolean.TRUE.equals(entry.getPaid())
                 && !entry.getQuantity().equals(req.quantity)) {
             throw error(409, "Dieser Artikel ist schon bezahlt. Für Änderungen wende dich bitte an den Organisator.");
@@ -447,6 +510,7 @@ public class ForumOrderOrm {
                 throw error(403, "Nur der Organisator kann diesen Artikel entfernen.");
             }
             if (order.isClosed()) throw error(409, "Die Sammelbestellung ist geschlossen.");
+            if (item.getOrderedOn() != null) throw error(409, "Dieser Artikel ist schon bestellt.");
             Long others = em.createQuery("SELECT COUNT(e) FROM OrderEntry e WHERE e.item.id = :itemId AND e.user.id <> :userId",
                     Long.class).setParameter("itemId", item.getId()).setParameter("userId", user.getId()).getSingleResult();
             if (others > 0) {

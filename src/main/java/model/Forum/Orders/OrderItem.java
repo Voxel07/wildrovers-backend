@@ -1,6 +1,7 @@
 package model.Forum.Orders;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -47,6 +48,14 @@ public class OrderItem {
     @Column(name = "added_by")
     private Long addedBy;
 
+    /** Day the organizer ordered the item at the shop; null while it is not ordered. */
+    @Column(name = "ordered_on")
+    private LocalDate orderedOn;
+
+    /** Optional http(s) link to follow the shipment of the ordered item. */
+    @Column(name = "tracking_link", length = 2048)
+    private String trackingLink;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -67,4 +76,10 @@ public class OrderItem {
 
     public Long getAddedBy() { return addedBy; }
     public void setAddedBy(Long addedBy) { this.addedBy = addedBy; }
+
+    public LocalDate getOrderedOn() { return orderedOn; }
+    public void setOrderedOn(LocalDate orderedOn) { this.orderedOn = orderedOn; }
+
+    public String getTrackingLink() { return trackingLink; }
+    public void setTrackingLink(String trackingLink) { this.trackingLink = trackingLink; }
 }

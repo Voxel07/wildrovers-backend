@@ -8,9 +8,10 @@ All notable changes to the Wild Rovers backend. The format follows
 ## [0.4.4] 19.12.2026
 
 ### Upgrade notes
-- Apply `migrations/2026-12-19_order_member_items.sql` before deploying (schema validation). It adds
-  `FORUM_ORDERS.allow_member_items`, `FORUM_ORDER_ITEMS.added_by` and `FORUM_ORDER_ITEMS.link`.
-  Safe to re-run.
+- Apply `migrations/2026-12-19_orders_user_profile.sql` before deploying (schema validation). It
+  adds `FORUM_ORDERS.allow_member_items`, `FORUM_ORDER_ITEMS.added_by`, `link`, `ordered_on` and
+  `tracking_link`, and `USER.joinedOn` and `ribbonColor`. Safe to re-run, also where the earlier
+  `2026-12-19_order_member_items.sql` was already applied.
 
 ### Added
 - Collective orders: the organizer can let members from Frischling up add items to an open order
@@ -18,6 +19,21 @@ All notable changes to the Wild Rovers backend. The format follows
   `DELETE /forum/order/item` lets a member remove an item they added while nobody else ordered it.
   Orders report `allowMemberItems` and `canAddItems`, items `addedById` and `addedByName`.
 - Collective order items take an optional `link` (http/https, e.g. the product page).
+- Collective orders: the organizer marks items as ordered at the shop with `PUT /forum/order/ordered`
+  (`itemIds`, `ordered`, optional `orderedOn` – today when left out, not in the future – and an
+  optional http(s) `trackingLink`); `ordered: false` takes the mark back. Items report `orderedOn`
+  and `trackingLink`. Members can no longer change their entries for, or remove, ordered items.
+- Every user sets the day they joined the team with `joinedOn` (yyyy-MM-dd) on `POST /user/me/profile`;
+  null or left out falls back to the registration date. Not in the future, not before 1900. Reported
+  on the user and in `GET /user/members` for team members. Separate from `memberSince` (fee rules).
+- Every user sets the banner (ribbon) of their team card with `ribbon` and `ribbonColor` on
+  `POST /user/me/profile`. The text is stored as plain text: HTML stripped, control and invisible
+  formatting characters and `< >` removed, spaces collapsed; at most 15 characters, else 400. The
+  color must be `#rrggbb` (stored in lower case), else 400; null for the default. Both are left out
+  or null to remove them. `GET /user/members` reports `ribbonColor` next to `ribbon`. Deleting an
+  account clears them and `joinedOn`.
+- `GET /user/page` takes an optional `q` (max. 100 characters) that keeps users whose user name,
+  first name, last name or full name contains it, ignoring case.
 
 ### Changed
 - `quarkus-bucket4j` 1.0.7 → 1.1.0.

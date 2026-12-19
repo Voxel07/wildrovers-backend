@@ -68,6 +68,58 @@ class UserResourceTest {
                 .body("find { it.id == 104 }.email", nullValue());
     }
 
+    @Test @TestSecurity(user = "testAdmin", roles = "Admin")
+    void adminUserPageSearchesUserNameAndName() {
+        given().queryParam("q", "TESTvorst").get("/user/page").then().statusCode(200)
+                .body("total", is(1)).body("items[0].id", is(103));
+        given().queryParam("q", " mitglied test ").get("/user/page").then().statusCode(200)
+                .body("total", is(1)).body("items[0].id", is(102));
+        given().queryParam("q", "unverif").get("/user/page").then().statusCode(200)
+                .body("items[0].id", is(105));
+        // LIKE wildcards are matched literally.
+        given().queryParam("q", "%").get("/user/page").then().statusCode(200).body("total", is(0));
+        given().queryParam("q", "x".repeat(101)).get("/user/page").then().statusCode(400);
+    }
+
+    @Test @TestSecurity(user = "testBesucher", roles = "Besucher")
+    void everyoneSetsTheirJoinDateAndCanResetIt() {
+        given().contentType("application/json").body("{\"joinedOn\":\"2015-04-01\"}").post("/user/me/profile")
+                .then().statusCode(200).body("joinedOn", is("2015-04-01"));
+        given().get("/user/me").then().statusCode(200).body("joinedOn", is("2015-04-01"));
+        given().contentType("application/json").body("{\"joinedOn\":\"2999-01-01\"}").post("/user/me/profile")
+                .then().statusCode(400);
+        given().contentType("application/json").body("{\"joinedOn\":\"1850-01-01\"}").post("/user/me/profile")
+                .then().statusCode(400);
+        // Left out (null): the registration date is shown again.
+        given().contentType("application/json").body("{}").post("/user/me/profile")
+                .then().statusCode(200).body("joinedOn", nullValue());
+    }
+
+    @Test @TestSecurity(user = "testFrischling", roles = "Frischling")
+    void everyoneSetsTheirBannerTextAndColor() {
+        given().contentType("application/json").body("{\"ribbon\":\" <b>Sani</b> \",\"ribbonColor\":\"#2E7D32\"}")
+                .post("/user/me/profile").then().statusCode(200)
+                .body("ribbon", is("Sani")).body("ribbonColor", is("#2e7d32"));
+        given().get("/user/members").then().statusCode(200)
+                .body("find { it.id == 101 }.ribbon", is("Sani"))
+                .body("find { it.id == 101 }.ribbonColor", is("#2e7d32"));
+        given().contentType("application/json").body("{\"ribbon\":\"1234567890123456\"}").post("/user/me/profile")
+                .then().statusCode(400);
+        given().contentType("application/json").body("{\"ribbon\":\"Sani\",\"ribbonColor\":\"red;x:url(y)\"}")
+                .post("/user/me/profile").then().statusCode(400);
+        // Left out: no banner and the default color.
+        given().contentType("application/json").body("{}").post("/user/me/profile").then().statusCode(200)
+                .body("ribbon", nullValue()).body("ribbonColor", nullValue());
+    }
+
+    @Test @TestSecurity(user = "testMitglied", roles = "Mitglied")
+    void teamMembersSeeTheJoinDate() {
+        given().contentType("application/json").body("{\"joinedOn\":\"2018-06-15\"}").post("/user/me/profile")
+                .then().statusCode(200);
+        given().get("/user/members").then().statusCode(200)
+                .body("find { it.id == 102 }.joinedOn", is("2018-06-15"));
+    }
+
     @Test @TestSecurity(user = "testMitglied", roles = "Mitglied")
     void adminPagesRequireAnAdministrativeRole() {
         given().get("/user/page").then().statusCode(403);

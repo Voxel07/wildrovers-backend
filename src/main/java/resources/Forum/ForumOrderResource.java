@@ -21,6 +21,7 @@ import orm.Forum.ForumOrderOrm;
 import orm.Forum.ForumOrderOrm.AddItemsRequest;
 import orm.Forum.ForumOrderOrm.EntryRequest;
 import orm.Forum.ForumOrderOrm.OrderRequest;
+import orm.Forum.ForumOrderOrm.OrderedRequest;
 import orm.Forum.ForumOrderOrm.PaidRequest;
 import tools.AuditLogger;
 import tools.Telemetry;
@@ -142,6 +143,18 @@ public class ForumOrderResource {
         ForumOrderOrm.OrderView order = orderOrm.setPaid(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
                 req == null ? null : "member=" + req.userId + " paid=" + req.paid);
+        return Response.ok(order).build();
+    }
+
+    /** Marks items as ordered at the shop, with the day and an optional tracking link, or not (organizer). */
+    @PUT
+    @Path("/ordered")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response setOrdered(@QueryParam("order") Long orderId, OrderedRequest req) {
+        User user = currentUser();
+        ForumOrderOrm.OrderView order = orderOrm.setOrdered(orderId, req, user);
+        AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
+                req == null ? null : "items=" + req.itemIds + " ordered=" + req.ordered + " on=" + req.orderedOn);
         return Response.ok(order).build();
     }
 

@@ -308,6 +308,53 @@ class ForumOrderResourceTest {
     }
 
     @Test
+    void organizerMarksItemsAsOrderedWithDateAndTrackingLink() {
+        var created = createOrder();
+        long orderId = created.getLong("id");
+        long hoodieM = created.getLong("items[0].id");
+        long hoodieL = created.getLong("items[1].id");
+        other().queryParam("order", orderId).body(entry(hoodieM, 1)).put("/forum/order/entry").then().statusCode(200);
+
+        String ordered = "{\"itemIds\":[" + hoodieM + "," + hoodieL + "],\"ordered\":true,"
+                + "\"orderedOn\":\"2026-12-01\",\"trackingLink\":\" https://track.example/123 \"}";
+        other().queryParam("order", orderId).body(ordered).put("/forum/order/ordered").then().statusCode(403);
+        owner().queryParam("order", orderId).body(ordered).put("/forum/order/ordered").then().statusCode(200)
+                .body("items[0].orderedOn", is("2026-12-01"))
+                .body("items[0].trackingLink", is("https://track.example/123"))
+                .body("items[1].orderedOn", is("2026-12-01"))
+                .body("items[2].orderedOn", org.hamcrest.Matchers.nullValue());
+
+        // Members can no longer change entries of ordered items; the organizer still can.
+        other().queryParam("order", orderId).body(entry(hoodieM, 2)).put("/forum/order/entry").then().statusCode(409);
+        owner().queryParam("order", orderId).body(entryFor(hoodieM, 2, OTHER_ID)).put("/forum/order/entry").then().statusCode(200);
+
+        // Without a date the day is today; editing the order keeps the mark.
+        long patch = created.getLong("items[2].id");
+        owner().queryParam("order", orderId).body("{\"itemIds\":[" + patch + "],\"ordered\":true}")
+                .put("/forum/order/ordered").then().statusCode(200)
+                .body("items[2].orderedOn", is(model.Forum.Orders.CollectiveOrder.today().toString()))
+                .body("items[2].trackingLink", org.hamcrest.Matchers.nullValue());
+
+        // Invalid requests.
+        for (String body : new String[] {
+                "{\"itemIds\":[" + hoodieM + "],\"ordered\":true,\"trackingLink\":\"javascript:alert(1)\"}",
+                "{\"itemIds\":[" + hoodieM + "],\"ordered\":true,\"orderedOn\":\"2999-01-01\"}",
+                "{\"itemIds\":[999999],\"ordered\":true}",
+                "{\"itemIds\":[],\"ordered\":true}",
+                "{\"itemIds\":[" + hoodieM + "]}" }) {
+            owner().queryParam("order", orderId).body(body).put("/forum/order/ordered").then().statusCode(400);
+        }
+
+        // Taking the mark back clears day and link.
+        owner().queryParam("order", orderId).body("{\"itemIds\":[" + hoodieM + "],\"ordered\":false}")
+                .put("/forum/order/ordered").then().statusCode(200)
+                .body("items[0].orderedOn", org.hamcrest.Matchers.nullValue())
+                .body("items[0].trackingLink", org.hamcrest.Matchers.nullValue())
+                .body("items[1].trackingLink", is("https://track.example/123"));
+        other().queryParam("order", orderId).body(entry(hoodieM, 1)).put("/forum/order/entry").then().statusCode(200);
+    }
+
+    @Test
     void deleteRemovesOrderWithEntries() {
         var created = createOrder();
         long orderId = created.getLong("id");

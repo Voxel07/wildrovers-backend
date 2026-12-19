@@ -107,6 +107,13 @@ public class User {
     @Column(name = "memberSince")
     private LocalDate memberSince;
 
+    /**
+     * The day the user joined the team, set by the user on the profile ("Mitglied seit"). Null:
+     * the registration date is shown instead. Only for display; the fee rules use {@link #memberSince}.
+     */
+    @Column(name = "joinedOn")
+    private LocalDate joinedOn;
+
     // LAZY: an eager inverse one-to-one costs extra SELECTs for every User that is loaded
     // (forum authors, event attendees, poll voters). Quarkus' bytecode enhancement makes it truly lazy.
     @OneToOne(cascade = CascadeType.ALL, mappedBy = "userAddress", fetch = FetchType.LAZY)
@@ -135,8 +142,13 @@ public class User {
     @Column(name = "visitedOps")
     private Integer visitedOps;
 
+    /** Banner on the team card, set by the user: plain text, at most {@code RIBBON_MAX} characters. */
     @Column(name = "ribbon")
     private String ribbon;
+
+    /** Color of the banner as #rrggbb; null for the default color. */
+    @Column(name = "ribbonColor", length = 7)
+    private String ribbonColor;
 
     @JsonIgnore
     @JsonbTransient
@@ -351,6 +363,14 @@ public class User {
 
     public void setMemberSince(LocalDate memberSince) {
         this.memberSince = memberSince;
+    }
+
+    public LocalDate getJoinedOn() {
+        return joinedOn;
+    }
+
+    public void setJoinedOn(LocalDate joinedOn) {
+        this.joinedOn = joinedOn;
     }
 
     @JsonbTransient
@@ -580,6 +600,14 @@ public class User {
 
     public void setRibbon(String ribbon) {
         this.ribbon = ribbon;
+    }
+
+    public String getRibbonColor() {
+        return ribbonColor;
+    }
+
+    public void setRibbonColor(String ribbonColor) {
+        this.ribbonColor = ribbonColor;
     }
 
     public Boolean getYearlyFeePaid() {

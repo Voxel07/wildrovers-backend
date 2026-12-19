@@ -131,13 +131,17 @@ public class UserResouce {
     @RolesAllowed({ Roles.ADMIN, Roles.ALDERMEN })
     @Produces(MediaType.APPLICATION_JSON)
     public Response getAdminUserPage(@QueryParam("page") @DefaultValue("0") int page,
-            @QueryParam("size") @DefaultValue("25") int size, @QueryParam("year") Integer year) {
+            @QueryParam("size") @DefaultValue("25") int size, @QueryParam("year") Integer year,
+            @QueryParam("q") String query) {
         int eventYear = year == null ? java.time.LocalDate.now().getYear() : year;
         if (page < 0 || size < 1 || size > 100 || page > Integer.MAX_VALUE / size
                 || eventYear < 1900 || eventYear > 9999) {
             return Response.status(400).entity("Ungültige Seite, Seitengröße oder Jahr.").build();
         }
-        return Response.ok(userOrm.getAdminUserPage(page, size, eventYear))
+        if (query != null && query.length() > 100) {
+            return Response.status(400).entity("Der Suchbegriff darf höchstens 100 Zeichen lang sein.").build();
+        }
+        return Response.ok(userOrm.getAdminUserPage(page, size, eventYear, query))
                 .header("Cache-Control", "private, no-store").build();
     }
 
@@ -301,7 +305,8 @@ public class UserResouce {
         }
         try {
             UserOrm.ProfileUpdate update = userOrm.updateUserProfile(user.getId(), phrase, profileData.getBirthday(),
-                    profileData.getFirstName(), profileData.getLastName(), profileData.getEmail(), profileData.getUserName());
+                    profileData.getFirstName(), profileData.getLastName(), profileData.getEmail(), profileData.getUserName(),
+                    profileData.getJoinedOn(), profileData.getRibbon(), profileData.getRibbonColor());
             if (update.pendingEmail() != null) {
                 // The new address is stored only after the code sent there is confirmed.
                 asyncMail.emailChange(update.pendingEmail(), update.code());
@@ -577,10 +582,10 @@ public class UserResouce {
      */
     @io.quarkus.runtime.annotations.RegisterForReflection
     public record PublicMember(Long id, String userName, String role, String photoUrl,
-            String backgroundUrl, String phrase, String ribbon) {
+            String backgroundUrl, String phrase, String ribbon, String ribbonColor) {
         static PublicMember of(User u) {
             return new PublicMember(u.getId(), u.getUserName(), u.getRole(),
-                    u.getPhotoUrl(), u.getBackgroundUrl(), u.getPhrase(), u.getRibbon());
+                    u.getPhotoUrl(), u.getBackgroundUrl(), u.getPhrase(), u.getRibbon(), u.getRibbonColor());
         }
     }
 
@@ -590,12 +595,14 @@ public class UserResouce {
      */
     @io.quarkus.runtime.annotations.RegisterForReflection
     public record TeamMember(Long id, String userName, String role, String firstName, String lastName,
-            String photoUrl, String backgroundUrl, String phrase, String ribbon, java.time.LocalDate birthday,
-            Long regDate, Integer visitedOps) {
+            String photoUrl, String backgroundUrl, String phrase, String ribbon, String ribbonColor,
+            java.time.LocalDate birthday,
+            Long regDate, java.time.LocalDate joinedOn, Integer visitedOps) {
         static TeamMember of(User u) {
             return new TeamMember(u.getId(), u.getUserName(), u.getRole(), u.getFirstName(), u.getLastName(),
-                    u.getPhotoUrl(), u.getBackgroundUrl(), u.getPhrase(), u.getRibbon(), u.getBirthday(),
-                    u.getRegDate(), u.getVisitedOps());
+                    u.getPhotoUrl(), u.getBackgroundUrl(), u.getPhrase(), u.getRibbon(), u.getRibbonColor(),
+                    u.getBirthday(),
+                    u.getRegDate(), u.getJoinedOn(), u.getVisitedOps());
         }
     }
 

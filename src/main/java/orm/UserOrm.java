@@ -97,6 +97,37 @@ public class UserOrm {
     static final int USERNAME_MIN = 3;
     static final int USERNAME_MAX = 50;
     static final int PERSON_NAME_MAX = 100;
+    /** Longest banner text on the team card, in characters (code points). */
+    public static final int RIBBON_MAX = 15;
+    private static final java.util.regex.Pattern RIBBON_COLOR = java.util.regex.Pattern.compile("#[0-9a-fA-F]{6}");
+
+    /**
+     * Banner text as stored: HTML stripped (see {@link tools.HtmlSanitizer#plainText}); control and
+     * invisible formatting characters (zero-width, bidi overrides) and the {@code < >} that decoded
+     * entities can leave behind removed; spaces collapsed.
+     * Null for an empty banner; throws when it is longer than {@link #RIBBON_MAX} characters.
+     */
+    public static String cleanRibbon(String raw) {
+        if (raw == null) return null;
+        String text = tools.HtmlSanitizer.plainText(raw);
+        if (text == null) return null;
+        text = text.replaceAll("[\\p{Cc}\\p{Cf}<>]", " ").replaceAll("[\\s\\u00a0]+", " ").trim();
+        if (text.isEmpty()) return null;
+        if (text.codePointCount(0, text.length()) > RIBBON_MAX) {
+            throw new IllegalArgumentException("Das Banner darf höchstens " + RIBBON_MAX + " Zeichen lang sein.");
+        }
+        return text;
+    }
+
+    /** #rrggbb in lower case, or null for the default color; throws for anything else. */
+    public static String cleanRibbonColor(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String color = raw.trim();
+        if (!RIBBON_COLOR.matcher(color).matches()) {
+            throw new IllegalArgumentException("Ungültige Bannerfarbe (erwartet #rrggbb).");
+        }
+        return color.toLowerCase(java.util.Locale.ROOT);
+    }
 
     /**
      * The trimmed user name, or null when it is not allowed: 3 to 50 characters, no {@code @}
@@ -370,12 +401,28 @@ public class UserOrm {
     @io.quarkus.runtime.annotations.RegisterForReflection
     public record AdminUserPage(List<User> items, long total, int page, Map<Long, List<String>> attendedEventTitles) {}
 
+    /**
+     * One page of users for the user management. A non-blank query keeps the users whose user
+     * name, first name, last name or "first last" contains it (any case). '!' escapes the LIKE
+     * wildcards: a backslash would itself be an escape in MariaDB string literals.
+     */
     @Transactional
-    public AdminUserPage getAdminUserPage(int requestedPage, int size, int year) {
-        long total = em.createQuery("SELECT COUNT(u) FROM User u", Long.class).getSingleResult();
+    public AdminUserPage getAdminUserPage(int requestedPage, int size, int year, String query) {
+        String search = query == null || query.isBlank() ? null : query.trim().toLowerCase(java.util.Locale.ROOT);
+        String where = search == null ? "" : " WHERE LOWER(u.userName) LIKE :q ESCAPE '!' OR LOWER(u.firstName) LIKE :q ESCAPE '!'"
+                + " OR LOWER(u.lastName) LIKE :q ESCAPE '!'"
+                + " OR LOWER(CONCAT(COALESCE(u.firstName, ''), ' ', COALESCE(u.lastName, ''))) LIKE :q ESCAPE '!'";
+        String pattern = search == null ? null
+                : "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        var countQuery = em.createQuery("SELECT COUNT(u) FROM User u" + where, Long.class);
+        var pageQuery = em.createQuery("SELECT u FROM User u" + where + " ORDER BY u.id", User.class);
+        if (pattern != null) {
+            countQuery.setParameter("q", pattern);
+            pageQuery.setParameter("q", pattern);
+        }
+        long total = countQuery.getSingleResult();
         int page = (int) Math.min(requestedPage, Math.max(0, total - 1) / size);
-        List<User> users = em.createQuery("SELECT u FROM User u ORDER BY u.id", User.class)
-                .setFirstResult(page * size).setMaxResults(size).getResultList();
+        List<User> users = pageQuery.setFirstResult(page * size).setMaxResults(size).getResultList();
         if (users.isEmpty()) return new AdminUserPage(users, total, page, Map.of());
 
         populateYearlyFees(users);
@@ -1197,7 +1244,14 @@ public class UserOrm {
     @CacheInvalidateAll(cacheName = "team-members")
     @WithSpan
     public ProfileUpdate updateUserProfile(Long userId, String phrase, java.time.LocalDate birthday, String firstName,
-            String lastName, String email, String userName) {
+            String lastName, String email, String userName, java.time.LocalDate joinedOn,
+            String ribbon, String ribbonColor) {
+        String cleanRibbon = cleanRibbon(ribbon);
+        String cleanRibbonColor = cleanRibbonColor(ribbonColor);
+        if (joinedOn != null && (joinedOn.isAfter(java.time.LocalDate.now(java.time.ZoneId.of("Europe/Berlin")))
+                || joinedOn.getYear() < 1900)) {
+            throw new IllegalArgumentException("Bitte gib für „Mitglied seit“ ein Datum in der Vergangenheit an.");
+        }
         User user = em.find(User.class, userId);
         if (user == null) {
             return new ProfileUpdate(null, null, null);
@@ -1262,6 +1316,9 @@ public class UserOrm {
         }
         user.setPhrase(phrase);
         user.setBirthday(birthday);
+        user.setJoinedOn(joinedOn);
+        user.setRibbon(cleanRibbon);
+        user.setRibbonColor(cleanRibbonColor);
         em.merge(user);
         return new ProfileUpdate(user, pendingEmail, code);
     }
@@ -1625,6 +1682,8 @@ public class UserOrm {
                         user.setLastLoginIp(null);
                         user.setLastLoginCountry(null);
                         user.setRibbon(null);
+                        user.setRibbonColor(null);
+                        user.setJoinedOn(null);
                         user.revokeTokens();
                         em.merge(user);
                     }
