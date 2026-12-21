@@ -43,13 +43,12 @@ public record ForumPage<T>(List<T> items, long total) {
     }
 
     /**
-     * JPQL condition that keeps rows whose category the reader may see. Rows without a category
-     * and categories without a visibility count as public, as in the per-item checks.
+     * JPQL condition that keeps rows whose category the reader may see. Every category has a
+     * visibility (the column is NOT NULL); rows without any category count as public.
      */
     static String visibilityClause(String categoryAlias, List<String> visibleRoles) {
         if (visibleRoles.isEmpty()) return "(" + categoryAlias + " IS NULL)";
-        return "(" + categoryAlias + " IS NULL OR " + categoryAlias + ".visibility IS NULL OR "
-                + categoryAlias + ".visibility = '' OR " + categoryAlias + ".visibility IN :visibleRoles)";
+        return "(" + categoryAlias + " IS NULL OR " + categoryAlias + ".visibility IN :visibleRoles)";
     }
 
     static void bindVisibility(Query query, List<String> visibleRoles) {

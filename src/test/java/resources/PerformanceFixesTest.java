@@ -125,11 +125,10 @@ class PerformanceFixesTest {
 
     @Test
     @TestSecurity(user = "perfVoter1", roles = "Mitglied")
-    void votingUsesTheJoinTablesAndKeepsCountersAndHasVotedConsistent() {
-        given().queryParam("poll", 9500).get("/forum/poll/hasVoted").then().statusCode(200).body(is("false"));
+    void votingUsesTheJoinTablesAndKeepsCountersAndOwnVotesConsistent() {
+        given().queryParam("poll", 9500).get("/forum/poll/myVotes").then().statusCode(200).body("size()", is(0));
         given().queryParam("poll", 9500).queryParam("option", 9500).post("/forum/poll/vote").then().statusCode(200)
                 .body("options.find { it.id == 9500 }.votes", is(1)).body("options.find { it.id == 9501 }.votes", is(0));
-        given().queryParam("poll", 9500).get("/forum/poll/hasVoted").then().statusCode(200).body(is("true"));
         given().queryParam("poll", 9500).get("/forum/poll/myVotes").then().statusCode(200).body("", is(List.of(9500)));
 
         // Changing the vote moves it; the old option's counter goes down.

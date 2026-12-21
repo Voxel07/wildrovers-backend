@@ -12,13 +12,13 @@ class ForumSearchFulltextTest {
 
     @Test
     void indexableWordsBecomeRequiredPrefixes() {
-        assertEquals("+grillabend* +zelt*", ForumPostOrm.fulltextExpression(ForumPostOrm.searchTerms("Grillabend  Zelt")));
-        assertEquals("+über*", ForumPostOrm.fulltextExpression(List.of("über")));
+        assertEquals("+grillabend* +zelt*", ForumSearchOrm.fulltextExpression(ForumSearchOrm.searchTerms("Grillabend  Zelt")));
+        assertEquals("+über*", ForumSearchOrm.fulltextExpression(List.of("über")));
     }
 
     @Test
     void shortWordsStopwordsAndPunctuationAreLeftToLike() {
-        assertEquals("+kohle*", ForumPostOrm.fulltextExpression(List.of("am", "the", "e-mail", "kohle", "zelt,")));
-        assertNull(ForumPostOrm.fulltextExpression(List.of("am", "with", "+x*")));
+        assertEquals("+kohle*", ForumSearchOrm.fulltextExpression(List.of("am", "the", "e-mail", "kohle", "zelt,")));
+        assertNull(ForumSearchOrm.fulltextExpression(List.of("am", "with", "+x*")));
     }
 }

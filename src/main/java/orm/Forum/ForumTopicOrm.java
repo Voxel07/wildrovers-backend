@@ -84,7 +84,8 @@ public class ForumTopicOrm {
 
     /**
      * Fills the newest post and the read state of each topic with two queries for the whole
-     * list. Anonymous readers have no read state, so topics with posts count as unread for them.
+     * list. Anonymous readers have no read state: for them every topic counts as read, so the
+     * unread highlight only ever means something to signed-in members.
      */
     @WithSpan
     public void attachSummaries(List<ForumTopic> topics, Long userId) {
@@ -155,9 +156,9 @@ public class ForumTopicOrm {
                 // No posts: read when the reader opened it after its last change.
                 Long changedAt = topic.getContentChangedAt();
                 Long viewedAt = topicViews.get(topic.getId());
-                topic.setAllViewed(userId != null && (changedAt == null || (viewedAt != null && viewedAt >= changedAt)));
+                topic.setAllViewed(userId == null || changedAt == null || (viewedAt != null && viewedAt >= changedAt));
             } else {
-                topic.setAllViewed(userId != null ? !unread.contains(topic.getId()) : post == null);
+                topic.setAllViewed(userId == null || !unread.contains(topic.getId()));
             }
         }
     }

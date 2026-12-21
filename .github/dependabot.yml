@@ -12,6 +12,11 @@ updates:
       quarkus:
         patterns:
           - "io.quarkus*"
+    ignore:
+      # quarkus-bucket4j 4.x is built for Quarkus 4 and breaks the build on Quarkus 3.x.
+      # Remove this once quarkus.platform.version is on 4.x.
+      - dependency-name: "io.quarkiverse.bucket4j:quarkus-bucket4j"
+        versions: [">= 2.0.0"]
 
   - package-ecosystem: docker
     directory: /src/main/docker

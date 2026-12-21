@@ -57,18 +57,6 @@ public class ForumPollResource {
     }
 
     @GET
-    @Path("/hasVoted")
-    @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
-    public Response hasVoted(@QueryParam("poll") Long pollId) {
-        Long userId = userPrincipalResolver.resolveUserId();
-        if (userId == null) {
-            return Response.status(Response.Status.UNAUTHORIZED).entity("Nicht angemeldet").build();
-        }
-        boolean voted = forumPollOrm.hasVoted(pollId, userId);
-        return Response.ok(voted).build();
-    }
-
-    @GET
     @Path("/myVotes")
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     public List<Long> getMyVotes(@QueryParam("poll") Long pollId) {

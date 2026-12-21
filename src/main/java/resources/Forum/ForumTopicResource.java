@@ -70,8 +70,11 @@ public class ForumTopicResource {
     public Response addTopic(ForumTopic forumTopic, @QueryParam("category") Long categoryId){
         model.User user = userPrincipalResolver.resolveUser();
 
-        if (user == null || forumTopic == null || forumTopic.getTopic() == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (user == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumTopic == null || forumTopic.getTopic() == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
             return Response.status(403).entity("Besucher dürfen keine Themen erstellen/verwalten.").build();
@@ -88,8 +91,11 @@ public class ForumTopicResource {
     public Response updateTopic(ForumTopic ft){
         model.User user = userPrincipalResolver.resolveUser();
 
-        if (user == null || ft == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (user == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (ft == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
             return Response.status(403).entity("Besucher dürfen keine Themen erstellen/verwalten.").build();
@@ -105,8 +111,11 @@ public class ForumTopicResource {
     public Response deleteTopic(ForumTopic ft){
         model.User user = userPrincipalResolver.resolveUser();
 
-        if (user == null || ft == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (user == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (ft == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
             return Response.status(403).entity("Besucher dürfen keine Themen erstellen/verwalten.").build();

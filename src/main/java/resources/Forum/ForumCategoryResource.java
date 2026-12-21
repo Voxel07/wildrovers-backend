@@ -84,8 +84,11 @@ public class ForumCategoryResource {
     public Response addCategory(@Valid ForumCategory forumCategory) {
         model.User user = userPrincipalResolver.resolveUser();
 
-        if (user == null || forumCategory == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (user == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumCategory == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
             return Response.status(403).entity("Du hast keine Berechtigung, Kategorien zu verwalten.").build();
@@ -102,8 +105,11 @@ public class ForumCategoryResource {
     public Response updateCategory(ForumCategory forumCategory) {
         model.User user = userPrincipalResolver.resolveUser();
 
-        if (user == null || forumCategory == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (user == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumCategory == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
             return Response.status(403).entity("Du hast keine Berechtigung, Kategorien zu verwalten.").build();
@@ -120,8 +126,11 @@ public class ForumCategoryResource {
     public Response deleteCategory(ForumCategory forumCategory) {
         model.User user = userPrincipalResolver.resolveUser();
 
-        if (user == null || forumCategory == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (user == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumCategory == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
             return Response.status(403).entity("Du hast keine Berechtigung, Kategorien zu verwalten.").build();

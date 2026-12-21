@@ -159,12 +159,12 @@ class AuditFixesTest {
     void votingOnAPostTheReaderCannotSeeIsNotFound() {
         given().queryParam("post", 9402).queryParam("type", "LIKE").contentType(ContentType.JSON)
                 .post("/forum/post/vote").then().statusCode(404).body("message", is("Post nicht gefunden"));
-        given().queryParam("post", 9402).get("/forum/post/myVote").then().statusCode(404)
-                .body("message", is("Post nicht gefunden"));
+        // The hidden post is not listed, so neither is the reader's vote on it.
+        given().queryParam("post", 9402).get("/forum/post").then().statusCode(200).body("size()", is(0));
         given().queryParam("post", 9400).queryParam("type", "LIKE").contentType(ContentType.JSON)
                 .post("/forum/post/vote").then().statusCode(200).body("likes", is(1));
-        given().queryParam("post", 9400).get("/forum/post/myVote").then().statusCode(200).body("myVote", is("LIKE"));
-        given().queryParam("post", 9999).get("/forum/post/myVote").then().statusCode(404);
+        given().queryParam("post", 9400).get("/forum/post").then().statusCode(200).body("[0].myVote", is("LIKE"));
+        given().queryParam("post", 9999).get("/forum/post").then().statusCode(200).body("size()", is(0));
     }
 
     @Test
@@ -550,7 +550,7 @@ class AuditFixesTest {
         given().get("/user/members").then().statusCode(200).header("Cache-Control", "private, no-store");
         given().get("/gallery").then().statusCode(200).header("Cache-Control", "private, no-store");
         given().get("/auth/session").then().statusCode(200).header("Cache-Control", "private, no-store");
-        given().get("/forum/post/myVote?post=1").then().header("Cache-Control", "private, no-store");
+        given().get("/forum/post?post=1").then().header("Cache-Control", "private, no-store");
     }
 
     // ── A20: logout revokes the access token ───────────────────────────────────

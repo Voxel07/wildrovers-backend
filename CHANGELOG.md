@@ -5,9 +5,16 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+## [0.4.5] 21.12.2026
+
 ### Upgrade notes
 - Apply `migrations/2026-12-19_treasury_direct_payment.sql` before deploying (schema validation). It
   adds `TREASURY_ENTRY.direct_payment`. Safe to re-run.
+- Apply `migrations/2026-12-19_forum_category_visibility_not_null.sql` before deploying. It gives
+  every forum category an explicit visibility (`Besucher` where it was empty) and makes the column
+  `NOT NULL`. Without it, a category with an empty visibility disappears from the lists. Safe to re-run.
+- Removed endpoints (no caller in the frontend): `GET /forum/post/latest`, `GET /forum/post/myVote`
+  (the single-post response now carries `myVote`), `GET /forum/poll/hasVoted` (use `myVotes`).
 
 ### Added
 - Treasury: a spending can be a direct payment to a shop or seller (`directPayment: true` on
@@ -16,6 +23,14 @@ All notable changes to the Wild Rovers backend. The format follows
   report `directPayment`.
 
 ### Changed
+- Forum: missing or malformed input answers 400 instead of 401, so the frontend no longer refreshes
+  the session and retries for a bad request. 401 stays for a missing session.
+- Forum: categories, topics, posts and answers carry `creatorId`; the frontend checks ownership by
+  id instead of by user name.
+- Forum: for visitors (not signed in) every topic counts as read (`allViewed: true`), so nothing is
+  highlighted as unread for them.
+- Forum search moved from `ForumPostOrm` into `ForumSearchOrm`. The response header
+  `X-Search-Capped: true` says that the match limit was reached and older results are missing.
 - Fewer database round trips (measured under load):
   - Forum lists skip their COUNT query when the page shows the total (a page that is not full).
   - The notifications for one new answer or one set of mentions are written in one transaction

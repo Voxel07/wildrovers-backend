@@ -117,9 +117,11 @@ public class ForumAnswerResource{
     public Response addAnswer(ForumAnswer forumAnswer, @QueryParam("post") Long postId){
         Long userId = userPrincipalResolver.resolveUserId();
 
-        if(userId == null || forumAnswer == null)
-        {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (userId == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumAnswer == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         else
         {
@@ -140,8 +142,11 @@ public class ForumAnswerResource{
     @Consumes(MediaType.APPLICATION_JSON)
     public Response updateAnswer(ForumAnswer forumAnswer){
         Long userId = userPrincipalResolver.resolveUserId();
-        if(userId == null || forumAnswer == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (userId == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumAnswer == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         model.User user = userPrincipalResolver.resolveUser();
         AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
@@ -159,8 +164,11 @@ public class ForumAnswerResource{
     @Consumes(MediaType.APPLICATION_JSON)
     public Response deleteAnswer(ForumAnswer forumAnswer){
         Long userId = userPrincipalResolver.resolveUserId();
-        if(userId == null || forumAnswer == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (userId == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumAnswer == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         model.User user = userPrincipalResolver.resolveUser();
         AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,

@@ -61,7 +61,8 @@ public class ForumCategory {
     @Column(name = "position", columnDefinition = "bigint default 0")
     private Long position;
 
-    @Column(name = "visibility")
+    /** Lowest role that may read the category; required (migration 2026-12-19_forum_category_visibility_not_null). */
+    @Column(name = "visibility", nullable = false)
     private String visibility;
 
     /**
@@ -134,6 +135,11 @@ public class ForumCategory {
 
     public String getCreator() {
         return creator != null ? creator.getUserName() : "deleted";
+    }
+
+    /** Id of the creator, null for removed accounts; the UI decides ownership by id, not by name. */
+    public Long getCreatorId() {
+        return creator != null ? creator.getId() : null;
     }
 
     public void setCreator(User creator) {

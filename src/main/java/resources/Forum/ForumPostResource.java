@@ -102,6 +102,11 @@ public class ForumPostResource {
                         fp.setViewed(true);
                     }
                 }
+                // The reader's own vote, so the page needs no extra request for it.
+                if (mutablePosts.size() == 1) {
+                    ForumPost fp = mutablePosts.get(0);
+                    fp.setMyVote(forumPostOrm.getMyVote(fp.getId(), loggedInUserId));
+                }
             } catch (Exception e) {
                 Telemetry.warn("Failed to set viewed state on posts", e);
             }
@@ -146,38 +151,6 @@ public class ForumPostResource {
                 info.requiredRole());
     }
 
-    @GET
-    @Path("/latest")
-    @PermitAll
-    @Produces(MediaType.APPLICATION_JSON)
-    public Response getLatestPost(@QueryParam("topic") Long topicId){
-        ForumPost fp = forumPostOrm.getLatestPost(topicId);
-        if (fp == null || fp.getId() == null) {
-            return Response.status(Response.Status.NOT_FOUND).build();
-        }
-
-        String userRole = Roles.VSISITOR;
-        model.User user = userPrincipalResolver.resolveUser();
-        if (user != null) {
-            userRole = user.getRole();
-        }
-
-        model.Forum.ForumTopic topic = fp.getTopic();
-        if (topic != null) {
-            model.Forum.ForumCategory cat = topic.getCategory();
-            if (cat != null) {
-                String vis = cat.getVisibility();
-                if (vis == null || vis.isBlank()) {
-                    vis = Roles.VSISITOR;
-                }
-                if (!Roles.hasRequiredRole(userRole, vis)) {
-                    return Response.status(Response.Status.FORBIDDEN).entity("Keine Berechtigung").build();
-                }
-            }
-        }
-        return Response.ok(fp).build();
-    }
-
 
     @PUT
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
@@ -186,9 +159,11 @@ public class ForumPostResource {
     public Response addPost(ForumPost forumPost,@QueryParam("topic")Long topicId){
         Long userId = userPrincipalResolver.resolveUserId();
 
-        if(userId == null || forumPost == null)
-        {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (userId == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumPost == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         else
         {
@@ -211,8 +186,11 @@ public class ForumPostResource {
     public Response updatePost(ForumPost forumPost){
         Long userId = userPrincipalResolver.resolveUserId();
 
-        if (userId == null || forumPost == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (userId == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumPost == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         } else {
             model.User user = userPrincipalResolver.resolveUser();
             AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
@@ -237,8 +215,11 @@ public class ForumPostResource {
     public Response deletePost(ForumPost forumPost){
         Long userId = userPrincipalResolver.resolveUserId();
 
-        if (userId == null || forumPost == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (userId == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (forumPost == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         } else {
             model.User user = userPrincipalResolver.resolveUser();
             AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
@@ -253,30 +234,6 @@ public class ForumPostResource {
         }
     }
 
-    /** The current user's vote on a post ({@code myVote}: "LIKE", "DISLIKE" or null). */
-    @GET
-    @Path("/myVote")
-    @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
-    @Produces(MediaType.APPLICATION_JSON)
-    public Response getMyVote(@QueryParam("post") Long postId) {
-        Long userId = userPrincipalResolver.resolveUserId();
-        if (userId == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
-        if (postId == null) {
-            return Response.status(400).entity("post parameter required").build();
-        }
-        model.User viewer = userPrincipalResolver.resolveUser();
-        if (viewer == null || !forumPostOrm.isVisible(postId, Roles.visibleTo(viewer.getRole()))) {
-            return Response.status(404).entity("Post nicht gefunden").build();
-        }
-        String myVote = forumPostOrm.getMyVote(postId, userId);
-        jakarta.json.JsonObjectBuilder result = jakarta.json.Json.createObjectBuilder();
-        if (myVote != null) result.add("myVote", myVote);
-        else result.addNull("myVote");
-        return Response.ok(result.build()).build();
-    }
-
     @POST
     @Path("/vote")
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
@@ -285,8 +242,11 @@ public class ForumPostResource {
     public Response votePost(@QueryParam("post") Long postId, @QueryParam("type") String type) {
         Long userId = userPrincipalResolver.resolveUserId();
 
-        if (userId == null || postId == null || type == null) {
-            return Response.status(401).entity("Fehlender oder falscher Parameter").build();
+        if (userId == null) {
+            return Response.status(401).entity("Nicht angemeldet").build();
+        }
+        if (postId == null || type == null) {
+            return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
         model.User user = userPrincipalResolver.resolveUser();
         // Votes need the same visibility as reading the post; a hidden post looks like a missing one.

@@ -119,6 +119,18 @@ public class ForumPost {
     @jakarta.persistence.Transient
     private boolean viewed;
 
+    /** The current reader's vote ("LIKE", "DISLIKE" or null); filled for the single-post request. */
+    @jakarta.persistence.Transient
+    private String myVote;
+
+    public String getMyVote() {
+        return myVote;
+    }
+
+    public void setMyVote(String myVote) {
+        this.myVote = myVote;
+    }
+
 
     public ForumPost(){}
 
@@ -234,6 +246,11 @@ public class ForumPost {
     }
     public String getCreator() {
         return creator != null ? creator.getUserName() : "deleted";
+    }
+
+    /** Id of the creator, null for removed accounts; the UI decides ownership by id, not by name. */
+    public Long getCreatorId() {
+        return creator != null ? creator.getId() : null;
     }
 
     public String getCreatorPhotoUrl() {

@@ -172,6 +172,11 @@ public class ForumAnswer {
         return creator != null ? creator.getUserName() : "deleted";
     }
 
+    /** Id of the creator, null for removed accounts; the UI decides ownership by id, not by name. */
+    public Long getCreatorId() {
+        return creator != null ? creator.getId() : null;
+    }
+
     public String getCreatorPhotoUrl() {
         return creator != null ? creator.getPhotoUrl() : null;
     }

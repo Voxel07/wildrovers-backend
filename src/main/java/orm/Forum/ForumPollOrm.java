@@ -146,7 +146,6 @@ public class ForumPollOrm {
 
     @Transactional
     @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "poll-has-voted"),
         @CacheInvalidateAll(cacheName = "poll-voted-options")
     })
     @WithSpan
@@ -201,7 +200,6 @@ public class ForumPollOrm {
 
     @Transactional
     @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "poll-has-voted"),
         @CacheInvalidateAll(cacheName = "poll-voted-options")
     })
     @WithSpan
@@ -284,14 +282,6 @@ public class ForumPollOrm {
         Polls updatedPoll = em.find(Polls.class, pollId);
         org.hibernate.Hibernate.initialize(updatedPoll.getOptions());
         return Response.ok(updatedPoll).build();
-    }
-
-    @CacheResult(cacheName = "poll-has-voted")
-    @WithSpan
-    public boolean hasVoted(Long pollId, Long userId) {
-        // One COUNT on the join table instead of loading the whole voter list of the poll.
-        return em.createQuery("SELECT COUNT(u) FROM Polls p JOIN p.votedUsers u WHERE p.id = :pollId AND u.id = :userId",
-                Long.class).setParameter("pollId", pollId).setParameter("userId", userId).getSingleResult() > 0;
     }
 
     @CacheResult(cacheName = "poll-voted-options")
@@ -383,7 +373,6 @@ public class ForumPollOrm {
      */
     @Transactional
     @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "poll-has-voted"),
         @CacheInvalidateAll(cacheName = "poll-voted-options")
     })
     @WithSpan
@@ -497,7 +486,6 @@ public class ForumPollOrm {
 
     @Transactional
     @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "poll-has-voted"),
         @CacheInvalidateAll(cacheName = "poll-voted-options")
     })
     @WithSpan

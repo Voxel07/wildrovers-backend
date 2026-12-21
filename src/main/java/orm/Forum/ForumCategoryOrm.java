@@ -60,13 +60,6 @@ public class ForumCategoryOrm {
         query.setParameter("val", id);
         return query.getResultList();
     }
-    @CacheResult(cacheName = "forum-category-count")
-    @WithSpan
-    public long getCategoryCnt(){
-        Query query = em.createQuery("SELECT COUNT(*) FROM ForumCategory");
-        return (Long)query.getSingleResult();
-    }
-
     //CRUD operations for Froum Categorys
     /*
         NOTE: addCategory
@@ -78,8 +71,7 @@ public class ForumCategoryOrm {
     @CacheInvalidateAll.List({
         @CacheInvalidateAll(cacheName = "forum-categories"),
         @CacheInvalidateAll(cacheName = "forum-categories-by-name"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-id"),
-        @CacheInvalidateAll(cacheName = "forum-category-count")
+        @CacheInvalidateAll(cacheName = "forum-categories-by-id")
     })
     @WithSpan
     public Response addCategory(ForumCategory category, Long userId){
@@ -151,8 +143,7 @@ public class ForumCategoryOrm {
     @CacheInvalidateAll.List({
         @CacheInvalidateAll(cacheName = "forum-categories"),
         @CacheInvalidateAll(cacheName = "forum-categories-by-name"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-id"),
-        @CacheInvalidateAll(cacheName = "forum-category-count")
+        @CacheInvalidateAll(cacheName = "forum-categories-by-id")
     })
     @WithSpan
     public Response updateCategory(ForumCategory forumCategory, Long userId){
@@ -212,8 +203,7 @@ public class ForumCategoryOrm {
     @CacheInvalidateAll.List({
         @CacheInvalidateAll(cacheName = "forum-categories"),
         @CacheInvalidateAll(cacheName = "forum-categories-by-name"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-id"),
-        @CacheInvalidateAll(cacheName = "forum-category-count")
+        @CacheInvalidateAll(cacheName = "forum-categories-by-id")
     })
     @WithSpan
     public Response deleteCategory(ForumCategory forumCategory, Long userId){
@@ -255,8 +245,7 @@ public class ForumCategoryOrm {
     @CacheInvalidateAll.List({
         @CacheInvalidateAll(cacheName = "forum-categories"),
         @CacheInvalidateAll(cacheName = "forum-categories-by-name"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-id"),
-        @CacheInvalidateAll(cacheName = "forum-category-count")
+        @CacheInvalidateAll(cacheName = "forum-categories-by-id")
     })
     @WithSpan
     public void invalidateCategoryCaches(){

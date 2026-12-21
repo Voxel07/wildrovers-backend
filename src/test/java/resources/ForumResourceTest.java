@@ -1,5 +1,6 @@
 package resources;
 
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
 import io.restassured.http.ContentType;
@@ -15,22 +16,8 @@ import static org.hamcrest.CoreMatchers.*;
 class ForumResourceTest {
     @Inject EntityManager em;
 
-    @BeforeEach @Transactional
-    void setup() {
-        try {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (400,'forum@t.l','forumTest','test1234','Forum','Test','Frischling',true,0,true,false)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (400,'test1234',true,'v-fo',400)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (400,'TestCat',0,0,0,'Besucher',400)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (400,'TestTopic',0,0,0,400,400)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (400,'TestPost','<p>C</p>',0,0,0,0,400,400)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"FORUM_ANSWERS\" (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (400,'<p>A</p>',0,0,0,400,400)").executeUpdate();
-            em.flush();
-        } catch (Exception ignored) {}
-    }
-
     /**
-     * Own accounts and content for the status-code tests (ids 410+), inserted once and
-     * independent of the best-effort seed above, which other test classes may wipe.
+     * Own accounts and content (ids 410+), inserted once per test database.
      */
     @BeforeEach @Transactional
     void setupStatusFixtures() {
@@ -106,19 +93,22 @@ class ForumResourceTest {
     }
     @Test @TestSecurity(user="forumOther",roles={"Mitglied"})
     void secondIdenticalVoteRemovesIt() {
-        given().queryParam("post",410).get("/forum/post/myVote").then().statusCode(200).body("myVote", nullValue());
+        given().queryParam("post",410).get("/forum/post").then().statusCode(200).body("[0].myVote", nullValue());
         given().contentType(ContentType.JSON).queryParam("post",410).queryParam("type","like").post("/forum/post/vote").then().statusCode(200)
                 .body("likes", is(1)).body("myVote", is("LIKE"));
-        given().queryParam("post",410).get("/forum/post/myVote").then().statusCode(200).body("myVote", is("LIKE"));
+        // The single-post request carries the reader's own vote.
+        given().queryParam("post",410).get("/forum/post").then().statusCode(200).body("[0].myVote", is("LIKE"));
         // The other type switches the vote.
         given().contentType(ContentType.JSON).queryParam("post",410).queryParam("type","dislike").post("/forum/post/vote").then().statusCode(200)
                 .body("likes", is(0)).body("dislikes", is(1)).body("myVote", is("DISLIKE"));
         // The same type again removes it.
         given().contentType(ContentType.JSON).queryParam("post",410).queryParam("type","dislike").post("/forum/post/vote").then().statusCode(200)
                 .body("likes", is(0)).body("dislikes", is(0)).body("myVote", nullValue());
-        given().queryParam("post",410).get("/forum/post/myVote").then().statusCode(200).body("myVote", nullValue());
+        given().queryParam("post",410).get("/forum/post").then().statusCode(200).body("[0].myVote", nullValue());
     }
-    @Test void myVoteUnauth() { given().queryParam("post",410).get("/forum/post/myVote").then().statusCode(401); }
+    @Test void anonymousPostHasNoVote() {
+        given().queryParam("post",410).get("/forum/post").then().statusCode(200).body("[0].myVote", nullValue());
+    }
 
     // ── Moderation (section 1) ──
     @Test @TestSecurity(user="forumMod",roles={"Vorstand"})
@@ -149,47 +139,108 @@ class ForumResourceTest {
 
     // ── Topic summaries ──
     @Test void topicListCarriesLatestPost() {
+        // Visitors have no read state: nothing is highlighted as unread for them.
         given().queryParam("category",410).get("/forum/topic").then().statusCode(200)
                 .body("find { it.id == 410 }.latestPost.id", is(410))
+                .body("find { it.id == 410 }.allViewed", is(true));
+    }
+    // forumMod never opens post 410 (forumOther does, in another test, in any order).
+    @Test @TestSecurity(user="forumMod",roles={"Vorstand"})
+    void unreadTopicIsMarkedForMembers() {
+        given().queryParam("category",410).get("/forum/topic").then().statusCode(200)
                 .body("find { it.id == 410 }.allViewed", is(false));
     }
+    @Test void listsCarryCreatorIds() {
+        given().queryParam("categoryId",410).get("/forum/category").then().statusCode(200).body("[0].creatorId", is(410));
+        given().queryParam("topicId",410).get("/forum/topic").then().statusCode(200).body("[0].creatorId", is(410));
+        given().queryParam("post",410).get("/forum/post").then().statusCode(200).body("[0].creatorId", is(410));
+        given().queryParam("post",410).get("/forum/answer").then().statusCode(200).body("[0].creatorId", is(410));
+    }
 
-    // ── Category ──
-    @Test void getCategories() { given().get("/forum/category").then().statusCode(200); }
-    @Test void getCategoryById() { given().queryParam("categoryId",400).get("/forum/category").then().statusCode(200); }
-    @Test void getCategoryByName() { given().queryParam("category","TestCat").get("/forum/category").then().statusCode(200); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void addCategory() { given().contentType(ContentType.JSON).body("{\"category\":\"NewCat\",\"position\":1,\"visibility\":\"Besucher\"}").put("/forum/category").then().statusCode(anyOf(is(201),is(401),is(500))); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void updateCategory() { given().contentType(ContentType.JSON).body("{\"id\":400,\"category\":\"TestCat\",\"position\":10,\"visibility\":\"Besucher\"}").post("/forum/category").then().statusCode(anyOf(is(200),is(401),is(500))); }
-    @Test void addCategoryUnauth() { given().contentType(ContentType.JSON).body("{\"category\":\"x\"}").put("/forum/category").then().statusCode(401); }
+    // ── Reads ──
+    @Test void getCategories() {
+        given().get("/forum/category").then().statusCode(200).body("find { it.id == 410 }.category", is("StatusCat"));
+    }
+    @Test void getCategoryByName() {
+        given().queryParam("category","StatusCat").get("/forum/category").then().statusCode(200).body("[0].id", is(410));
+    }
+    @Test void getAnswerById() {
+        given().queryParam("answer",410).get("/forum/answer").then().statusCode(200).body("[0].id", is(410));
+    }
 
-    // ── Topic ──
-    @Test void getTopics() { given().get("/forum/topic").then().statusCode(200); }
-    @Test void getTopicById() { given().queryParam("topicId",400).get("/forum/topic").then().statusCode(200); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void addTopic() { given().contentType(ContentType.JSON).queryParam("category",400).body("{\"topic\":\"NewTopic\"}").put("/forum/topic").then().statusCode(anyOf(is(200),is(201),is(401),is(500))); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void updateTopic() { given().contentType(ContentType.JSON).body("{\"id\":400,\"topic\":\"TestTopic-Upd\"}").post("/forum/topic").then().statusCode(anyOf(is(200),is(401),is(500))); }
+    // ── Bad input is 400, a missing session 401 ──
+    @Test @TestSecurity(user="forumOwner",roles={"Mitglied"})
+    void missingBodyIsBadRequestNotUnauthorized() {
+        given().contentType(ContentType.JSON).queryParam("category",410).body("{}").put("/forum/topic").then().statusCode(400);
+        given().contentType(ContentType.JSON).queryParam("post",410).post("/forum/post/vote").then().statusCode(400);
+    }
+    @Test void writesWithoutSessionAreUnauthorized() {
+        given().contentType(ContentType.JSON).body("{\"category\":\"x\"}").put("/forum/category").then().statusCode(401);
+        given().contentType(ContentType.JSON).queryParam("post",410).queryParam("type","like").post("/forum/post/vote").then().statusCode(401);
+    }
 
-    // ── Post ──
-    @Test void getPosts() { given().get("/forum/post").then().statusCode(200); }
-    @Test void getPostById() { given().queryParam("post",400).get("/forum/post").then().statusCode(200); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void addPost() { given().contentType(ContentType.JSON).queryParam("topic",400).body("{\"title\":\"NewPost\",\"content\":\"<p>NP</p>\"}").put("/forum/post").then().statusCode(anyOf(is(201),is(401),is(500))); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void updatePost() { given().contentType(ContentType.JSON).body("{\"id\":400,\"title\":\"Upd\",\"content\":\"<p>U</p>\"}").post("/forum/post").then().statusCode(anyOf(is(200),is(401),is(500))); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void votePost() { given().contentType(ContentType.JSON).queryParam("post",400).queryParam("type","like").post("/forum/post/vote").then().statusCode(anyOf(is(200),is(201),is(401),is(500))); }
-    @Test void votePostUnauth() { given().contentType(ContentType.JSON).queryParam("post",400).queryParam("type","like").post("/forum/post/vote").then().statusCode(401); }
-    @Test void getLatestPost() { given().queryParam("topic",400).get("/forum/post/latest").then().statusCode(anyOf(is(200),is(404))); }
+    // ── Writes by owner and others ──
+    @Test @TestSecurity(user="forumOwner",roles={"Mitglied"})
+    void ownerUpdatesOwnContent() {
+        given().contentType(ContentType.JSON).body("{\"id\":410,\"title\":\"StatusPost\",\"content\":\"<p>C2</p>\"}")
+                .post("/forum/post").then().statusCode(200);
+        given().contentType(ContentType.JSON).body("{\"id\":410,\"content\":\"<p>A2</p>\"}")
+                .post("/forum/answer").then().statusCode(200);
+        given().contentType(ContentType.JSON).body("{\"id\":410,\"topic\":\"StatusTopic\"}")
+                .post("/forum/topic").then().statusCode(200);
+    }
+    @Test @TestSecurity(user="forumOther",roles={"Mitglied"})
+    void othersCannotChangeForeignContent() {
+        given().contentType(ContentType.JSON).body("{\"id\":410,\"content\":\"<p>x</p>\"}").post("/forum/answer").then().statusCode(403);
+        given().contentType(ContentType.JSON).body("{\"id\":410,\"topic\":\"Hijack\"}").post("/forum/topic").then().statusCode(403);
+        given().contentType(ContentType.JSON).body("{\"id\":410,\"category\":\"Hijack\",\"visibility\":\"Besucher\"}")
+                .post("/forum/category").then().statusCode(403);
+    }
+    @Test @TestSecurity(user="forumOwner",roles={"Mitglied"})
+    void ownerAddsPostAndAnswer() {
+        Number postId = given().contentType(ContentType.JSON).queryParam("topic",410)
+                .body("{\"title\":\"NewPost\",\"content\":\"<p>NP</p>\"}").put("/forum/post")
+                .then().statusCode(201).extract().as(Number.class);
+        given().contentType(ContentType.JSON).queryParam("post",postId)
+                .body("{\"content\":\"<p>NA</p>\"}").put("/forum/answer").then().statusCode(201);
+        given().contentType(ContentType.JSON).body("{\"id\":" + postId + "}").delete("/forum/post").then().statusCode(200);
+    }
 
-    // ── Answer ──
-    @Test void getAnswers() { given().get("/forum/answer").then().statusCode(200); }
-    @Test void getAnswerById() { given().queryParam("answer",400).get("/forum/answer").then().statusCode(200); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void addAnswer() { given().contentType(ContentType.JSON).queryParam("post",400).body("{\"content\":\"<p>NA</p>\"}").put("/forum/answer").then().statusCode(anyOf(is(200),is(201),is(401),is(500))); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void updateAnswer() { given().contentType(ContentType.JSON).body("{\"id\":400,\"content\":\"<p>UA</p>\"}").post("/forum/answer").then().statusCode(anyOf(is(200),is(401),is(500))); }
+    // ── Polls ──
+    @Test @TestSecurity(user="forumOwner",roles={"Mitglied"})
+    void ownerCreatesVotesAndDeletesPoll() {
+        Number pollId = given().contentType(ContentType.JSON).queryParam("post",410)
+                .body("{\"question\":\"Q?\",\"options\":[{\"optionText\":\"A\"},{\"optionText\":\"B\"}]}")
+                .post("/forum/poll/create").then().statusCode(201).extract().path("id");
+        given().queryParam("poll",pollId).get("/forum/poll/myVotes").then().statusCode(200).body("size()", is(0));
+        given().queryParam("poll",pollId).delete("/forum/poll/delete").then().statusCode(200);
+        given().queryParam("poll",pollId).delete("/forum/poll/delete").then().statusCode(404);
+    }
+    @Test @TestSecurity(user="forumOther",roles={"Mitglied"})
+    void othersCannotDeleteAPoll() {
+        insertPoll(415);
+        given().queryParam("poll",415).delete("/forum/poll/delete").then().statusCode(403);
+    }
 
-    // ── Poll ──
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void createPoll() { given().contentType(ContentType.JSON).queryParam("post",400).body("{\"question\":\"Q?\",\"options\":[{\"optionText\":\"A\"},{\"optionText\":\"B\"}]}").post("/forum/poll/create").then().statusCode(anyOf(is(200),is(201),is(401),is(500))); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void hasVoted() { given().queryParam("poll",400).get("/forum/poll/hasVoted").then().statusCode(anyOf(is(200),is(401),is(500))); }
-    @Test @TestSecurity(user="forumTest",roles={"Frischling"}) void myVotes() { given().queryParam("poll",400).get("/forum/poll/myVotes").then().statusCode(anyOf(is(200),is(401),is(500))); }
+    void insertPoll(long id) {
+        QuarkusTransaction.requiringNew().run(() -> {
+        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id = :id").setParameter("id", id).executeUpdate();
+        em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE id = :id").setParameter("id", id).executeUpdate();
+        em.createNativeQuery("INSERT INTO FORUM_POLLS (id,question,post_id,allow_multiple,anonymous,creator_id) VALUES (:id,'Q?',410,false,false,410)")
+                .setParameter("id", id).executeUpdate();
+        em.createNativeQuery("INSERT INTO FORUM_POLL_OPTIONS (id,option_text,votes,poll_id) VALUES (:id,'A',0,:id)")
+                .setParameter("id", id).executeUpdate();
+        });
+    }
 
-    // ── Image ──
-    @Test void img404() { given().get("/forum/img/99999/full/x.jpg").then().statusCode(anyOf(is(404),is(406))); }
-    @Test void imgBadVariant() { given().get("/forum/img/1/invalid/x.jpg").then().statusCode(anyOf(is(400),is(406))); }
-    @Test void imgTraversal() { given().get("/forum/img/1/full/../etc/passwd").then().statusCode(anyOf(is(400),is(406))); }
+    // ── Search ──
+    @Test void searchSaysWhetherItWasCapped() {
+        given().queryParam("q","StatusPost").get("/forum/search").then().statusCode(200)
+                .header("X-Search-Capped", "false");
+    }
+
+    // ── Images ──
+    @Test void img404() { given().get("/forum/img/99999/full/x.jpg").then().statusCode(404); }
+    @Test void imgBadVariant() { given().get("/forum/img/1/invalid/x.jpg").then().statusCode(400); }
+    @Test void imgTraversal() { given().get("/forum/img/1/full/../etc/passwd").then().statusCode(anyOf(is(400), is(404))); }
 }
