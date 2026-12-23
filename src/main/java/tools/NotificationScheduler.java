@@ -24,6 +24,9 @@ public class NotificationScheduler {
     /** Deliveries to different receivers run side by side, so one slow receiver cannot hold up the rest. */
     static final int WEBHOOK_THREADS = 4;
 
+    /** After this many failed mails in one run the mail server is probably down: wait for the next run. */
+    static final int MAX_MAIL_FAILURES_PER_RUN = 3;
+
     private final java.util.concurrent.ExecutorService webhookExecutor = java.util.concurrent.Executors.newFixedThreadPool(
             WEBHOOK_THREADS, new java.util.concurrent.ThreadFactory() {
                 private final java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
@@ -45,6 +48,7 @@ public class NotificationScheduler {
         webhookExecutor.shutdownNow();
     }
 
+    /** Sends one mail per run (the provider's limit); an address that fails does not hold up the next one. */
     @Scheduled(every = "${notification.mail.delivery-interval:15s}", concurrentExecution = SKIP)
     void deliverEmails() {
         try {
@@ -54,12 +58,12 @@ public class NotificationScheduler {
             Telemetry.warn("Preparing due notification e-mails failed", e);
             io.quarkus.logging.Log.warn("Preparing due notification e-mails failed", e);
         }
-        java.util.List<NotificationService.DeliveryBatch> emailEvents = notifications.dueEventBatches("EMAIL");
-        if (!emailEvents.isEmpty()) {
-            deliver(emailEvents.subList(0, 1), "EMAIL", "event.notification");
-        } else {
-            java.util.List<NotificationService.DeliveryBatch> digests = notifications.dueDigestBatches("EMAIL");
-            if (!digests.isEmpty()) deliver(digests.subList(0, 1), "EMAIL", "notification.digest");
+        int failures = 0;
+        for (NotificationService.DeliveryBatch batch : notifications.dueEventBatches("EMAIL")) {
+            if (deliverOne(batch, "EMAIL", "event.notification") || ++failures >= MAX_MAIL_FAILURES_PER_RUN) return;
+        }
+        for (NotificationService.DeliveryBatch batch : notifications.dueDigestBatches("EMAIL")) {
+            if (deliverOne(batch, "EMAIL", "notification.digest") || ++failures >= MAX_MAIL_FAILURES_PER_RUN) return;
         }
     }
 
@@ -105,19 +109,8 @@ public class NotificationScheduler {
         }
     }
 
-    @Scheduled(cron = "${notification.digest.cron:0 0 6 * * ?}", timeZone = "${notification.time-zone:Europe/Berlin}", concurrentExecution = SKIP)
-    void deliverDailyDigest() {
-        // The frequent worker drains due digests gradually so Zoho never receives
-        // a 06:00 burst. This trigger remains as an explicit scheduler/health marker.
-    }
-
-    private void deliver(java.util.List<NotificationService.DeliveryBatch> batches, String channel, String eventType) {
-        for (NotificationService.DeliveryBatch batch : batches) {
-            deliverOne(batch, channel, eventType);
-        }
-    }
-
-    void deliverOne(NotificationService.DeliveryBatch batch, String channel, String eventType) {
+    /** @return false if the attempt failed; true if it was sent or has to wait (quota, paused webhook) */
+    boolean deliverOne(NotificationService.DeliveryBatch batch, String channel, String eventType) {
         try {
             boolean sent;
             if ("EMAIL".equals(channel)) {
@@ -126,10 +119,24 @@ public class NotificationScheduler {
                 NotificationMail.Rendered mail = "event.notification".equals(eventType)
                         ? NotificationMail.event(batch, frontendUrl)
                         : NotificationMail.digest(batch, frontendUrl);
-                sent = email.trySendNotificationMail(batch.email(), mail.subject(), mail.html(), mail.text());
+                switch (email.trySendNotificationMail(batch.email(), mail.subject(), mail.html(), mail.text())) {
+                    case SENT -> sent = true;
+                    case QUOTA_REACHED -> {
+                        notifications.postpone(batch.receiptIds(), channel,
+                                System.currentTimeMillis() + NotificationService.QUOTA_DELAY_MS);
+                        return true;
+                    }
+                    default -> sent = false;
+                }
             } else {
                 NotificationPreferenceService.WebhookTarget target = preferences.target(batch.userId());
-                if (target == null) return;
+                if (target == null) {
+                    // Paused or removed: must not take up the queue until then.
+                    Long resumeAt = preferences.webhookResumesAt(batch.userId());
+                    if (resumeAt == null) notifications.giveUp(batch.receiptIds(), channel);
+                    else notifications.postpone(batch.receiptIds(), channel, resumeAt);
+                    return true;
+                }
                 String deliveryId = UUID.randomUUID().toString();
                 int status;
                 try {
@@ -153,16 +160,18 @@ public class NotificationScheduler {
                 Telemetry.event("notification.delivered", "notification.channel", channel, "user.id", batch.userId(),
                         "notification.items", batch.items().size());
             } else {
-                Telemetry.warn("Notification deferred by delivery limits", "notification.channel", channel, "user.id", batch.userId(),
+                Telemetry.warn("Notification not accepted by its receiver", "notification.channel", channel, "user.id", batch.userId(),
                         "notification.attempts", batch.attempts());
                 notifications.markRetry(batch.receiptIds(), channel, batch.attempts());
             }
+            return sent;
         } catch (Exception e) {
             // The details (addresses, host names, library messages) stay in the server log.
             io.quarkus.logging.Log.warnf("%s notification delivery for user %s failed: %s", channel, batch.userId(), e.toString());
             Telemetry.warn("Notification delivery failed", e, "notification.channel", channel, "user.id", batch.userId(),
                     "notification.attempts", batch.attempts());
             notifications.markRetry(batch.receiptIds(), channel, batch.attempts());
+            return false;
         }
     }
 

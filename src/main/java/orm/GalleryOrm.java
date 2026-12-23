@@ -8,7 +8,6 @@ import jakarta.transaction.Transactional;
 import java.util.List;
 import model.Gallery;
 import model.User;
-import io.quarkus.cache.CacheInvalidateAll;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
 import tools.Telemetry;
 
@@ -26,10 +25,6 @@ public class GalleryOrm {
     }
 
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "galleries"),
-        @CacheInvalidateAll(cacheName = "galleries-by-id")
-    })
     @WithSpan
     public Gallery addGallery(Gallery gallery, Long userId) {
         Telemetry.attr("user.id", userId);
@@ -53,10 +48,6 @@ public class GalleryOrm {
     }
 
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "galleries"),
-        @CacheInvalidateAll(cacheName = "galleries-by-id")
-    })
     @WithSpan
     public Gallery updateGallery(Gallery gallery) {
         Telemetry.attr("gallery.id", gallery.getId());
@@ -68,10 +59,6 @@ public class GalleryOrm {
     }
 
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "galleries"),
-        @CacheInvalidateAll(cacheName = "galleries-by-id")
-    })
     @WithSpan
     public void deleteGallery(Long id) {
         Telemetry.attr("gallery.id", id);

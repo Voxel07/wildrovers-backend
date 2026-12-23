@@ -92,8 +92,8 @@ public class EmailQuotaService {
     @Transactional
     void purgeOldLogEntries() {
         long cutoff = System.currentTimeMillis() - Math.max(logRetention.toMillis(), DAY_MS);
-        int deleted = em.createQuery("DELETE FROM EmailSendLog l WHERE l.createdAt < :cutoff")
-                .setParameter("cutoff", cutoff).executeUpdate();
+        int deleted = em.createStatement("DELETE FROM EmailSendLog l WHERE l.createdAt < :cutoff")
+                .setParameter("cutoff", cutoff).execute();
         Telemetry.event("email.send_log_purged", "email.send_log.deleted", deleted);
     }
 

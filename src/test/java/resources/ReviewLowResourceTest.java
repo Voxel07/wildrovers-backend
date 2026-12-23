@@ -20,26 +20,26 @@ class ReviewLowResourceTest {
 
     @BeforeEach @Transactional
     void setup() {
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id = 9100").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE id = 9100").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_ANSWERS WHERE id = 9100").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POSTS WHERE topic_id = 9100").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_TOPIC WHERE id = 9100").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_CATEGORY WHERE id BETWEEN 9100 AND 9102").executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id = 9100").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLLS WHERE id = 9100").execute();
+        em.createNativeStatement("DELETE FROM FORUM_ANSWERS WHERE id = 9100").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POSTS WHERE topic_id = 9100").execute();
+        em.createNativeStatement("DELETE FROM FORUM_TOPIC WHERE id = 9100").execute();
+        em.createNativeStatement("DELETE FROM FORUM_CATEGORY WHERE id BETWEEN 9100 AND 9102").execute();
         if (em.createQuery("SELECT COUNT(u) FROM User u WHERE u.id = 9100", Long.class).getSingleResult() == 0) {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (9100,'review-low@t.l','reviewLow','test1234','Review','Low','Admin',true,0,true,false)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (9100,'test1234',true,'review-low',9100)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (9100,'review-low@t.l','reviewLow','test1234','Review','Low','Admin',true,0,true,false)").execute();
+            em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (9100,'test1234',true,'review-low',9100)").execute();
         }
         if (em.createQuery("SELECT COUNT(u) FROM User u WHERE u.id = 9101", Long.class).getSingleResult() == 0) {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (9101,'review-visitor@t.l','reviewVisitor','test1234','Review','Visitor','Besucher',true,0,false,false)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (9101,'test1234',true,'review-visitor',9101)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (9101,'review-visitor@t.l','reviewVisitor','test1234','Review','Visitor','Besucher',true,0,false,false)").execute();
+            em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (9101,'test1234',true,'review-visitor',9101)").execute();
         }
-        em.createNativeQuery("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (9100,'ReviewAlpha',0,1,4,'Besucher',9100),(9101,'ReviewBeta',0,0,4,'Besucher',9100),(9102,'ReviewGamma',0,0,100,'Besucher',9100)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_TOPIC (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (9100,'ReviewLowTopic',0,1,0,9100,9100)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POSTS (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (9100,'Existing title','<p>Text</p>',0,0,0,1,9100,9100)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_ANSWERS (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (9100,'<p>Answer</p>',0,0,0,9100,9100)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POLLS (id,question,post_id,allow_multiple,anonymous) VALUES (9100,'Test poll',9100,false,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POLL_OPTIONS (id,option_text,votes,poll_id) VALUES (9100,'Option',0,9100)").executeUpdate();
+        em.createNativeStatement("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (9100,'ReviewAlpha',0,1,4,'Besucher',9100),(9101,'ReviewBeta',0,0,4,'Besucher',9100),(9102,'ReviewGamma',0,0,100,'Besucher',9100)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_TOPIC (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (9100,'ReviewLowTopic',0,1,0,9100,9100)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_POSTS (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (9100,'Existing title','<p>Text</p>',0,0,0,1,9100,9100)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_ANSWERS (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (9100,'<p>Answer</p>',0,0,0,9100,9100)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_POLLS (id,question,post_id,allow_multiple,anonymous) VALUES (9100,'Test poll',9100,false,false)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_POLL_OPTIONS (id,option_text,votes,poll_id) VALUES (9100,'Option',0,9100)").execute();
     }
 
     @Test void duplicateTitlesAreComparedAfterSanitizing() {
@@ -119,13 +119,13 @@ class ReviewLowResourceTest {
     @Transactional
     void referenceRestrictedImage() {
         if (em.createQuery("SELECT COUNT(p) FROM ForumPost p WHERE p.id = 9300", Long.class).getSingleResult() == 0) {
-            em.createNativeQuery("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (9300,'RestrictedImageCategory',0,1,20,'Vorstand',9100)").executeUpdate();
-            em.createNativeQuery("INSERT INTO FORUM_TOPIC (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (9300,'RestrictedImageTopic',0,1,0,9100,9300)").executeUpdate();
-            em.createNativeQuery("INSERT INTO FORUM_POSTS (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (9300,'Private image','<p>Private</p>',0,0,0,0,9100,9300)").executeUpdate();
+            em.createNativeStatement("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (9300,'RestrictedImageCategory',0,1,20,'Vorstand',9100)").execute();
+            em.createNativeStatement("INSERT INTO FORUM_TOPIC (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (9300,'RestrictedImageTopic',0,1,0,9100,9300)").execute();
+            em.createNativeStatement("INSERT INTO FORUM_POSTS (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (9300,'Private image','<p>Private</p>',0,0,0,0,9100,9300)").execute();
         }
-        em.createQuery("UPDATE ForumPost p SET p.content = :html WHERE p.id = 9100")
+        em.createStatement("UPDATE ForumPost p SET p.content = :html WHERE p.id = 9100")
                 .setParameter("html", "<img src=\"/forum/img/9300/thumb/private.jpg?exp=9999999999&amp;sig=supplied\">")
-                .executeUpdate();
+                .execute();
     }
 
     @Test @TestSecurity(user = "reviewVisitor", roles = "Besucher")

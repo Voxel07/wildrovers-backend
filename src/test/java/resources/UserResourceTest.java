@@ -22,23 +22,23 @@ class UserResourceTest {
     void setup() {
         mailbox.clear();
         ForumTestData.clear(em);
-        em.createNativeQuery("DELETE FROM \"EMAIL_SEND_LOG\"").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"GALLERY\"").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"SECRET\"").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\"").executeUpdate();
+        em.createNativeStatement("DELETE FROM \"EMAIL_SEND_LOG\"").execute();
+        em.createNativeStatement("DELETE FROM \"GALLERY\"").execute();
+        em.createNativeStatement("DELETE FROM \"SECRET\"").execute();
+        em.createNativeStatement("DELETE FROM \"USER\"").execute();
         em.flush();
 
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','test1234','Besucher','Test','Besucher',true,0,false,false),(101,'frischling@test.local','testFrischling','test1234','Frischling','Test','Frischling',true,0,true,false),(102,'mitglied@test.local','testMitglied','test1234','Mitglied','Test','Mitglied',true,0,true,false),(103,'vorstand@test.local','testVorstand','test1234','Vorstand','Test','Vorstand',true,0,true,false),(104,'admin@test.local','testAdmin','test1234','Admin','Test','Admin',true,0,true,false)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','test1234','Besucher','Test','Besucher',true,0,false,false),(101,'frischling@test.local','testFrischling','test1234','Frischling','Test','Frischling',true,0,true,false),(102,'mitglied@test.local','testMitglied','test1234','Mitglied','Test','Mitglied',true,0,true,false),(103,'vorstand@test.local','testVorstand','test1234','Vorstand','Test','Vorstand',true,0,true,false),(104,'admin@test.local','testAdmin','test1234','Admin','Test','Admin',true,0,true,false)").execute();
         String hash = io.quarkus.elytron.security.common.BcryptUtil.bcryptHash("test1234");
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (100,'" + hash + "',true,'v-b',100),(101,'" + hash + "',true,'v-f',101),(102,'" + hash + "',true,'v-m',102),(103,'" + hash + "',true,'v-v',103),(104,'" + hash + "',true,'v-a',104)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (100,'" + hash + "',true,'v-b',100),(101,'" + hash + "',true,'v-f',101),(102,'" + hash + "',true,'v-m',102),(103,'" + hash + "',true,'v-v',103),(104,'" + hash + "',true,'v-a',104)").execute();
         String unverifiedHash = io.quarkus.elytron.security.common.BcryptUtil.bcryptHash("correct-password");
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (105,'unverified@test.local','unverifiedUser','test1234','Unverified','Test','Besucher',true,0,false,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES (105,:password,false,'old-code',0,105)")
-                .setParameter("password", unverifiedHash).executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (100,'Testkategorie',0,0,0,'Besucher',104)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (100,'Testthema',0,0,0,104,100)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (100,'Testbeitrag','<p>Inhalt</p>',0,0,0,0,104,100)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_ANSWERS\" (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (100,'<p>Antwort</p>',0,0,0,104,100)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (105,'unverified@test.local','unverifiedUser','test1234','Unverified','Test','Besucher',true,0,false,false)").execute();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES (105,:password,false,'old-code',0,105)")
+                .setParameter("password", unverifiedHash).execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (100,'Testkategorie',0,0,0,'Besucher',104)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (100,'Testthema',0,0,0,104,100)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (100,'Testbeitrag','<p>Inhalt</p>',0,0,0,0,104,100)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_ANSWERS\" (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (100,'<p>Antwort</p>',0,0,0,104,100)").execute();
         em.flush();
     }
 
@@ -268,8 +268,8 @@ class UserResourceTest {
         // Committed before the request: the old version swallowed the failing insert and only
         // passed because updating an unknown user used to answer 200.
         io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().run(() -> {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (200,'admin2@test.local','testAdmin2','test1234','Admin2','Test','Admin',true,0,true,false)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (200,'test1234',true,'v-a2',200)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (200,'admin2@test.local','testAdmin2','test1234','Admin2','Test','Admin',true,0,true,false)").execute();
+            em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (200,'test1234',true,'v-a2',200)").execute();
         });
 
         given().contentType(ContentType.JSON)

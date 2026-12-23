@@ -338,7 +338,7 @@ public class ForumPostOrm {
             return Response.status(401).entity("User nicht gefunden").build();
 
         ForumPost forumPostAusDB = em.find(ForumPost.class, forumPost.getId());
-        if (forumPostAusDB == null)
+        if (forumPostAusDB == null || !isVisibleTo(forumPostAusDB, user.getRole()))
             return Response.status(404).entity("Post nicht gefunden").build();
 
         User creator = forumPostAusDB.getCreatorObj();
@@ -383,14 +383,6 @@ public class ForumPostOrm {
      * @param userId
      * @return
      */
-    // Deleting a post clears the forum link of its event.
-    @io.quarkus.cache.CacheInvalidateAll.List({
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events-in-range"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "upcoming-events"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events-by-id"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events-by-post-id")
-    })
     @Transactional
     @WithSpan
     public Response deletePost(ForumPost forumPost, Long userId) {
@@ -399,7 +391,7 @@ public class ForumPostOrm {
             return Response.status(401).entity("User nicht gefunden").build();
         Long postId = forumPost.getId();
         ForumPost forumPostAusDB = em.find(ForumPost.class, postId);
-        if (forumPostAusDB == null)
+        if (forumPostAusDB == null || !isVisibleTo(forumPostAusDB, user.getRole()))
             return Response.status(404).entity("Post nicht gefunden").build();
 
         User creator = forumPostAusDB.getCreatorObj();
@@ -458,8 +450,8 @@ public class ForumPostOrm {
         Long postId = post.getId();
         unlinkEvents(postId);
         // A fee year keeps its payments when its post is deleted; a new post can be created for it.
-        em.createQuery("UPDATE FeeRound r SET r.forumPostId = NULL WHERE r.forumPostId = :postId")
-                .setParameter("postId", postId).executeUpdate();
+        em.createStatement("UPDATE FeeRound r SET r.forumPostId = NULL WHERE r.forumPostId = :postId")
+                .setParameter("postId", postId).execute();
         // 1. Update stats (decrement post count on topic)
         if (post.getTopic() != null) {
             ForumCounters.adjust(em, "ForumTopic", "postCount", post.getTopic().getId(), -1);
@@ -470,39 +462,39 @@ public class ForumPostOrm {
 
         // 2. Run manual native SQL delete queries to delete all linked resources
         // C. Delete answers (their votes go with them: ON DELETE CASCADE)
-        em.createNativeQuery("DELETE FROM FORUM_ANSWERS WHERE post_id = :postId")
-                .setParameter("postId", postId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_ANSWERS WHERE post_id = :postId")
+                .setParameter("postId", postId).execute();
 
         // D. Delete poll option votes
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id IN (SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id = :postId))")
-                .setParameter("postId", postId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id IN (SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id = :postId))")
+                .setParameter("postId", postId).execute();
 
         // E. Delete poll votes
-        em.createNativeQuery("DELETE FROM FORUM_POLL_VOTES WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id = :postId)")
-                .setParameter("postId", postId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_VOTES WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id = :postId)")
+                .setParameter("postId", postId).execute();
 
         // F. Delete poll options
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id = :postId)")
-                .setParameter("postId", postId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id = :postId)")
+                .setParameter("postId", postId).execute();
 
         // G. Delete polls
-        em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE post_id = :postId")
-                .setParameter("postId", postId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POLLS WHERE post_id = :postId")
+                .setParameter("postId", postId).execute();
 
         // G2. Delete collective orders with their items and entries
         ForumOrderOrm.deleteForPosts(em, List.of(postId));
 
         // H. Delete post votes
-        em.createNativeQuery("DELETE FROM FORUM_POST_VOTES WHERE post_id = :postId")
-                .setParameter("postId", postId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POST_VOTES WHERE post_id = :postId")
+                .setParameter("postId", postId).execute();
 
         // I. Delete post views
-        em.createNativeQuery("DELETE FROM FORUM_POST_VIEWS WHERE post_id = :postId")
-                .setParameter("postId", postId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POST_VIEWS WHERE post_id = :postId")
+                .setParameter("postId", postId).execute();
 
         // J. Delete the post itself
-        em.createNativeQuery("DELETE FROM FORUM_POSTS WHERE id = :postId")
-                .setParameter("postId", postId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POSTS WHERE id = :postId")
+                .setParameter("postId", postId).execute();
 
         // 3. Clear the persistence context so Hibernate forgets about the deleted objects in memory
         em.clear();
@@ -510,23 +502,15 @@ public class ForumPostOrm {
 
     /** An event keeps existing when its discussion post is deleted, just without the link. */
     private void unlinkEvents(Long postId) {
-        em.createQuery("UPDATE Event e SET e.forumPostId = NULL WHERE e.forumPostId = :postId")
+        em.createStatement("UPDATE Event e SET e.forumPostId = NULL WHERE e.forumPostId = :postId")
                 .setParameter("postId", postId)
-                .executeUpdate();
+                .execute();
     }
 
     /**
      * Moderation: deletes every post of a user including dependent data. A bulk JPQL
      * delete would violate the foreign keys of answers, votes, views, polls and pictures.
      */
-    // Deleting a post clears the forum link of its event.
-    @io.quarkus.cache.CacheInvalidateAll.List({
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events-in-range"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "upcoming-events"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events-by-id"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events-by-post-id")
-    })
     @Transactional
     @WithSpan
     public String deleteAllPostsFromUser(Long userId) {
@@ -547,14 +531,6 @@ public class ForumPostOrm {
      * category deletion). Clears the persistence context, so callers must not use managed
      * entities afterwards.
      */
-    // Deleting a post clears the forum link of its event.
-    @io.quarkus.cache.CacheInvalidateAll.List({
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events-in-range"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "upcoming-events"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events-by-id"),
-        @io.quarkus.cache.CacheInvalidateAll(cacheName = "events-by-post-id")
-    })
     @Transactional
     @WithSpan
     public String deleteAllPostsFromTopic(Long topicId) {
@@ -705,14 +681,14 @@ public class ForumPostOrm {
                 .getResultList();
         // Most calls are re-reads: an existing marker implies user and post exist (foreign keys).
         if (!markers.isEmpty()) {
-            em.createQuery("UPDATE ForumPostView pv SET pv.viewedAt = :now WHERE pv.user.id = :userId "
+            em.createStatement("UPDATE ForumPostView pv SET pv.viewedAt = :now WHERE pv.user.id = :userId "
                     + "AND pv.post.id = :postId AND (pv.viewedAt IS NULL "
                     + "OR pv.viewedAt < (SELECT COALESCE(p.contentChangedAt, 0) FROM ForumPost p WHERE p.id = :postId) "
                     + "OR pv.viewedAt < (SELECT COALESCE(p.lastActivityAt, 0) FROM ForumPost p WHERE p.id = :postId))")
                     .setParameter("now", now)
                     .setParameter("userId", userId)
                     .setParameter("postId", postId)
-                    .executeUpdate();
+                    .execute();
             return new ViewResult(true, markers.getFirst());
         }
         // Only ids are needed: loading the post would read its whole text and its author.
@@ -764,12 +740,18 @@ public class ForumPostOrm {
 
     // ── Moderation: pin, lock, move ─────────────────────────────────────────────────────────
 
+    /** Whether a user with this role may read the post; hidden posts look missing, for changes too. */
+    static boolean isVisibleTo(ForumPost post, String role) {
+        ForumTopic topic = post.getTopic();
+        return topic == null || topic.getCategory() == null || topic.getCategory().isVisibleTo(role);
+    }
+
     /** Pins or unpins a post (moderators only; the caller checks the role). */
     @Transactional
     @WithSpan
-    public Response setPinned(Long postId, boolean pinned) {
+    public Response setPinned(Long postId, boolean pinned, String moderatorRole) {
         ForumPost post = em.find(ForumPost.class, postId);
-        if (post == null) return Response.status(404).entity("Post nicht gefunden").build();
+        if (post == null || !isVisibleTo(post, moderatorRole)) return Response.status(404).entity("Post nicht gefunden").build();
         post.setPinned(pinned);
         return Response.ok(moderationState(post)).build();
     }
@@ -777,9 +759,9 @@ public class ForumPostOrm {
     /** Locks or unlocks a post for new answers (moderators only; the caller checks the role). */
     @Transactional
     @WithSpan
-    public Response setLocked(Long postId, boolean locked) {
+    public Response setLocked(Long postId, boolean locked, String moderatorRole) {
         ForumPost post = em.find(ForumPost.class, postId);
-        if (post == null) return Response.status(404).entity("Post nicht gefunden").build();
+        if (post == null || !isVisibleTo(post, moderatorRole)) return Response.status(404).entity("Post nicht gefunden").build();
         post.setLocked(locked);
         return Response.ok(moderationState(post)).build();
     }
@@ -798,9 +780,9 @@ public class ForumPostOrm {
      */
     @Transactional
     @WithSpan
-    public Response movePost(Long postId, Long targetTopicId, String moverRole) {
+    public Response movePost(Long postId, Long targetTopicId, String moderatorRole) {
         ForumPost post = em.find(ForumPost.class, postId);
-        if (post == null) return Response.status(404).entity("Post nicht gefunden").build();
+        if (post == null || !isVisibleTo(post, moderatorRole)) return Response.status(404).entity("Post nicht gefunden").build();
         ForumTopic target = targetTopicId != null ? em.find(ForumTopic.class, targetTopicId) : null;
         if (target == null) return Response.status(404).entity("Ziel-Thema nicht gefunden").build();
         ForumTopic source = post.getTopic();
@@ -810,8 +792,7 @@ public class ForumPostOrm {
         if ((source != null && source.getSpecialType() != null) || target.getSpecialType() != null) {
             return Response.status(400).entity("Beiträge der Teamkasse und der Mitgliedsbeiträge können nicht verschoben werden.").build();
         }
-        if (target.getCategory() != null
-                && !model.Users.Roles.hasRequiredRole(moverRole, target.getCategory().getVisibility())) {
+        if (target.getCategory() != null && !target.getCategory().isVisibleTo(moderatorRole)) {
             return Response.status(404).entity("Ziel-Thema nicht gefunden").build();
         }
         if (em.createQuery("SELECT COUNT(p) FROM ForumPost p WHERE p.topic.id = :topic AND p.title = :title", Long.class)

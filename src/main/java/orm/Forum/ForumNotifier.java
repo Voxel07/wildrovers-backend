@@ -30,8 +30,10 @@ public class ForumNotifier {
     static final int MAX_MENTIONS = 20;
     private static final int TITLE_MAX = 480;
 
-    /** {@code @name} that does not follow a letter, digit or address character (e-mail addresses). */
-    private static final Pattern MENTION = Pattern.compile("(?<![\\p{L}\\p{N}_.@-])@([\\p{L}\\p{N}_.\\-]{2,60})");
+    /** An {@code @} that does not follow a letter, digit or address character (e-mail addresses). */
+    private static final Pattern MENTION_START = Pattern.compile("(?<![\\p{L}\\p{N}_.@-])@(?=\\S)");
+    /** The name goes on: "@Max" is not written in "@Maxi" or "@Max.M", but it is in "@Max." and "@Max, ...". */
+    private static final Pattern NAME_GOES_ON = Pattern.compile("[.\\-]*[\\p{L}\\p{N}_]");
 
     @Inject
     EntityManager em;
@@ -49,16 +51,32 @@ public class ForumNotifier {
     @ConfigProperty(name = "app.frontend-url", defaultValue = "http://localhost:5173")
     String frontendUrl;
 
-    /** Names written as {@code @name} in a plain text, in order, without trailing punctuation. */
-    public static Set<String> mentionedNames(String text) {
-        Set<String> names = new LinkedHashSet<>();
-        if (text == null || text.indexOf('@') < 0) return names;
-        Matcher matcher = MENTION.matcher(text);
-        while (matcher.find() && names.size() < MAX_MENTIONS * 2) {
-            String name = matcher.group(1).replaceAll("[.\\-]+$", "");
-            if (name.length() >= 2) names.add(name);
+    /** An account name that a text may mention; {@code usable} is false for blocked or inactive accounts. */
+    record Account(Long id, String userName, boolean usable) {
+    }
+
+    /**
+     * Ids of the accounts written as {@code @name} in a plain text (case-insensitive), in the order
+     * of the text, at most {@link #MAX_MENTIONS}. Names may contain spaces, so each {@code @} is
+     * compared with the known names and the longest one wins: "@Max Mustermann" is never "Max", not
+     * even when Max Mustermann's account is blocked (then nobody is mentioned).
+     */
+    static Set<Long> mentionedAccounts(String text, List<Account> accounts) {
+        Set<Long> ids = new LinkedHashSet<>();
+        Matcher start = MENTION_START.matcher(text);
+        while (start.find() && ids.size() < MAX_MENTIONS) {
+            Account best = null;
+            for (Account account : accounts) {
+                String name = account.userName();
+                if (name != null && !name.isBlank() && (best == null || name.length() > best.userName().length())
+                        && text.regionMatches(true, start.end(), name, 0, name.length())
+                        && !NAME_GOES_ON.matcher(text).region(start.end() + name.length(), text.length()).lookingAt()) {
+                    best = account;
+                }
+            }
+            if (best != null && best.usable()) ids.add(best.id());
         }
-        return names;
+        return ids;
     }
 
     /** Called after an answer was created: notifies participants and mentioned members. */
@@ -134,17 +152,16 @@ public class ForumNotifier {
         });
     }
 
-    /** Ids of active, unblocked accounts named in the text (case-insensitive), at most {@link #MAX_MENTIONS}. */
+    /** Ids of active, unblocked accounts mentioned in the text, at most {@link #MAX_MENTIONS}. */
     List<Long> mentionedUserIds(String text) {
-        Set<String> names = mentionedNames(text);
-        if (names.isEmpty()) return List.of();
-        List<String> lower = names.stream().map(n -> n.toLowerCase(java.util.Locale.ROOT)).toList();
-        return new ArrayList<>(em.createQuery(
-                "SELECT u.id FROM User u WHERE LOWER(u.userName) IN :names AND u.isActive = true "
-                        + "AND (u.isBlocked IS NULL OR u.isBlocked = false) ORDER BY u.id", Long.class)
-                .setParameter("names", lower)
-                .setMaxResults(MAX_MENTIONS)
-                .getResultList());
+        if (text == null || !MENTION_START.matcher(text).find()) return List.of();
+        List<Account> accounts = em.createQuery("SELECT u.id, u.userName, u.isActive, u.isBlocked FROM User u", Object[].class)
+                .getResultStream()
+                // Whitespace as in the plain text of posts and answers.
+                .map(u -> new Account((Long) u[0], u[1] == null ? null : tools.HtmlSanitizer.collapseWhitespace((String) u[1]),
+                        Boolean.TRUE.equals(u[2]) && !Boolean.TRUE.equals(u[3])))
+                .toList();
+        return new ArrayList<>(mentionedAccounts(text, accounts));
     }
 
     private String userName(Long userId) {

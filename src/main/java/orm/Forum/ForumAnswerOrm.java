@@ -200,9 +200,9 @@ public class ForumAnswerOrm {
             return Response.status(500).entity("Fehler beim erstellen der Antwort").build();
         }
         ForumCounters.adjust(em, "ForumPost", "answerCount", forumPost.getId(), 1);
-        em.createQuery("UPDATE ForumPost p SET p.lastActivityAt = :now WHERE p.id = :id "
+        em.createStatement("UPDATE ForumPost p SET p.lastActivityAt = :now WHERE p.id = :id "
                 + "AND (p.lastActivityAt IS NULL OR p.lastActivityAt < :now)")
-                .setParameter("now", now).setParameter("id", forumPost.getId()).executeUpdate();
+                .setParameter("now", now).setParameter("id", forumPost.getId()).execute();
         forumPostOrm.markRead(forumPost.getId(), userId, now);
 
         return Response.status(201).entity(forumAnswer.getId()).build();
@@ -229,7 +229,7 @@ public class ForumAnswerOrm {
 
         if (forumAnswer.getId() == null) return Response.status(400).entity("Es muss eine Antwort angegeben werden").build();
         ForumAnswer forumAnswerAusDB = em.find(ForumAnswer.class, forumAnswer.getId());
-        if(forumAnswerAusDB == null) return Response.status(404).entity("Antwort nicht in der DB gefunden").build();
+        if(forumAnswerAusDB == null || (forumAnswerAusDB.getPost() != null && !ForumPostOrm.isVisibleTo(forumAnswerAusDB.getPost(), user.getRole()))) return Response.status(404).entity("Antwort nicht in der DB gefunden").build();
 
         User creator = forumAnswerAusDB.getCreatorObj();
         if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
@@ -261,7 +261,7 @@ public class ForumAnswerOrm {
 
         if (forumAnswer.getId() == null) return Response.status(400).entity("Es muss eine Antwort angegeben werden").build();
         ForumAnswer forumAnswerAusDB = em.find(ForumAnswer.class, forumAnswer.getId());
-        if(forumAnswerAusDB == null) return Response.status(404).entity("Antwort nicht in der DB gefunden").build();
+        if(forumAnswerAusDB == null || (forumAnswerAusDB.getPost() != null && !ForumPostOrm.isVisibleTo(forumAnswerAusDB.getPost(), user.getRole()))) return Response.status(404).entity("Antwort nicht in der DB gefunden").build();
 
         User creator = forumAnswerAusDB.getCreatorObj();
         if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
@@ -271,11 +271,13 @@ public class ForumAnswerOrm {
         try {
             // Votes go with the answer in the database (ON DELETE CASCADE); a bulk delete keeps
             // Hibernate from trying to cascade through entities it does not know.
-            em.createQuery("DELETE FROM ForumAnswerVote v WHERE v.answer.id = :id")
-                    .setParameter("id", forumAnswerAusDB.getId()).executeUpdate();
+            em.createStatement("DELETE FROM ForumAnswerVote v WHERE v.answer.id = :id")
+                    .setParameter("id", forumAnswerAusDB.getId()).execute();
             em.remove(forumAnswerAusDB);
+            em.flush();
             if (forumAnswerAusDB.getPost() != null) {
                 ForumCounters.adjust(em, "ForumPost", "answerCount", forumAnswerAusDB.getPost().getId(), -1);
+                resetLastActivity(em, List.of(forumAnswerAusDB.getPost().getId()));
             }
         } catch (Exception e) {
             Telemetry.error("Deleting answer failed", e, "forum.answer.id", forumAnswer.getId(), "user.id", userId);
@@ -283,6 +285,13 @@ public class ForumAnswerOrm {
         }
 
         return Response.status(200).entity("Antwort erfolgreich gelöscht").build();
+    }
+
+    /** After answers were deleted: the last activity is the newest answer left, or the post itself. */
+    public static void resetLastActivity(EntityManager em, List<Long> postIds) {
+        em.createNativeStatement("UPDATE FORUM_POSTS SET last_activity_at = COALESCE("
+                + "(SELECT MAX(a.creationDate) FROM FORUM_ANSWERS a WHERE a.post_id = FORUM_POSTS.id), creationDate) "
+                + "WHERE id IN (:ids)").setParameter("ids", postIds).execute();
     }
 
     /**

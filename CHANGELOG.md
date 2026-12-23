@@ -5,24 +5,149 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] 23.12.2026
+
 ### Upgrade notes
-- Quarkus 4.0 and Java 25. The database must be MariaDB 12.3 or newer
+- Quarkus 4.0 and Java 25. The database stays MariaDB 12.3 LTS
   (`quarkus.datasource.db-version`); the backend refuses to start against an older server.
 - Metrics: the Micrometer-to-OpenTelemetry bridge now reports durations in seconds instead of
   milliseconds. Divide thresholds of OpenObserve panels and alerts on `http.server.requests` and
   other timers by 1000.
+- **Migration:** stop the backend, back up the database, apply `migrations/2026-12-22_scan_review_fixes.sql`,
+  then start the new backend; it does not start without it (schema validation). Safe to re-run. The file
+  - keeps only the newest answer of members who answered the same event more than once, lists them, and
+    adds a unique key;
+  - adds `NOTIFICATION_RECEIPT.email_attempts`, `FORUM_ORDER_ITEMS.delivered_on` and
+    `FORUM_ORDER_ENTRIES.handed_out_at` and `received_at`;
+  - turns stored event descriptions into plain text ("Essen &amp; Trinken" becomes "Essen & Trinken");
+  - counts likes, dislikes and poll votes again (too high after deleted members);
+  - lists members whose membership date may be wrong after a demotion, with a statement to correct
+    each one. Check that list by hand; no date is changed.
+- Deploy together with the frontend of the same release: with an older frontend, items removed while
+  editing a collective order stay in the order.
+- **Reverse proxy:** set `TRUSTED_PROXY_COUNT=2` if a CDN (such as Cloudflare) stands in front of your
+  reverse proxy. The default is 1. After deploying, log in and check that `USER.lastLoginIp` shows your
+  own public address; with a wrong count all visitors share one address and its limits.
+- Take over the new `docker-compose.yml`. It passes on settings that had no effect until now (session
+  lifetimes, `DB_POOL_MAX`, `OTEL_SAMPLE_RATIO`, all `NOTIFICATION_*`), so check the values in your `.env`.
+  Settings that are required anyway (`JWT_KEYS_DIR`, `VITE_OIDC_CLIENT_ID`, `VITE_OIDC_REDIRECT_URI`) are
+  now named when they are missing.
+- `migrations/2026-10-21_baseline.sql` and `migrations/2026-11-19_notification_actor_fanout.sql` are for new
+  servers and old backups; the running database needs neither. Two older files were only renamed so that
+  file name order is the right order (`2026-10-22_review_small_fixes.sql`,
+  `2026-12-14_update_team_rules_edit.sql`). See `migrations/README.md`.
+- `NOTIFICATION_DIGEST_CRON` and `NOTIFICATION_REMINDER_CRON` are gone; delete them from `.env`. They never had an
+  effect: the morning mail is due at 06:00.
+
+### Added
+- Collective orders: `PUT /forum/order/delivered` marks ordered items as delivered with the day,
+  `PUT /forum/order/handout` marks a member's delivered items as handed out (both organizer), and with
+  `PUT /forum/order/received` members confirm their delivered items themselves. A new quantity resets
+  the handout and receipt marks.
 
 ### Changed
+- Moderators get a 404 when changing, deleting, pinning, locking or moving something in a category they
+  cannot read.
+- The last active Admin cannot be deleted, demoted, blocked or deactivated (409). Roles synchronised from
+  Authentik are not affected.
+- Polls: an option without a text is refused (400). Links may contain `|`, `[]`, umlauts and `_`.
+- `GET /event/upcoming` contains events until the day they end is over.
+- "Today" for fees, treasury and join dates follows Europe/Berlin instead of UTC.
+- Updates and deletes use `createStatement` / `createNativeStatement`; the old methods are marked for
+  removal in Hibernate.
+- Event descriptions are plain text, like titles. Tags are removed, line breaks stay, and the limit of
+  1000 characters counts what was typed. The forum post of an event escapes them.
+- `GET /event/for-post/{id}` and the other full event answers contain `myAttendanceStatus`, the reader's
+  own answer. Visitors did not get theirs before.
+- `POST /auth/refresh`: a browser that never received the answer gets the same new token again for two
+  minutes (before: 30 seconds, and without the new token, so the session ended at the next refresh).
+  Later use of a replaced token still ends the session.
+- Team rules: `POST` and `PUT /rules/versions` accept `basedOn` (`versionNumber`, `updatedAt`) and answer 409
+  when someone else changed the rules since.
+- Packing lists carry a `revision`. Sent back when saving, a list that changed meanwhile is refused with
+  409. Removing items that have pledges or ticks needs `discardPledges`, otherwise 409 `PLEDGES_LOST`.
+- Packing templates: pledges of events that are over no longer block smaller quantities or a switch
+  between team and personal. Such a switch deletes the old events' ticks of that item.
+- Posts with embedded images over 5 MB, more than 10 of them, or unreadable ones are refused with a
+  reason (400). The images disappeared silently before.
 - JSON is handled by Jackson 3 only (JSON-B and the JSON-P builders are gone). Responses are
   unchanged: null properties are still left out.
+- `POST /user` changes only the fields it is sent; missing or null fields keep their value. Before, a
+  missing field counted as "false" and could remove a paid fee or a block.
+- `POST /forum/order/update` deletes only the items listed in `removedItemIds`. Items the request does
+  not mention stay, e.g. ones a member added while the organizer was editing.
+- `PUT /forum/order/paid` accepts `seen` (the entries the organizer had on screen) and answers 409
+  when the order changed since. A new quantity or price resets the payment mark.
+- Deleting a member with "posts" keeps, without the author, what others use: posts with answers, poll
+  votes or orders of others, fee lists, posts of events, and the Teamkasse, Mitgliedsbeiträge and
+  events topics.
+- Deleting an account without "Hard Delete" also clears the old password hash and the dates of registration,
+  membership, last login and last activity. Only the Authentik ID stays, so that a login does not
+  create the account again.
+- Notifications: members who already answered now get a mail when the event changes, asking whether
+  their answer still fits. Changes of events that are over are no longer mailed.
+- Notifications: a mail that fails is retried with growing delays and given up after 10 failures
+  (about three days). Waiting for the mail quota does not count as a failure.
+- `PUT /user/me/notifications` keeps the setting of every type the request leaves out.
 - `quarkus-bucket4j` 1.1.0 → 4.0.0 (the line for Quarkus 4).
+- Releases: the native image is started once on MariaDB before it is published, with a database built from
+  the migrations, and its main functions are used (`.github/smoke/smoke_test.py`).
+- `.env.example` is a working file now: copy it and adjust the values. The unused `EMAIL_GOOGLE_*`
+  settings are gone.
 - One password policy (8 to 256 characters, Hibernate Validator `@PasswordPolicy`) for signup,
   password reset and passwords set by the board, with German messages per rule. Passwords set by
   the board were not checked before.
 
+### Removed
+- Unused code: address endpoint class and queries, key generator tools, an empty digest job, and ten caches
+  that were cleared but never filled. No endpoint is gone.
+- Events no longer contain `googleCalendarEventId`; Google Calendar was replaced by the DIY Calendar. The column
+  `EVENT.google_calendar_event_id` stays in the database, unused.
+
 ### Fixed
+- Forum categories: a refused update no longer saves the visibility, and a name in use gets a 409 instead
+  of a 500.
+- Forum: deleting an answer resets the last activity of its post.
+- Notifications: saving the first webhook address failed with a 500, so nobody could set one up.
+- Metrics: requests were missing from `http.server.requests` after the first 100 URL patterns; the limit is
+  250 now.
+- Profile: a motto over 255 characters gets a 400 instead of a 500.
+- The verification mail says that the code is valid for 5 minutes and how to get a new one.
+- A client could send its own `X-Forwarded-For` entry and so get around every limit per address, e.g. for
+  logins, even with `TRUSTED_PROXIES` set correctly. An unset `TRUSTED_PROXIES` trusted every sender.
+- An unset `MAILER_START_TLS` stopped the backend from starting instead of meaning `REQUIRED`.
+- Tagging an older commit of `master` published nothing while the workflow stayed green. It publishes now,
+  and a tag that is not on `master` fails.
+- The migrations alone could not build the database: two columns of `NOTIFICATION_ITEM` and the tables from
+  before October were in no file.
+- Changing an answer to someone else's event was saved but answered with a 500.
+- A double click could store two answers of one member to an event.
+- Deleting a member with "events" now removes them like a single deletion: calendar entry,
+  announcement and poll link go too, and coming events are reported as cancelled.
+- Deleting a member failed (500) when they had notification settings, and a failed deletion could be
+  saved in part. Notification settings and the webhook now go with the account; pictures are removed
+  only after the deletion is saved. Answer, post, topic, like and vote counts are corrected.
+- A fee booked in the Teamkasse can no longer be unmarked in the user management or booked a second
+  time through the fee list (409).
+- A short demotion no longer frees a member from the running year's fee.
+- Bookings of deleted members can be edited and keep the member's name.
+- Moderators can add and delete polls on posts whose author was deleted.
+- Event mails and webhooks carry the date the event has when they are sent, not the one it had when
+  the change was recorded.
+- The weekly request to answer stops when the event is deleted, and an edited event no longer starts
+  a second weekly series.
+- One failing address, a switched-off channel or a paused webhook no longer holds up the
+  notifications of everyone else.
+- `@Max Mustermann` notifies Max Mustermann, not a member called Max.
+- A webhook paused after repeated failures works again as soon as its address is saved or a test
+  succeeds, and gets the news that waited meanwhile. Before, it stayed paused for up to 24 hours.
+- "Neuigkeiten als gelesen" also covers news waiting for the next morning mail.
 - Request bodies can no longer set relations that responses already hid: a user's address, phones
   and forum lists, the user and post of votes and views, a gallery's creator, a phone's user.
+
+### Development
+- The tests also run on MariaDB (`-Dquarkus.test.profile=test,mariadb`, see README), including the
+  full-text search, which H2 cannot test.
 
 ## [0.4.5] 21.12.2026
 
@@ -112,7 +237,7 @@ All notable changes to the Wild Rovers backend. The format follows
     table `DATA_MIGRATIONS`), so re-running it never decodes a value twice.
   - `migrations/2026-12-14_team_rules_versions.sql` adds `TEAM_RULES_VERSION` and stores the rules
     the website showed so far as version 1.
-  - `migrations/2026-12-14_team_rules_edit.sql` adds `TEAM_RULES_VERSION.updated_at` and
+  - `migrations/2026-12-14_update_team_rules_edit.sql` adds `TEAM_RULES_VERSION.updated_at` and
     `updated_by_name`.
 - After the update, posts that got answers since a member last opened them show as unread for
   that member.

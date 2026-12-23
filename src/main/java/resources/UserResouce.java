@@ -136,7 +136,7 @@ public class UserResouce {
     public Response getAdminUserPage(@QueryParam("page") @DefaultValue("0") int page,
             @QueryParam("size") @DefaultValue("25") int size, @QueryParam("year") Integer year,
             @QueryParam("q") String query) {
-        int eventYear = year == null ? java.time.LocalDate.now().getYear() : year;
+        int eventYear = year == null ? tools.Time.today().getYear() : year;
         if (page < 0 || size < 1 || size > 100 || page > Integer.MAX_VALUE / size
                 || eventYear < 1900 || eventYear > 9999) {
             return Response.status(400).entity("Ungültige Seite, Seitengröße oder Jahr.").build();
@@ -160,25 +160,41 @@ public class UserResouce {
     @RolesAllowed({ "Admin", "Vorstand" })
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
-    public Response updateUser(User user) {
+    public Response updateUser(model.Users.UserUpdate user) {
         User admin = userPrincipalResolver.resolveUser();
-        if (user == null || user.getId() == null) {
+        if (user == null || user.id == null) {
             return Response.status(400).entity("Benutzer-ID fehlt.").build();
         }
         AuditLogger.crud(admin != null ? admin.getUserName() : "unknown",
                 admin != null ? admin.getId() : null,
-                "UPDATE", "User", user.getId(), "userName=" + user.getUserName());
+                "UPDATE", "User", user.id, changedFields(user));
         if (admin != null && Roles.ALDERMEN.equals(admin.getRole())) {
-            List<User> targets = userOrm.getUserById(user.getId());
+            List<User> targets = userOrm.getUserById(user.id);
             if (targets.isEmpty()) {
                 return Response.status(404).entity("Benutzer nicht gefunden.").build();
             }
-            if (Roles.ADMIN.equals(targets.getFirst().getRole()) || Roles.ADMIN.equals(user.getRole())) {
-                Telemetry.warn("Vorstand attempted a forbidden Admin account change", "user.id", user.getId(), "security.event", "forbidden_admin_change");
+            if (Roles.ADMIN.equals(targets.getFirst().getRole()) || Roles.ADMIN.equals(user.role)) {
+                Telemetry.warn("Vorstand attempted a forbidden Admin account change", "user.id", user.id, "security.event", "forbidden_admin_change");
                 return Response.status(403).entity("Vorstand darf Admin-Benutzer weder bearbeiten noch ernennen.").build();
             }
         }
         return userOrm.updateUser(user);
+    }
+
+    /** What an account edit sets, for the audit log; never the password itself. */
+    private static String changedFields(model.Users.UserUpdate u) {
+        StringBuilder fields = new StringBuilder();
+        java.util.function.BiConsumer<String, Object> add = (name, value) -> {
+            if (value != null) fields.append(fields.isEmpty() ? "" : " ").append(name).append('=').append(value);
+        };
+        add.accept("userName", u.userName);
+        add.accept("role", u.role);
+        add.accept("active", u.isActive != null ? u.isActive : u.active);
+        add.accept("blocked", u.isBlocked);
+        add.accept("paid", u.hasPaidCurrentYear);
+        add.accept("canCreateCategory", u.canCreateCategory);
+        if (u.password != null && !u.password.isBlank()) add.accept("password", "changed");
+        return fields.toString();
     }
 
     @POST
@@ -285,7 +301,8 @@ public class UserResouce {
                 return Response.status(403).entity("Vorstand darf keine Admin-Benutzer löschen.").build();
             }
         }
-        return userOrm.deleteUserWithOptions(userId, deleteAccount, deleteEvents, deletePosts, deleteGallery, hardDelete);
+        return userOrm.deleteUserWithOptions(userId, deleteAccount, deleteEvents, deletePosts, deleteGallery, hardDelete,
+                admin != null ? admin.getId() : null);
     }
 
     @POST

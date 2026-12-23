@@ -35,17 +35,17 @@ class OidcAutoLinkDisabledTest {
     @Transactional
     void setup() {
         cleanup();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES "
-                + "(9450,'oidc-link@test.local','oidcLinkLocal','test1234','Oidc','Link','Besucher',true,0,false,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (9450,'x',true,'o1',9450)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES "
+                + "(9450,'oidc-link@test.local','oidcLinkLocal','test1234','Oidc','Link','Besucher',true,0,false,false)").execute();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (9450,'x',true,'o1',9450)").execute();
     }
 
     @AfterEach
     @Transactional
     void cleanup() {
-        em.createNativeQuery("DELETE FROM AUTH_SESSION WHERE user_id = 9450").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"SECRET\" WHERE user_id = 9450").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id = 9450").executeUpdate();
+        em.createNativeStatement("DELETE FROM AUTH_SESSION WHERE user_id = 9450").execute();
+        em.createNativeStatement("DELETE FROM \"SECRET\" WHERE user_id = 9450").execute();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id = 9450").execute();
     }
 
     @Test
@@ -70,7 +70,7 @@ class OidcAutoLinkDisabledTest {
 
     @Transactional
     void cleanupCreated(Long id) {
-        em.createNativeQuery("DELETE FROM \"SECRET\" WHERE user_id = :id").setParameter("id", id).executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id = :id").setParameter("id", id).executeUpdate();
+        em.createNativeStatement("DELETE FROM \"SECRET\" WHERE user_id = :id").setParameter("id", id).execute();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id = :id").setParameter("id", id).execute();
     }
 }

@@ -21,6 +21,8 @@ services:
       # A dedicated user with SELECT, INSERT, UPDATE, DELETE only (not root); see README.
       SQL_USER: "${SQL_USER}"
       SQL_PASSWORD: "${SQL_PASSWORD}"
+      # Largest number of database connections (at least 2).
+      DB_POOL_MAX: "${DB_POOL_MAX:-16}"
       QUARKUS_PROFILE: "prod"
       AUTHENTIK_AUTH_SERVER_URL: "${AUTHENTIK_AUTH_SERVER_URL}"
       AUTHENTIK_CLIENT_ID: "${AUTHENTIK_CLIENT_ID}"
@@ -30,11 +32,15 @@ services:
       DIY_CALENDAR_TOKEN: "${DIY_CALENDAR_TOKEN:-}"
       # Forum topic that receives the discussion post of every new event (must exist).
       EVENTS_FORUM_TOPIC_ID: "${EVENTS_FORUM_TOPIC_ID:-1}"
+      # How often changes the DIY Calendar did not accept are sent again.
+      EVENTS_CALENDAR_RETRY_INTERVAL: "${EVENTS_CALENDAR_RETRY_INTERVAL:-5m}"
       # Immich upload link; only team members receive it (GET /gallery/upload-url).
       IMMICH_DROP_URL: "${IMMICH_DROP_URL:-}"
       IMMICH_ALLOWED_HOST: "${IMMICH_ALLOWED_HOST:-}"
       FORUM_IMAGES_MAX_STORAGE_BYTES: "${FORUM_IMAGES_MAX_STORAGE_BYTES:-2147483648}"
       FORUM_IMAGES_MAX_USER_DAILY_BYTES: "${FORUM_IMAGES_MAX_USER_DAILY_BYTES:-52428800}"
+      # Nightly removal of forum images no post uses (Quartz cron).
+      FORUM_IMAGES_CLEANUP_CRON: "${FORUM_IMAGES_CLEANUP_CRON:-0 30 3 * * ?}"
       FORUM_IMAGES_UPLOAD_DIR: "/work/uploads/forum"
       USER_PHOTOS_UPLOAD_DIR: "/work/uploads/user-photos"
       USER_BACKGROUNDS_UPLOAD_DIR: "/work/uploads/profile-backgrounds"
@@ -49,8 +55,8 @@ services:
       MAILER_PORT: "${MAILER_PORT}"
       MAILER_SSL: "${MAILER_SSL:-false}"
       MAILER_TLS: "${MAILER_TLS:-${MAILER_SSL:-false}}"
-      # Blank or unset means REQUIRED in production (see README).
-      MAILER_START_TLS: "${MAILER_START_TLS:-}"
+      # Blank or unset means REQUIRED (see README).
+      MAILER_START_TLS: "${MAILER_START_TLS:-REQUIRED}"
       MAILER_USERNAME: "${MAILER_USERNAME}"
       MAILER_PASSWORD: "${MAILER_PASSWORD}"
       MAILER_AUTH_METHODS: "${MAILER_AUTH_METHODS}"
@@ -58,23 +64,48 @@ services:
       APP_FRONTEND_URL: "${APP_FRONTEND_URL}"
       OTEL_DISABLED: "${OTEL_DISABLED:-false}"
       OTEL_LOG_LEVEL: "${OTEL_LOG_LEVEL:-WARN}"
-      TRUSTED_PROXIES: "${TRUSTED_PROXIES}"
+      # Share of requests whose traces are exported.
+      OTEL_SAMPLE_RATIO: "${OTEL_SAMPLE_RATIO:-0.1}"
+      # Reverse proxies whose X-Forwarded-* headers count (default: private networks only), and how many
+      # of them a request passes: 1, or 2 with a CDN in front. The limits per address depend on both.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}"
+      TRUSTED_PROXY_COUNT: "${TRUSTED_PROXY_COUNT:-1}"
       # Take over unlinked local accounts on a first Authentik login (true only if Authentik verifies e-mails).
       APP_OIDC_AUTO_LINK_BY_EMAIL: "${APP_OIDC_AUTO_LINK_BY_EMAIL:-true}"
       RATE_LIMITER_ENABLED: "${RATE_LIMITER_ENABLED:-true}"
       # Required: AES key material for stored webhook URLs/secrets (prod has no default).
       NOTIFICATION_WEBHOOK_ENCRYPTION_KEY: "${NOTIFICATION_WEBHOOK_ENCRYPTION_KEY:?Set NOTIFICATION_WEBHOOK_ENCRYPTION_KEY in .env}"
+      # Notifications: storage time, times of the daily jobs (Quartz cron) and mail limits; see .env.example.
+      NOTIFICATION_RETENTION_DAYS: "${NOTIFICATION_RETENTION_DAYS:-180}"
+      NOTIFICATION_PURGE_CRON: "${NOTIFICATION_PURGE_CRON:-0 30 4 * * ?}"
+      NOTIFICATION_TIME_ZONE: "${NOTIFICATION_TIME_ZONE:-Europe/Berlin}"
+      NOTIFICATION_MAIL_DELIVERY_INTERVAL: "${NOTIFICATION_MAIL_DELIVERY_INTERVAL:-90s}"
+      NOTIFICATION_MAIL_MAX_PER_HOUR: "${NOTIFICATION_MAIL_MAX_PER_HOUR:-40}"
+      NOTIFICATION_MAIL_MAX_PER_HOUR_SIGNUP: "${NOTIFICATION_MAIL_MAX_PER_HOUR_SIGNUP:-6}"
+      NOTIFICATION_MAIL_MAX_PER_HOUR_PASSWORD_RESET: "${NOTIFICATION_MAIL_MAX_PER_HOUR_PASSWORD_RESET:-6}"
+      NOTIFICATION_MAIL_MAX_PER_HOUR_EMAIL_CHANGE: "${NOTIFICATION_MAIL_MAX_PER_HOUR_EMAIL_CHANGE:-3}"
+      NOTIFICATION_MAIL_MAX_PER_RECIPIENT_DAY: "${NOTIFICATION_MAIL_MAX_PER_RECIPIENT_DAY:-12}"
+      NOTIFICATION_MAIL_MAX_PER_RECIPIENT_TYPE_HOUR: "${NOTIFICATION_MAIL_MAX_PER_RECIPIENT_TYPE_HOUR:-2}"
+      NOTIFICATION_WEBHOOK_DELIVERY_INTERVAL: "${NOTIFICATION_WEBHOOK_DELIVERY_INTERVAL:-15s}"
+      NOTIFICATION_WEBHOOK_REQUIRE_HTTPS: "${NOTIFICATION_WEBHOOK_REQUIRE_HTTPS:-true}"
+      NOTIFICATION_WEBHOOK_TIMEOUT_SECONDS: "${NOTIFICATION_WEBHOOK_TIMEOUT_SECONDS:-8}"
+      NOTIFICATION_WEBHOOK_DEADLINE_SECONDS: "${NOTIFICATION_WEBHOOK_DEADLINE_SECONDS:-15}"
       # Required: stable key for signed forum image URLs (prod refuses to start without it).
       FORUM_IMAGE_SIGNING_KEY: "${FORUM_IMAGE_SIGNING_KEY:?Set FORUM_IMAGE_SIGNING_KEY in .env}"
       # Required: encrypts the Authentik refresh tokens stored with each browser session.
       AUTH_SESSION_ENCRYPTION_KEY: "${AUTH_SESSION_ENCRYPTION_KEY:?Set AUTH_SESSION_ENCRYPTION_KEY in .env}"
       # Browser login: client id and exact redirect URI the frontend uses (VITE_OIDC_CLIENT_ID / VITE_OIDC_REDIRECT_URI).
-      AUTHENTIK_FRONTEND_CLIENT_ID: "${AUTHENTIK_FRONTEND_CLIENT_ID:-${VITE_OIDC_CLIENT_ID}}"
+      AUTHENTIK_FRONTEND_CLIENT_ID: "${AUTHENTIK_FRONTEND_CLIENT_ID:-${VITE_OIDC_CLIENT_ID:?Set VITE_OIDC_CLIENT_ID in .env}}"
       AUTHENTIK_FRONTEND_CLIENT_SECRET: "${AUTHENTIK_FRONTEND_CLIENT_SECRET:-}"
-      OIDC_REDIRECT_URI: "${OIDC_REDIRECT_URI:-${VITE_OIDC_REDIRECT_URI}}"
+      OIDC_REDIRECT_URI: "${OIDC_REDIRECT_URI:-${VITE_OIDC_REDIRECT_URI:?Set VITE_OIDC_REDIRECT_URI in .env}}"
       # Session cookies; Strict needs frontend and API on the same registrable domain.
       AUTH_COOKIE_SAME_SITE: "${AUTH_COOKIE_SAME_SITE:-Strict}"
       AUTH_COOKIE_DOMAIN: "${AUTH_COOKIE_DOMAIN:-}"
+      # Lifetimes: access token, idle session, session in total, link in a password reset mail.
+      AUTH_ACCESS_TOKEN_TTL: "${AUTH_ACCESS_TOKEN_TTL:-15m}"
+      AUTH_REFRESH_TOKEN_TTL: "${AUTH_REFRESH_TOKEN_TTL:-7d}"
+      AUTH_SESSION_MAX_AGE: "${AUTH_SESSION_MAX_AGE:-30d}"
+      PASSWORD_RESET_TTL: "${PASSWORD_RESET_TTL:-30m}"
       # Optional: local MaxMind GeoLite2 Country database for login-country tracking.
       GEOIP_DATABASE_PATH: "${GEOIP_DATABASE_PATH:-}"
       # Optional: Authentik group names (comma-separated) mapped to application roles.
@@ -83,15 +114,13 @@ services:
       APP_OIDC_GROUPS_MITGLIED: "${APP_OIDC_GROUPS_MITGLIED:-Mitglied}"
       APP_OIDC_GROUPS_FRISCHLING: "${APP_OIDC_GROUPS_FRISCHLING:-Frischling}"
       AUTHENTIK_PRINCIPAL_CLAIM: "${AUTHENTIK_PRINCIPAL_CLAIM:-preferred_username}"
-      EMAIL_GOOGLE_USERNAME: "${EMAIL_GOOGLE_USERNAME}"
-      EMAIL_GOOGLE_PASSWORD: "${EMAIL_GOOGLE_PASSWORD}"
       # JWT key paths (override in .env for custom locations)
       JWT_PRIVATE_KEY_PATH: "/work/keys/privateKey.pem"
       JWT_PUBLIC_KEY_PATH: "/work/keys/publicKey.pem"
     volumes:
       - backend_uploads:/work/uploads
       # Production never generates keys; mount externally managed keys read-only.
-      - ${JWT_KEYS_DIR}:/work/keys:ro
+      - ${JWT_KEYS_DIR:?Set JWT_KEYS_DIR to the directory with privateKey.pem and publicKey.pem in .env}:/work/keys:ro
     security_opt:
       - no-new-privileges:true
 

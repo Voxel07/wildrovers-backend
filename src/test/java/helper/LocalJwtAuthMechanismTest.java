@@ -19,14 +19,14 @@ class LocalJwtAuthMechanismTest {
     @BeforeEach
     @Transactional
     void setup() {
-        em.createQuery("DELETE FROM Secret s WHERE s.user.id = 980").executeUpdate();
-        em.createQuery("DELETE FROM User u WHERE u.id = 980").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
+        em.createStatement("DELETE FROM Secret s WHERE s.user.id = 980").execute();
+        em.createStatement("DELETE FROM User u WHERE u.id = 980").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
                 + "VALUES (980,'local-login@test.local','localLoginUser','OIDC_DUMMY','Local','Login','Besucher',true,0,false,false)")
-                .executeUpdate();
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (980,:password,true,'verified',980)")
+                .execute();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (980,:password,true,'verified',980)")
                 .setParameter("password", BcryptUtil.bcryptHash("test1234"))
-                .executeUpdate();
+                .execute();
     }
 
     @Test

@@ -93,7 +93,7 @@ public class EventOrm {
     private List<Event> loadEventList(String condition, Map<String, Object> params, boolean withAttendance) {
         TypedQuery<Object[]> eventQuery = em.createQuery(
                 "SELECT e.id, e.title, e.description, e.eventDate, e.eventEndDate, e.location, "
-                        + "e.googleCalendarEventId, e.forumPostUrl, e.forumPostId, c.id, c.userName, e.reusesForumPost "
+                        + "e.forumPostUrl, e.forumPostId, c.id, c.userName, e.reusesForumPost "
                         + "FROM Event e LEFT JOIN e.creator c" + condition + " ORDER BY e.eventDate ASC, e.id ASC",
                 Object[].class);
         params.forEach(eventQuery::setParameter);
@@ -107,11 +107,10 @@ public class EventOrm {
             event.setEventDate((LocalDateTime) row[3]);
             event.setEventEndDate((LocalDateTime) row[4]);
             event.setLocation((String) row[5]);
-            event.setGoogleCalendarEventId((String) row[6]);
-            event.setForumPostUrl((String) row[7]);
-            event.setForumPostId((Long) row[8]);
-            event.setCreator(userStub((Long) row[9], (String) row[10]));
-            event.setReusesForumPost((Boolean) row[11]);
+            event.setForumPostUrl((String) row[6]);
+            event.setForumPostId((Long) row[7]);
+            event.setCreator(userStub((Long) row[8], (String) row[9]));
+            event.setReusesForumPost((Boolean) row[10]);
             event.setAttendances(new java.util.ArrayList<>());
             byId.put(event.getId(), event);
         }
@@ -171,10 +170,11 @@ public class EventOrm {
     @WithSpan
     public List<Event> getUpcomingEvents(int limit, boolean withAttendance) {
         Telemetry.attr("event.limit", limit);
-        LocalDateTime now = LocalDateTime.now(timeZone);
+        // Same rule as hasPassed: today's and running events stay until the day they end is over.
+        LocalDateTime today = java.time.LocalDate.now(timeZone).atStartOfDay();
         // Limit on ids first: a row limit on a collection fetch would page in memory.
-        List<Long> ids = em.createQuery("SELECT e.id FROM Event e WHERE e.eventDate >= :now ORDER BY e.eventDate ASC", Long.class)
-                .setParameter("now", now)
+        List<Long> ids = em.createQuery("SELECT e.id FROM Event e WHERE COALESCE(e.eventEndDate, e.eventDate) >= :today ORDER BY e.eventDate ASC, e.id ASC", Long.class)
+                .setParameter("today", today)
                 .setMaxResults(limit)
                 .getResultList();
         if (ids.isEmpty()) {
@@ -227,14 +227,7 @@ public class EventOrm {
      * the event uses the poll's discussion and the option links back to the event.
      */
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "events"),
-        @CacheInvalidateAll(cacheName = "events-in-range"),
-        @CacheInvalidateAll(cacheName = "event-years"),
-        @CacheInvalidateAll(cacheName = "upcoming-events"),
-        @CacheInvalidateAll(cacheName = "events-by-id"),
-        @CacheInvalidateAll(cacheName = "events-by-post-id")
-    })
+    @CacheInvalidateAll(cacheName = "event-years")
     @WithSpan
     public Event addEvent(Event event, Long userId, ForumPost post, Long topicId, String frontendUrl,
                           Long pollOptionId) {
@@ -304,14 +297,7 @@ public class EventOrm {
      * and marks the calendar entry for re-sync.
      */
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "events"),
-        @CacheInvalidateAll(cacheName = "events-in-range"),
-        @CacheInvalidateAll(cacheName = "event-years"),
-        @CacheInvalidateAll(cacheName = "upcoming-events"),
-        @CacheInvalidateAll(cacheName = "events-by-id"),
-        @CacheInvalidateAll(cacheName = "events-by-post-id")
-    })
+    @CacheInvalidateAll(cacheName = "event-years")
     @WithSpan
     public Event updateEvent(Long eventId, Event changes, String postTitle, String postContent, Long editorId) {
         Telemetry.attrs("event.id", eventId, "user.id", editorId);
@@ -336,14 +322,7 @@ public class EventOrm {
      * Deletes the event and its announcement, and records any pending calendar deletion.
      */
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "events"),
-        @CacheInvalidateAll(cacheName = "events-in-range"),
-        @CacheInvalidateAll(cacheName = "event-years"),
-        @CacheInvalidateAll(cacheName = "upcoming-events"),
-        @CacheInvalidateAll(cacheName = "events-by-id"),
-        @CacheInvalidateAll(cacheName = "events-by-post-id")
-    })
+    @CacheInvalidateAll(cacheName = "event-years")
     @WithSpan
     public void deleteEvent(Long eventId) {
         Telemetry.attr("event.id", eventId);
@@ -355,8 +334,8 @@ public class EventOrm {
         }
         Long postId = event.getForumPostId();
         // The poll option may become an event again.
-        em.createQuery("UPDATE PollOptions o SET o.eventId = NULL WHERE o.eventId = :id")
-                .setParameter("id", eventId).executeUpdate();
+        em.createStatement("UPDATE PollOptions o SET o.eventId = NULL WHERE o.eventId = :id")
+                .setParameter("id", eventId).execute();
         em.remove(event);
         em.flush();
         if (postId != null && !event.isReusesForumPost()) {
@@ -447,12 +426,12 @@ public class EventOrm {
 
     @Transactional
     public void clearCalendarEntry(EventCalendarEntry entry, boolean deleted) {
-        em.createQuery("DELETE FROM EventCalendarEntry c WHERE c.eventId = :id AND c.requestKey = :key "
+        em.createStatement("DELETE FROM EventCalendarEntry c WHERE c.eventId = :id AND c.requestKey = :key "
                         + "AND c.deleted = :deleted")
                 .setParameter("id", entry.getEventId())
                 .setParameter("key", entry.getRequestKey())
                 .setParameter("deleted", deleted)
-                .executeUpdate();
+                .execute();
     }
 
     /**
@@ -461,18 +440,13 @@ public class EventOrm {
      * cached event data stays consistent after attendance changes.
      */
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "events"),
-        @CacheInvalidateAll(cacheName = "events-in-range"),
-        @CacheInvalidateAll(cacheName = "upcoming-events"),
-        @CacheInvalidateAll(cacheName = "events-by-id"),
-        @CacheInvalidateAll(cacheName = "events-by-post-id")
-    })
     @WithSpan
     public Event saveAttendance(Long eventId, Long userId, String status) {
         Telemetry.attrs("event.id", eventId, "user.id", userId, "event.attendance.status", status);
 
-        Event event = em.find(Event.class, eventId);
+        // Row lock: answers to one event are saved one after the other, so a double click changes the
+        // first answer instead of adding a second one (unique event + user).
+        Event event = em.find(Event.class, eventId, LockModeType.PESSIMISTIC_WRITE);
         if (event == null) {
             return null;
         }
@@ -503,6 +477,8 @@ public class EventOrm {
         em.flush();
         // Attendance may have been loaded earlier in this request.
         em.refresh(event);
+        // The response shows the creator's name; this session closes with the transaction.
+        org.hibernate.Hibernate.initialize(event.getCreator());
         return event;
     }
 }

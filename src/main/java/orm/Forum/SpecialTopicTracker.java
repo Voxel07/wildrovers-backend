@@ -65,10 +65,10 @@ public class SpecialTopicTracker {
             ForumTopic topic = forumTopicOrm.findSpecialTopic(ForumTopic.TREASURY);
             if (topic == null) return;
             long now = Time.currentTimeInMillis();
-            em.createQuery("UPDATE ForumTopic t SET t.contentChangedAt = :now WHERE t.id = :id")
+            em.createStatement("UPDATE ForumTopic t SET t.contentChangedAt = :now WHERE t.id = :id")
                     .setParameter("now", now)
                     .setParameter("id", topic.getId())
-                    .executeUpdate();
+                    .execute();
             if (actor != null) {
                 forumTopicOrm.recordTopicView(topic.getId(), actor.getId());
             }
@@ -91,10 +91,10 @@ public class SpecialTopicTracker {
             FeeRound round = feeOrm.findRoundByYear(year);
             if (round == null || round.getForumPostId() == null) return;
             Long postId = round.getForumPostId();
-            em.createQuery("UPDATE ForumPost p SET p.contentChangedAt = :now WHERE p.id = :id")
+            em.createStatement("UPDATE ForumPost p SET p.contentChangedAt = :now WHERE p.id = :id")
                     .setParameter("now", Time.currentTimeInMillis())
                     .setParameter("id", postId)
-                    .executeUpdate();
+                    .execute();
             if (actor != null) {
                 forumPostOrm.recordPostView(postId, actor.getId());
             }

@@ -35,12 +35,12 @@ class TreasuryEditTest {
     }
 
     private void addUser(long id, String name, String role) {
-        em.createNativeQuery("""
+        em.createNativeStatement("""
                 INSERT INTO "USER"
                 (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
                 VALUES (:id,:email,:name,'test1234','Edit','Test',:role,true,0,false,false)
                 """).setParameter("id", id).setParameter("email", name + "@t.l")
-                .setParameter("name", name).setParameter("role", role).executeUpdate();
+                .setParameter("name", name).setParameter("role", role).execute();
     }
 
     @Transactional
@@ -57,8 +57,8 @@ class TreasuryEditTest {
 
     @Transactional
     void clearFees() {
-        em.createQuery("DELETE FROM YearlyFee yf WHERE yf.user.id IN (761, 762)").executeUpdate();
-        em.createQuery("DELETE FROM TreasuryEntry t WHERE t.partyUserId IN (761, 762)").executeUpdate();
+        em.createStatement("DELETE FROM YearlyFee yf WHERE yf.user.id IN (761, 762)").execute();
+        em.createStatement("DELETE FROM TreasuryEntry t WHERE t.partyUserId IN (761, 762)").execute();
     }
 
     private static Map<String, Object> fee(long memberId, int year) {
@@ -205,6 +205,37 @@ class TreasuryEditTest {
                         "date", LocalDate.now().toString(), "category", "DONATION",
                         "description", "Spende", "partyName", "Oma"))
                 .put("/treasury/999999").then().statusCode(404);
+    }
+
+    /** The account behind a booking may be gone (hard delete) or renamed (soft delete). */
+    @Test
+    @TestSecurity(user = "editBoard", roles = "Vorstand")
+    void bookingsOfDeletedMembersKeepTheirNameWhenEdited() {
+        createLeaver();
+        Number id = post(fee(764, 2012));
+        try {
+            Map<String, Object> changed = fee(764, 2012);
+            changed.put("amount", 35);
+            given().queryParam("deleteEvents", false).delete("/user/764").then().statusCode(200);
+            given().contentType(ContentType.JSON).body(changed).put("/treasury/" + id).then().statusCode(200)
+                    .body("partyName", is("editLeaver")).body("amount", is(35.0f));
+
+            given().queryParam("hardDelete", true).delete("/user/764").then().statusCode(200);
+            changed.put("amount", 40);
+            given().contentType(ContentType.JSON).body(changed).put("/treasury/" + id).then().statusCode(200)
+                    .body("partyName", is("editLeaver")).body("partyUserId", is(764)).body("amount", is(40.0f));
+
+            // Another booking cannot be moved to an account that does not exist.
+            Number other = post(fee(761, 2012));
+            given().contentType(ContentType.JSON).body(changed).put("/treasury/" + other).then().statusCode(400);
+        } finally {
+            given().delete("/treasury/" + id);
+        }
+    }
+
+    @Transactional
+    void createLeaver() {
+        addUser(764, "editLeaver", "Mitglied");
     }
 
     @Test

@@ -28,7 +28,7 @@ import model.User;
 import model.Event;
 import model.Gallery;
 import model.YearlyFee;
-import orm.Forum.ForumCategoryOrm;
+import model.Users.UserUpdate;
 import orm.Secrets.SecretOrm;
 import tools.Email;
 import tools.GeoIPService;
@@ -62,9 +62,6 @@ public class UserOrm {
     Email email;
 
     @Inject
-    ForumCategoryOrm forumCategoryOrm;
-
-    @Inject
     RequestIpCapture ipCapture;
 
     @Inject
@@ -74,6 +71,18 @@ public class UserOrm {
     NotificationService notificationService;
 
     @Inject
+    EventOrm eventOrm;
+
+    @Inject
+    TreasuryOrm treasuryOrm;
+
+    @Inject
+    orm.Forum.ForumPostOrm forumPostOrm;
+
+    @Inject
+    jakarta.transaction.TransactionSynchronizationRegistry txRegistry;
+
+    @Inject
     AccountSnapshotCache accountSnapshots;
 
     @Inject
@@ -81,6 +90,10 @@ public class UserOrm {
 
     @Inject
     AuthSessionOrm authSessions;
+
+    /** Topic that takes the announcements of new events; events cannot be created without it. */
+    @ConfigProperty(name = "app.events.forum-topic-id", defaultValue = "1")
+    Long eventTopicId;
 
     @ConfigProperty(name = "user.photos.upload-dir", defaultValue = "${user.home}/wildrovers-uploads/user-photos")
     String photoUploadDir;
@@ -99,6 +112,8 @@ public class UserOrm {
 
     public static final String USERNAME_INVALID = "Der Benutzername muss 3–50 Zeichen lang sein und darf kein @ enthalten.";
     public static final String NAME_TOO_LONG = "Vor- und Nachname dürfen höchstens 100 Zeichen lang sein.";
+    public static final String LAST_ADMIN = "Das ist der letzte aktive Admin. Ernenne zuerst einen anderen Admin.";
+    public static final String PHRASE_TOO_LONG = "Das Motto darf höchstens 255 Zeichen lang sein.";
     static final int USERNAME_MIN = 3;
     static final int USERNAME_MAX = 50;
     static final int PERSON_NAME_MAX = 100;
@@ -367,7 +382,7 @@ public class UserOrm {
         if (users == null || users.isEmpty()) {
             return;
         }
-        int currentYear = java.time.Year.now().getValue();
+        int currentYear = Time.today().getYear();
         List<Long> userIds = users.stream().map(User::getId).toList();
         try {
             List<YearlyFee> allFees = em.createQuery(
@@ -817,8 +832,8 @@ public class UserOrm {
     @Transactional(Transactional.TxType.NOT_SUPPORTED)
     @CacheInvalidateAll(cacheName = "team-members")
     @WithSpan
-    public Response updateUser(User u) {
-        String incoming = u.getPassword();
+    public Response updateUser(UserUpdate u) {
+        String incoming = u.password;
         boolean newPassword = incoming != null && !incoming.isBlank() && !incoming.startsWith("$2");
         if (newPassword) {
             String invalid = passwordRules.violation(incoming);
@@ -830,25 +845,41 @@ public class UserOrm {
         return updateUserTransactional(u, passwordHash);
     }
 
+    /**
+     * Whether nobody else could manage the site without this account. Locks the Admin rows, so that
+     * two Admins cannot remove each other at the same time.
+     */
+    private boolean isLastAdmin(User user) {
+        if (!model.Users.Roles.ADMIN.equals(user.getRole()) || !helper.AccountStatus.isUsable(user)) return false;
+        return em.createQuery("SELECT u FROM User u WHERE u.role = :role ORDER BY u.id", User.class)
+                .setParameter("role", model.Users.Roles.ADMIN)
+                .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+                .getResultList().stream()
+                .noneMatch(other -> !other.getId().equals(user.getId()) && helper.AccountStatus.isUsable(other));
+    }
+
+    /** Changes the given fields; null fields keep their value (see {@link UserUpdate}). */
     @Transactional
-    Response updateUserTransactional(User u, String passwordHash) {
-        User dbUser = em.find(User.class, u.getId());
+    Response updateUserTransactional(UserUpdate u, String passwordHash) {
+        // Row lock like in fee approval, so the fee of one member is never marked twice.
+        User dbUser = em.find(User.class, u.id, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if (dbUser == null) {
             return Response.status(Response.Status.NOT_FOUND).entity("Keinen Nutzer mit diesen Daten gefunden").build();
         }
-        if (u.getUserName() == null || u.getUserName().isBlank() || u.getEmail() == null || u.getEmail().isBlank()) {
+        String newUserName = u.userName != null ? u.userName.trim() : dbUser.getUserName();
+        String newEmail = u.email != null ? u.email : dbUser.getEmail();
+        if (newUserName.isBlank() || newEmail.isBlank()) {
             return Response.status(Response.Status.BAD_REQUEST).entity("Benutzername und E-Mail müssen gesetzt sein").build();
         }
         // The rules apply when a name is set or changed; an old name that predates them stays editable around.
-        String newUserName = u.getUserName().trim();
         if (!newUserName.equals(dbUser.getUserName())) {
             newUserName = normalizeUserName(newUserName);
             if (newUserName == null) {
                 return Response.status(Response.Status.BAD_REQUEST).entity(USERNAME_INVALID).build();
             }
         }
-        String newFirstName = u.getFirstName() != null && !u.getFirstName().isBlank() ? cleanPersonName(u.getFirstName()) : null;
-        String newLastName = u.getLastName() != null && !u.getLastName().isBlank() ? cleanPersonName(u.getLastName()) : null;
+        String newFirstName = u.firstName != null && !u.firstName.isBlank() ? cleanPersonName(u.firstName) : null;
+        String newLastName = u.lastName != null && !u.lastName.isBlank() ? cleanPersonName(u.lastName) : null;
         if ((newFirstName != null && newFirstName.length() > PERSON_NAME_MAX)
                 || (newLastName != null && newLastName.length() > PERSON_NAME_MAX)) {
             return Response.status(Response.Status.BAD_REQUEST).entity(NAME_TOO_LONG).build();
@@ -857,8 +888,8 @@ public class UserOrm {
         List<User> conflicts = em.createQuery(
                 "SELECT u FROM User u WHERE (u.userName = :userName OR u.email = :email) AND u.id <> :id", User.class)
                 .setParameter("userName", newUserName)
-                .setParameter("email", u.getEmail())
-                .setParameter("id", u.getId())
+                .setParameter("email", newEmail)
+                .setParameter("id", u.id)
                 .getResultList();
         for (User other : conflicts) {
             String message = newUserName.equals(other.getUserName())
@@ -867,71 +898,76 @@ public class UserOrm {
         }
 
         // Authentik owns the role of linked accounts and would overwrite a change made here at the next login.
-        if (dbUser.isOidcLinked() && u.getRole() != null && !u.getRole().isBlank()
-                && !u.getRole().equals(dbUser.getRole())) {
+        if (dbUser.isOidcLinked() && u.role != null && !u.role.isBlank()
+                && !u.role.equals(dbUser.getRole())) {
             return Response.status(Response.Status.CONFLICT)
                     .entity("Die Rolle dieses Benutzers wird über Authentik-Gruppen verwaltet und kann hier nicht geändert werden.")
                     .build();
         }
-        if (u.getRole() != null && !u.getRole().isBlank() && !model.Users.Roles.getRoles().contains(u.getRole())) {
+        if (u.role != null && !u.role.isBlank() && !model.Users.Roles.getRoles().contains(u.role)) {
             return Response.status(Response.Status.BAD_REQUEST).entity("Unbekannte Rolle").build();
         }
-
-        if (!newUserName.equals(dbUser.getUserName())) {
-            forumCategoryOrm.invalidateCategoryCaches();
-            // Topics, Posts, and Answers reference the User entity via JPA FK relations,
-            // so they automatically reflect the updated username — no manual update needed.
+        Boolean active = u.isActive != null ? u.isActive : u.active;
+        boolean losesAdmin = (u.role != null && !u.role.isBlank() && !model.Users.Roles.ADMIN.equals(u.role))
+                || Boolean.FALSE.equals(active) || Boolean.TRUE.equals(u.isBlocked);
+        if (losesAdmin && isLastAdmin(dbUser)) {
+            return Response.status(Response.Status.CONFLICT).entity(LAST_ADMIN).build();
+        }
+        int currentYear = Time.today().getYear();
+        boolean currentlyPaid = dbUser.getYearlyFees().stream().anyMatch(yf -> yf.getFeeYear() == currentYear);
+        // The money is booked, so without the mark the same fee would be asked for and booked again.
+        if (Boolean.FALSE.equals(u.hasPaidCurrentYear) && currentlyPaid
+                && treasuryOrm.feeBooked(dbUser.getId(), currentYear)) {
+            return Response.status(Response.Status.CONFLICT)
+                    .entity("Der Beitrag " + currentYear + " ist in der Teamkasse gebucht. Lösche oder ändere dort die Buchung.")
+                    .build();
         }
 
         // Update fields safely on dbUser
         dbUser.setUserName(newUserName);
-        dbUser.setEmail(u.getEmail());
+        dbUser.setEmail(newEmail);
         if (newFirstName != null && !newFirstName.isEmpty()) {
             dbUser.setFirstName(newFirstName);
         }
         if (newLastName != null && !newLastName.isEmpty()) {
             dbUser.setLastName(newLastName);
         }
-        if (u.getRole() != null && !u.getRole().isBlank()) {
-            dbUser.setRole(u.getRole());
+        if (u.role != null && !u.role.isBlank()) {
+            dbUser.setRole(u.role);
         }
-        dbUser.setActive(u.isActive());
-        if (u.getIsBlocked() != null) {
-            dbUser.setIsBlocked(u.getIsBlocked());
+        if (active != null) {
+            dbUser.setActive(active);
         }
-        // Handle yearlyFeePaid toggle: add/remove YearlyFee for current year
-        if (u.getHasPaidCurrentYear() != null) {
-            int currentYear = java.time.Year.now().getValue();
-            boolean currentlyPaid = dbUser.getYearlyFees().stream()
-                    .anyMatch(yf -> yf.getFeeYear() == currentYear);
-            if (u.getHasPaidCurrentYear() && !currentlyPaid) {
+        if (u.isBlocked != null) {
+            dbUser.setIsBlocked(u.isBlocked);
+        }
+        if (u.hasPaidCurrentYear != null && u.hasPaidCurrentYear != currentlyPaid) {
+            if (u.hasPaidCurrentYear) {
                 YearlyFee yf = new YearlyFee(currentYear, dbUser);
                 yf.setMarkedAt(System.currentTimeMillis());
                 em.persist(yf);
                 dbUser.getYearlyFees().add(yf);
-            } else if (!u.getHasPaidCurrentYear() && currentlyPaid) {
+            } else {
                 dbUser.getYearlyFees().removeIf(yf -> yf.getFeeYear() == currentYear);
-                em.createQuery("DELETE FROM YearlyFee yf WHERE yf.user.id = :uid AND yf.feeYear = :year")
+                em.createStatement("DELETE FROM YearlyFee yf WHERE yf.user.id = :uid AND yf.feeYear = :year")
                         .setParameter("uid", dbUser.getId())
                         .setParameter("year", currentYear)
-                        .executeUpdate();
+                        .execute();
             }
-            if (u.getHasPaidCurrentYear() != currentlyPaid) {
-                // The fee list of the year changed: its Mitgliedsbeiträge post is unread again.
-                em.createQuery("UPDATE ForumPost p SET p.contentChangedAt = :now WHERE p.id IN "
-                        + "(SELECT r.forumPostId FROM FeeRound r WHERE r.feeYear = :year)")
-                        .setParameter("now", System.currentTimeMillis())
-                        .setParameter("year", currentYear)
-                        .executeUpdate();
-            }
+            // The fee list of the year changed: its Mitgliedsbeiträge post is unread again.
+            em.createStatement("UPDATE ForumPost p SET p.contentChangedAt = :now WHERE p.id IN "
+                    + "(SELECT r.forumPostId FROM FeeRound r WHERE r.feeYear = :year)")
+                    .setParameter("now", System.currentTimeMillis())
+                    .setParameter("year", currentYear)
+                    .execute();
         }
-        if (u.getCanCreateCategory() != null) {
-            dbUser.setCanCreateCategory(u.getCanCreateCategory());
+        if (u.canCreateCategory != null) {
+            dbUser.setCanCreateCategory(u.canCreateCategory);
         }
-        if (u.getPassword() != null && !u.getPassword().isBlank()) {
+        if (u.password != null && !u.password.isBlank()) {
             // Only re-hash if the value is a plain-text password, not already a BCrypt hash.
             // BCrypt hashes always start with '$2' — re-hashing them would corrupt the stored password.
-            String incoming = u.getPassword();
+            String incoming = u.password;
             if (!incoming.startsWith("$2")) {
                 if (dbUser.getSecret() != null) {
                     dbUser.getSecret().setPassword(passwordHash);
@@ -1098,11 +1134,11 @@ public class UserOrm {
     @Transactional
     @jakarta.enterprise.context.control.ActivateRequestContext
     public void touchLastSeen(Long userId, long now) {
-        em.createQuery("UPDATE User u SET u.lastSeen = :now WHERE u.id = :id "
+        em.createStatement("UPDATE User u SET u.lastSeen = :now WHERE u.id = :id "
                 + "AND (u.lastSeen IS NULL OR u.lastSeen < :now)")
                 .setParameter("now", now)
                 .setParameter("id", userId)
-                .executeUpdate();
+                .execute();
     }
 
     /** Stores login time, IP and (when a local GeoIP database is configured) country. */
@@ -1253,9 +1289,10 @@ public class UserOrm {
     public ProfileUpdate updateUserProfile(Long userId, String phrase, java.time.LocalDate birthday, String firstName,
             String lastName, String email, String userName, java.time.LocalDate joinedOn,
             String ribbon, String ribbonColor) {
+        if (phrase != null && phrase.length() > 255) throw new IllegalArgumentException(PHRASE_TOO_LONG);
         String cleanRibbon = cleanRibbon(ribbon);
         String cleanRibbonColor = cleanRibbonColor(ribbonColor);
-        if (joinedOn != null && (joinedOn.isAfter(java.time.LocalDate.now(java.time.ZoneId.of("Europe/Berlin")))
+        if (joinedOn != null && (joinedOn.isAfter(Time.today())
                 || joinedOn.getYear() < 1900)) {
             throw new IllegalArgumentException("Bitte gib für „Mitglied seit“ ein Datum in der Vergangenheit an.");
         }
@@ -1301,13 +1338,6 @@ public class UserOrm {
             if (existing != null && !existing.getId().equals(userId)) {
                 throw new IllegalArgumentException(
                         "Dieser Benutzername wird bereits verwendet.");
-            }
-            if (!userName.equals(user.getUserName())) {
-                try {
-                    forumCategoryOrm.invalidateCategoryCaches();
-                } catch (Exception _) {
-                    throw new IllegalArgumentException("Fehler beim Invalidate der Kategorien-Caches.");
-                }
             }
             user.setUserName(userName);
         }
@@ -1425,33 +1455,18 @@ public class UserOrm {
         }
     }
 
+    /**
+     * Deletes the chosen data of an account. Content others take part in stays without its author:
+     * see {@link #deleteForumContent}. Events go the same way as when deleted one by one
+     * (calendar entry, announcement, poll link, cancellation for coming events).
+     *
+     * @param actorId who deletes, so that they are not notified about it; may be null
+     */
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "team-members"),
-        @CacheInvalidateAll(cacheName = "events"),
-        @CacheInvalidateAll(cacheName = "upcoming-events"),
-        @CacheInvalidateAll(cacheName = "events-by-id"),
-        @CacheInvalidateAll(cacheName = "events-by-post-id"),
-        @CacheInvalidateAll(cacheName = "galleries"),
-        @CacheInvalidateAll(cacheName = "galleries-by-id")
-    })
+    @CacheInvalidateAll(cacheName = "team-members")
+    @CacheInvalidateAll(cacheName = "event-years")
     @WithSpan
-    public Response deleteUser(Long userId) {
-        return deleteUserWithOptions(userId, true, true, false, true, false);
-    }
-
-    @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "team-members"),
-        @CacheInvalidateAll(cacheName = "events"),
-        @CacheInvalidateAll(cacheName = "upcoming-events"),
-        @CacheInvalidateAll(cacheName = "events-by-id"),
-        @CacheInvalidateAll(cacheName = "events-by-post-id"),
-        @CacheInvalidateAll(cacheName = "galleries"),
-        @CacheInvalidateAll(cacheName = "galleries-by-id")
-    })
-    @WithSpan
-    public Response deleteUserWithOptions(Long userId, boolean deleteAccount, boolean deleteEvents, boolean deletePosts, boolean deleteGallery, boolean hardDelete) {
+    public Response deleteUserWithOptions(Long userId, boolean deleteAccount, boolean deleteEvents, boolean deletePosts, boolean deleteGallery, boolean hardDelete, Long actorId) {
         accountSnapshots.invalidate(userId);
         Telemetry.attrs("user.id", userId, "user.delete.account", deleteAccount, "user.delete.events", deleteEvents,
                 "user.delete.posts", deletePosts, "user.delete.gallery", deleteGallery, "user.delete.hard", hardDelete);
@@ -1459,210 +1474,89 @@ public class UserOrm {
         if (user == null) {
             return Response.status(404).entity("Benutzer nicht gefunden").build();
         }
+        if (deleteAccount && isLastAdmin(user)) {
+            return Response.status(Response.Status.CONFLICT).entity(LAST_ADMIN).build();
+        }
         try {
             if (deleteEvents) {
-                em.createQuery("DELETE FROM EventAttendance ea WHERE ea.event.id IN (SELECT e.id FROM Event e WHERE e.creator.id = :uid)")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("DELETE FROM EventAttendance ea WHERE ea.user.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("DELETE FROM Event e WHERE e.creator.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                em.createStatement("DELETE FROM EventAttendance ea WHERE ea.user.id = :uid")
+                        .setParameter("uid", userId).execute();
+                deleteEventsOf(userId, actorId);
             }
 
             if (deleteGallery) {
-                em.createQuery("DELETE FROM Gallery g WHERE g.creator.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                em.createStatement("DELETE FROM Gallery g WHERE g.creator.id = :uid")
+                        .setParameter("uid", userId).execute();
             }
 
             if (deletePosts) {
-                // ── Smart cascade: delete user's forum content bottom-up ──
-                // 1. Delete answers by this user
-                em.createNativeQuery("DELETE FROM FORUM_ANSWERS WHERE user_id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-
-                // 2. Identify user's posts that still have answers from other users
-                @SuppressWarnings("unchecked")
-                List<Object> postsWithOtherAnswers = em.createNativeQuery(
-                        "SELECT DISTINCT fp.id FROM FORUM_POSTS fp "
-                        + "INNER JOIN FORUM_ANSWERS fa ON fa.post_id = fp.id "
-                        + "WHERE fp.user_id = :uid")
-                        .setParameter("uid", userId).getResultList();
-
-                @SuppressWarnings("unchecked")
-                List<Object> allUserPostIds = em.createNativeQuery(
-                        "SELECT id FROM FORUM_POSTS WHERE user_id = :uid")
-                        .setParameter("uid", userId).getResultList();
-
-                java.util.Set<Long> postsToKeep = new java.util.HashSet<>();
-                for (Object id : postsWithOtherAnswers) postsToKeep.add(((Number) id).longValue());
-
-                java.util.List<Long> postsToDelete = new java.util.ArrayList<>();
-                for (Object id : allUserPostIds) {
-                    Long pid = ((Number) id).longValue();
-                    if (!postsToKeep.contains(pid)) postsToDelete.add(pid);
-                }
-
-                // Delete posts that have no remaining answers
-                if (!postsToDelete.isEmpty()) {
-                    em.createNativeQuery("DELETE FROM FORUM_ANSWERS WHERE post_id IN (:pids)")
-                            .setParameter("pids", postsToDelete).executeUpdate();
-                    em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id IN (SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id IN (:pids)))")
-                            .setParameter("pids", postsToDelete).executeUpdate();
-                    em.createNativeQuery("DELETE FROM FORUM_POLL_VOTES WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id IN (:pids))")
-                            .setParameter("pids", postsToDelete).executeUpdate();
-                    em.createNativeQuery("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id IN (:pids))")
-                            .setParameter("pids", postsToDelete).executeUpdate();
-                    em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE post_id IN (:pids)")
-                            .setParameter("pids", postsToDelete).executeUpdate();
-                    orm.Forum.ForumOrderOrm.deleteForPosts(em, postsToDelete);
-                    em.createNativeQuery("DELETE FROM FORUM_POST_VOTES WHERE post_id IN (:pids)")
-                            .setParameter("pids", postsToDelete).executeUpdate();
-                    em.createNativeQuery("DELETE FROM FORUM_POST_VIEWS WHERE post_id IN (:pids)")
-                            .setParameter("pids", postsToDelete).executeUpdate();
-                    em.createNativeQuery("DELETE FROM FORUM_POSTS WHERE id IN (:pids)")
-                            .setParameter("pids", postsToDelete).executeUpdate();
-                }
-
-                // Nullify creator on posts kept because they still have answers
-                if (!postsToKeep.isEmpty()) {
-                    java.util.List<Long> keepList = new java.util.ArrayList<>(postsToKeep);
-                    em.createNativeQuery("UPDATE FORUM_POSTS SET user_id = NULL WHERE id IN (:pids) AND user_id = :uid")
-                            .setParameter("pids", keepList).setParameter("uid", userId).executeUpdate();
-                    em.createNativeQuery("UPDATE FORUM_POSTS SET editor_id = NULL WHERE id IN (:pids) AND editor_id = :uid")
-                            .setParameter("pids", keepList).setParameter("uid", userId).executeUpdate();
-                }
-
-                // Clean up user's own poll/vote/view records
-                em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE user_id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createNativeQuery("DELETE FROM FORUM_POST_VOTES WHERE user_id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createNativeQuery("DELETE FROM FORUM_ANSWER_VOTES WHERE user_id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createNativeQuery("DELETE FROM FORUM_POST_VIEWS WHERE user_id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("DELETE FROM ForumTopicView v WHERE v.userId = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-
-                // 3. Smart cascade for topics: delete empty ones, nullify others
-                @SuppressWarnings("unchecked")
-                List<Object> userTopicIds = em.createNativeQuery(
-                        "SELECT id FROM FORUM_TOPIC WHERE user_id = :uid")
-                        .setParameter("uid", userId).getResultList();
-
-                if (!userTopicIds.isEmpty()) {
-                    java.util.List<Long> topicIdList = new java.util.ArrayList<>();
-                    for (Object id : userTopicIds) topicIdList.add(((Number) id).longValue());
-
-                    @SuppressWarnings("unchecked")
-                    List<Object> topicsWithPosts = em.createNativeQuery(
-                            "SELECT DISTINCT ft.id FROM FORUM_TOPIC ft "
-                            + "INNER JOIN FORUM_POSTS fp ON fp.topic_id = ft.id "
-                            + "WHERE ft.id IN (:tids)")
-                            .setParameter("tids", topicIdList).getResultList();
-
-                    java.util.Set<Long> topicsToKeepSet = new java.util.HashSet<>();
-                    for (Object id : topicsWithPosts) topicsToKeepSet.add(((Number) id).longValue());
-
-                    java.util.List<Long> topicsToDelete = new java.util.ArrayList<>();
-                    java.util.List<Long> topicsToNullify = new java.util.ArrayList<>();
-                    for (Long tid : topicIdList) {
-                        if (topicsToKeepSet.contains(tid)) topicsToNullify.add(tid);
-                        else topicsToDelete.add(tid);
-                    }
-
-                    if (!topicsToDelete.isEmpty()) {
-                        em.createNativeQuery("DELETE FROM FORUM_TOPIC WHERE id IN (:tids)")
-                                .setParameter("tids", topicsToDelete).executeUpdate();
-                    }
-                    if (!topicsToNullify.isEmpty()) {
-                        em.createNativeQuery("UPDATE FORUM_TOPIC SET user_id = NULL WHERE id IN (:tids)")
-                                .setParameter("tids", topicsToNullify).executeUpdate();
-                    }
-                }
-
-                // 4. Categories: never delete, only nullify creator
-                em.createQuery("UPDATE ForumCategory c SET c.creator = null WHERE c.creator.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                deleteForumContent(userId);
             }
 
             if (deleteAccount) {
                 // Delete EventAttendance records to prevent FK violations
-                em.createQuery("DELETE FROM EventAttendance ea WHERE ea.user.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                em.createStatement("DELETE FROM EventAttendance ea WHERE ea.user.id = :uid")
+                        .setParameter("uid", userId).execute();
 
                 if (!deleteEvents) {
-                    em.createQuery("UPDATE Event e SET e.creator = null WHERE e.creator.id = :uid")
-                            .setParameter("uid", userId).executeUpdate();
+                    em.createStatement("UPDATE Event e SET e.creator = null WHERE e.creator.id = :uid")
+                            .setParameter("uid", userId).execute();
                 }
                 if (!deleteGallery) {
-                    em.createQuery("UPDATE Gallery g SET g.creator = null WHERE g.creator.id = :uid")
-                            .setParameter("uid", userId).executeUpdate();
+                    em.createStatement("UPDATE Gallery g SET g.creator = null WHERE g.creator.id = :uid")
+                            .setParameter("uid", userId).execute();
                 }
 
                 // Nullify mentor relationship
-                em.createQuery("UPDATE User u SET u.mentor = null WHERE u.mentor.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                em.createStatement("UPDATE User u SET u.mentor = null WHERE u.mentor.id = :uid")
+                        .setParameter("uid", userId).execute();
 
                 // Delete Secret and every browser session
-                em.createQuery("DELETE FROM Secret s WHERE s.user.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("DELETE FROM AuthSession s WHERE s.userId = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                em.createStatement("DELETE FROM Secret s WHERE s.user.id = :uid")
+                        .setParameter("uid", userId).execute();
+                em.createStatement("DELETE FROM AuthSession s WHERE s.userId = :uid")
+                        .setParameter("uid", userId).execute();
                 // Entries in collective orders
-                em.createQuery("DELETE FROM OrderEntry e WHERE e.user.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                em.createStatement("DELETE FROM OrderEntry e WHERE e.user.id = :uid")
+                        .setParameter("uid", userId).execute();
                 // Unapproved yearly-fee reports (approved ones live on as Teamkasse bookings)
-                em.createQuery("DELETE FROM FeeClaim c WHERE c.user.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                em.createStatement("DELETE FROM FeeClaim c WHERE c.user.id = :uid")
+                        .setParameter("uid", userId).execute();
+                // Notification settings, pending news and the webhook with its secret
+                em.createStatement("DELETE FROM NotificationReceipt r WHERE r.user.id = :uid")
+                        .setParameter("uid", userId).execute();
+                em.createStatement("DELETE FROM NotificationPreference p WHERE p.user.id = :uid")
+                        .setParameter("uid", userId).execute();
+                em.createStatement("DELETE FROM UserWebhook w WHERE w.user.id = :uid")
+                        .setParameter("uid", userId).execute();
                 // Contact data
-                em.createQuery("DELETE FROM Phone p WHERE p.user.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("DELETE FROM Address a WHERE a.userAddress.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                em.createStatement("DELETE FROM Phone p WHERE p.user.id = :uid")
+                        .setParameter("uid", userId).execute();
+                em.createStatement("DELETE FROM Address a WHERE a.userAddress.id = :uid")
+                        .setParameter("uid", userId).execute();
 
-                // Decrement votes in PollOptions
-                try {
-                    @SuppressWarnings("unchecked")
-                    List<Object> optionIds = em.createNativeQuery("SELECT option_id FROM FORUM_POLL_OPTION_VOTES WHERE user_id = :uid")
-                            .setParameter("uid", userId).getResultList();
-                    for (Object optionIdObj : optionIds) {
-                        Long optionId = ((Number) optionIdObj).longValue();
-                        em.createQuery("UPDATE PollOptions o SET o.votes = o.votes - 1 WHERE o.id = :oid AND o.votes > 0")
-                                .setParameter("oid", optionId).executeUpdate();
-                    }
-                } catch (Exception e) {
-                    Telemetry.warn("Failed to decrement user poll votes", e);
-                }
-
-                em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE user_id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createNativeQuery("DELETE FROM FORUM_POLL_VOTES WHERE user_id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("DELETE FROM ForumPostVote v WHERE v.user.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("DELETE FROM ForumAnswerVote v WHERE v.user.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("DELETE FROM ForumPostView v WHERE v.user.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("DELETE FROM ForumTopicView v WHERE v.userId = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                deletePollVotes(userId);
+                deleteLikes(userId);
+                em.createStatement("DELETE FROM ForumPostView v WHERE v.user.id = :uid")
+                        .setParameter("uid", userId).execute();
+                em.createStatement("DELETE FROM ForumTopicView v WHERE v.userId = :uid")
+                        .setParameter("uid", userId).execute();
 
                 // Nullify creator/editor on remaining forum entities
                 if (!deletePosts) {
-                    em.createQuery("UPDATE ForumCategory c SET c.creator = null WHERE c.creator.id = :uid")
-                            .setParameter("uid", userId).executeUpdate();
-                    em.createQuery("UPDATE ForumTopic t SET t.creator = null WHERE t.creator.id = :uid")
-                            .setParameter("uid", userId).executeUpdate();
-                    em.createQuery("UPDATE ForumPost p SET p.creator = null WHERE p.creator.id = :uid")
-                            .setParameter("uid", userId).executeUpdate();
-                    em.createQuery("UPDATE ForumAnswer a SET a.creator = null WHERE a.creator.id = :uid")
-                            .setParameter("uid", userId).executeUpdate();
+                    em.createStatement("UPDATE ForumCategory c SET c.creator = null WHERE c.creator.id = :uid")
+                            .setParameter("uid", userId).execute();
+                    em.createStatement("UPDATE ForumTopic t SET t.creator = null WHERE t.creator.id = :uid")
+                            .setParameter("uid", userId).execute();
+                    em.createStatement("UPDATE ForumPost p SET p.creator = null WHERE p.creator.id = :uid")
+                            .setParameter("uid", userId).execute();
+                    em.createStatement("UPDATE ForumAnswer a SET a.creator = null WHERE a.creator.id = :uid")
+                            .setParameter("uid", userId).execute();
                 }
-                em.createQuery("UPDATE ForumPost p SET p.editor = null WHERE p.editor.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
-                em.createQuery("UPDATE ForumAnswer a SET a.editor = null WHERE a.editor.id = :uid")
-                        .setParameter("uid", userId).executeUpdate();
+                em.createStatement("UPDATE ForumPost p SET p.editor = null WHERE p.editor.id = :uid")
+                        .setParameter("uid", userId).execute();
+                em.createStatement("UPDATE ForumAnswer a SET a.editor = null WHERE a.editor.id = :uid")
+                        .setParameter("uid", userId).execute();
 
                 em.flush();
                 em.clear();
@@ -1691,20 +1585,166 @@ public class UserOrm {
                         user.setRibbon(null);
                         user.setRibbonColor(null);
                         user.setJoinedOn(null);
+                        user.setRegDate(null);
+                        user.setMemberSince(null);
+                        user.setLastLogin(null);
+                        user.setLastSeen(null);
+                        user.setVisitedOps(null);
+                        // Required, but not a hash, so no password matches it. Logins use Secret, deleted above.
+                        user.setPassword("geloescht-" + userId);
                         user.revokeTokens();
                         em.merge(user);
                     }
                 }
-                deleteProfileImages(userId);
-            } else {
-                em.merge(user);
+                // Only once the account is really gone: a rolled back deletion keeps its pictures.
+                afterCommit(() -> deleteProfileImages(userId));
             }
+            em.flush();
 
             return Response.ok("Benutzer erfolgreich gelöscht").build();
         } catch (Exception e) {
             Telemetry.error("Deleting user failed", e, "user.id", userId);
+            // All or nothing: without this, the steps before the error would be committed.
+            io.quarkus.narayana.jta.QuarkusTransaction.setRollbackOnly();
             return Response.status(500).entity("Fehler beim Löschen des Benutzers.").build();
         }
+    }
+
+    /**
+     * Deletes the member's events like {@link EventOrm#deleteEvent} does for a single one. Coming
+     * events are reported as cancelled. The calendar entries are removed by the next retry run of
+     * {@link tools.EventCalendarSync}. Clears the persistence context.
+     */
+    private void deleteEventsOf(Long userId, Long actorId) {
+        List<Event> events = em.createQuery("SELECT e FROM Event e WHERE e.creator.id = :uid ORDER BY e.id", Event.class)
+                .setParameter("uid", userId).getResultList();
+        for (Event event : events) {
+            if (!eventOrm.hasPassed(event)) {
+                notificationService.recordEvent(event, "DELETED", actorId, frontendUrl);
+            }
+        }
+        for (Long eventId : events.stream().map(Event::getId).toList()) {
+            eventOrm.deleteEvent(eventId);
+        }
+        em.flush();
+        em.clear();
+    }
+
+    /**
+     * Deletes the member's answers, posts and topics, except what the club still needs. A post stays,
+     * without its author, when it holds answers, poll votes, order items or order entries of others,
+     * a fee list, or belongs to an event. Topics stay when they hold posts or are special topics
+     * (Teamkasse, Mitgliedsbeiträge, event announcements). Categories always stay. Clears the persistence context.
+     */
+    private void deleteForumContent(Long userId) {
+        List<Long> answeredPosts = em.createQuery(
+                "SELECT DISTINCT a.post.id FROM ForumAnswer a WHERE a.creator.id = :uid AND a.post IS NOT NULL", Long.class)
+                .setParameter("uid", userId).getResultList();
+        em.createStatement("DELETE FROM ForumAnswer a WHERE a.creator.id = :uid")
+                .setParameter("uid", userId).execute();
+        if (!answeredPosts.isEmpty()) {
+            em.createNativeStatement("UPDATE FORUM_POSTS SET answerCount = "
+                    + "(SELECT COUNT(*) FROM FORUM_ANSWERS a WHERE a.post_id = FORUM_POSTS.id) WHERE id IN (:pids)")
+                    .setParameter("pids", answeredPosts).execute();
+            orm.Forum.ForumAnswerOrm.resetLastActivity(em, answeredPosts);
+        }
+
+        List<Long> postIds = em.createQuery("SELECT p.id FROM ForumPost p WHERE p.creator.id = :uid", Long.class)
+                .setParameter("uid", userId).getResultList();
+        if (!postIds.isEmpty()) {
+            java.util.Set<Long> shared = new java.util.HashSet<>();
+            for (String sql : new String[] {
+                    "SELECT a.post_id FROM FORUM_ANSWERS a WHERE a.post_id IN (:pids)",
+                    "SELECT p.post_id FROM FORUM_POLLS p JOIN FORUM_POLL_VOTES v ON v.poll_id = p.id "
+                            + "WHERE p.post_id IN (:pids) AND v.user_id <> :uid",
+                    "SELECT p.post_id FROM FORUM_POLLS p JOIN FORUM_POLL_OPTIONS o ON o.poll_id = p.id "
+                            + "JOIN FORUM_POLL_OPTION_VOTES v ON v.option_id = o.id "
+                            + "WHERE p.post_id IN (:pids) AND v.user_id <> :uid" }) {
+                var query = em.createNativeQuery(sql, Long.class).setParameter("pids", postIds);
+                if (sql.contains(":uid")) query.setParameter("uid", userId);
+                shared.addAll(query.getResultList());
+            }
+            shared.addAll(em.createQuery("SELECT e.collectiveOrder.post.id FROM OrderEntry e "
+                    + "WHERE e.collectiveOrder.post.id IN :pids AND e.user.id <> :uid", Long.class)
+                    .setParameter("pids", postIds).setParameter("uid", userId).getResultList());
+            shared.addAll(em.createQuery("SELECT i.collectiveOrder.post.id FROM OrderItem i "
+                    + "WHERE i.collectiveOrder.post.id IN :pids AND i.addedBy <> :uid", Long.class)
+                    .setParameter("pids", postIds).setParameter("uid", userId).getResultList());
+            shared.addAll(em.createQuery("SELECT r.forumPostId FROM FeeRound r WHERE r.forumPostId IN :pids", Long.class)
+                    .setParameter("pids", postIds).getResultList());
+            shared.addAll(em.createQuery("SELECT e.forumPostId FROM Event e WHERE e.forumPostId IN :pids", Long.class)
+                    .setParameter("pids", postIds).getResultList());
+            for (Long postId : postIds) {
+                if (!shared.contains(postId)) forumPostOrm.deletePostById(postId);
+            }
+            em.createStatement("UPDATE ForumPost p SET p.creator = null WHERE p.creator.id = :uid")
+                    .setParameter("uid", userId).execute();
+        }
+
+        deletePollVotes(userId);
+        deleteLikes(userId);
+        em.createStatement("DELETE FROM ForumPostView v WHERE v.user.id = :uid")
+                .setParameter("uid", userId).execute();
+        em.createStatement("DELETE FROM ForumTopicView v WHERE v.userId = :uid")
+                .setParameter("uid", userId).execute();
+
+        List<Object[]> emptyTopics = em.createQuery("SELECT t.id, t.category.id FROM ForumTopic t LEFT JOIN t.category "
+                + "WHERE t.creator.id = :uid AND t.specialType IS NULL AND t.id <> :eventTopic "
+                + "AND NOT EXISTS (SELECT 1 FROM ForumPost p WHERE p.topic.id = t.id)", Object[].class)
+                .setParameter("uid", userId).setParameter("eventTopic", eventTopicId).getResultList();
+        for (Object[] topic : emptyTopics) {
+            em.createStatement("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topic[0]).execute();
+            em.createStatement("DELETE FROM ForumTopic t WHERE t.id = :id").setParameter("id", topic[0]).execute();
+            if (topic[1] != null) {
+                em.createStatement("UPDATE ForumCategory c SET c.topicCount = c.topicCount - 1 WHERE c.id = :id AND c.topicCount > 0")
+                        .setParameter("id", topic[1]).execute();
+            }
+        }
+        em.createStatement("UPDATE ForumTopic t SET t.creator = null WHERE t.creator.id = :uid")
+                .setParameter("uid", userId).execute();
+        em.createStatement("UPDATE ForumCategory c SET c.creator = null WHERE c.creator.id = :uid")
+                .setParameter("uid", userId).execute();
+        em.flush();
+        em.clear();
+    }
+
+    /** Takes the member's votes out of all polls, including the stored count per option. */
+    private void deletePollVotes(Long userId) {
+        for (Long optionId : em.createNativeQuery("SELECT option_id FROM FORUM_POLL_OPTION_VOTES WHERE user_id = :uid", Long.class)
+                .setParameter("uid", userId).getResultList()) {
+            em.createStatement("UPDATE PollOptions o SET o.votes = o.votes - 1 WHERE o.id = :oid AND o.votes > 0")
+                    .setParameter("oid", optionId).execute();
+        }
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE user_id = :uid")
+                .setParameter("uid", userId).execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_VOTES WHERE user_id = :uid")
+                .setParameter("uid", userId).execute();
+    }
+
+    /** Takes the member's likes and dislikes off posts and answers, including the stored counts. */
+    private void deleteLikes(Long userId) {
+        for (String[] target : new String[][] { { "ForumPost", "post" }, { "ForumAnswer", "answer" } }) {
+            for (String[] type : new String[][] { { "LIKE", "likes" }, { "DISLIKE", "dislikes" } }) {
+                em.createStatement("UPDATE " + target[0] + " c SET c." + type[1] + " = c." + type[1] + " - 1 WHERE c." + type[1]
+                        + " > 0 AND c.id IN (SELECT v." + target[1] + ".id FROM " + target[0]
+                        + "Vote v WHERE v.user.id = :uid AND v.voteType = :type)")
+                        .setParameter("uid", userId).setParameter("type", type[0]).execute();
+            }
+            em.createStatement("DELETE FROM " + target[0] + "Vote v WHERE v.user.id = :uid")
+                    .setParameter("uid", userId).execute();
+        }
+    }
+
+    private void afterCommit(Runnable task) {
+        txRegistry.registerInterposedSynchronization(new jakarta.transaction.Synchronization() {
+            @Override
+            public void beforeCompletion() { }
+
+            @Override
+            public void afterCompletion(int status) {
+                if (status == jakarta.transaction.Status.STATUS_COMMITTED) task.run();
+            }
+        });
     }
 
     /** Removes the profile photo and background; {@code /user/photo/{id}} would serve them to anyone. */

@@ -196,7 +196,8 @@ public class EventResource {
         target.setLocation(htmlSanitizer.sanitizeTitle(input.getLocation()));
         target.setEventDate(input.getEventDate());
         target.setEventEndDate(input.getEventEndDate());
-        target.setDescription(input.getDescription() != null ? htmlSanitizer.sanitize(input.getDescription()) : null);
+        // Plain text like the title: the pages show it as text, only the forum post escapes it.
+        target.setDescription(tools.HtmlSanitizer.plainText(input.getDescription()));
 
         if (target.getTitle() == null || target.getTitle().isBlank() || target.getLocation() == null
                 || target.getLocation().isBlank() || target.getEventDate() == null) {
@@ -205,10 +206,8 @@ public class EventResource {
         if (target.getEventEndDate() != null && target.getEventEndDate().isBefore(target.getEventDate())) {
             return "Das Ende darf nicht vor dem Beginn liegen.";
         }
-        // Sanitising escapes characters, so the stored text can be longer than the input.
         if (target.getDescription() != null && target.getDescription().length() > Event.DESCRIPTION_MAX_LENGTH) {
-            return "Die Beschreibung ist zu lang (max. " + Event.DESCRIPTION_MAX_LENGTH
-                    + " Zeichen inklusive Formatierung).";
+            return "Die Beschreibung ist zu lang (max. " + Event.DESCRIPTION_MAX_LENGTH + " Zeichen).";
         }
         return null;
     }
@@ -223,10 +222,10 @@ public class EventResource {
 
     static String formatEventPostContent(Event event) {
         return "<p><strong>Termin:</strong> " + formatEventDateForPost(event.getEventDate(), event.getEventEndDate()) + "</p>"
-                // The location is plain text.
+                // Location and description are plain text.
                 + "<p><strong>Ort:</strong> " + tools.HtmlSanitizer.escapeText(event.getLocation()) + "</p>"
                 + "<hr/>"
-                + "<p>" + (event.getDescription() != null ? event.getDescription() : "") + "</p>";
+                + "<p>" + tools.HtmlSanitizer.escapeText(event.getDescription()).replaceAll("\\R", "<br>") + "</p>";
     }
 
     private static String formatEventDateForPost(java.time.LocalDateTime dateTime, java.time.LocalDateTime endDateTime) {
@@ -513,6 +512,7 @@ public class EventResource {
             }
             Event copy = e.copyWithNonRespondents(nonResps);
             copy.setPackingProgress(progress.get(e.getId()));
+            copy.setMyAttendanceStatus(statusOf(e, currentUser));
             if (!showForumPost(e, visiblePosts)) {
                 copy.setForumPostId(null);
                 copy.setForumPostUrl(null);
@@ -520,6 +520,14 @@ public class EventResource {
             result.add(copy);
         }
         return result;
+    }
+
+    /** The reader's own answer. Visitors need it: names in the answer list are hidden from them. */
+    private static String statusOf(Event event, User reader) {
+        if (reader == null || event.getAttendances() == null) return null;
+        return event.getAttendances().stream()
+                .filter(a -> a.getUser() != null && reader.getId().equals(a.getUser().getId()))
+                .map(EventAttendance::getStatus).findFirst().orElse(null);
     }
 
     private Event forReader(Event event) {

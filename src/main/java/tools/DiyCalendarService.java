@@ -60,10 +60,7 @@ public class DiyCalendarService {
             end = start.plusSeconds(1);
         }
 
-        // Event descriptions are stored as sanitised HTML. Calendar descriptions are plain text.
-        String description = event.getDescription() == null ? "" : Encoding.decodeHtml(event.getDescription()
-                .replaceAll("(?i)<(?:br\\b[^>]*|/(?:p|div|li|tr|blockquote|h[1-6]))>", "\n")
-                .replaceAll("<[^>]+>", ""), false);
+        String description = event.getDescription() == null ? "" : event.getDescription();
         if (event.getForumPostUrl() != null && !event.getForumPostUrl().isBlank()) {
             description += "\n\nDiskussion im Forum: " + event.getForumPostUrl();
         }

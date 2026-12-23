@@ -1,21 +1,21 @@
 package tools;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.time.LocalDate;
+import java.time.ZoneId;
 
 public final class Time {
+
+    /** The club's time zone. The server runs in UTC, where the day changes one or two hours later. */
+    public static final ZoneId ZONE = ZoneId.of("Europe/Berlin");
+
+    /** Today for the club: use this instead of {@code LocalDate.now()}. */
+    public static LocalDate today() {
+        return LocalDate.now(ZONE);
+    }
 
     public Time(){
     }
 
     public static long currentTimeInMillis() {
         return System.currentTimeMillis();
-    }
-
-    /*
-     * Returns The date in the Format dd-MM-yyy HH:mm:ss
-     */
-    public static String getDate_DD_MM_YY_HH_MM_SS(){
-        DateTimeFormatter dtf = DateTimeFormatter.ofPattern("dd-MM-yyy HH:mm:ss");
-        return dtf.format(LocalDateTime.now());
     }
 }

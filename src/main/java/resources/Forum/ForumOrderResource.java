@@ -19,10 +19,13 @@ import model.User;
 import model.Users.Roles;
 import orm.Forum.ForumOrderOrm;
 import orm.Forum.ForumOrderOrm.AddItemsRequest;
+import orm.Forum.ForumOrderOrm.DeliveredRequest;
 import orm.Forum.ForumOrderOrm.EntryRequest;
+import orm.Forum.ForumOrderOrm.HandoutRequest;
 import orm.Forum.ForumOrderOrm.OrderRequest;
 import orm.Forum.ForumOrderOrm.OrderedRequest;
 import orm.Forum.ForumOrderOrm.PaidRequest;
+import orm.Forum.ForumOrderOrm.ReceivedRequest;
 import tools.AuditLogger;
 import tools.Telemetry;
 
@@ -155,6 +158,42 @@ public class ForumOrderResource {
         ForumOrderOrm.OrderView order = orderOrm.setOrdered(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
                 req == null ? null : "items=" + req.itemIds + " ordered=" + req.ordered + " on=" + req.orderedOn);
+        return Response.ok(order).build();
+    }
+
+    /** Marks ordered items as delivered (arrived with the organizer) with the day, or not (organizer). */
+    @PUT
+    @Path("/delivered")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response setDelivered(@QueryParam("order") Long orderId, DeliveredRequest req) {
+        User user = currentUser();
+        ForumOrderOrm.OrderView order = orderOrm.setDelivered(orderId, req, user);
+        AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
+                req == null ? null : "items=" + req.itemIds + " delivered=" + req.delivered + " on=" + req.deliveredOn);
+        return Response.ok(order).build();
+    }
+
+    /** Hands out (or takes back) all delivered entries of one member (organizer). */
+    @PUT
+    @Path("/handout")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response setHandout(@QueryParam("order") Long orderId, HandoutRequest req) {
+        User user = currentUser();
+        ForumOrderOrm.OrderView order = orderOrm.setHandedOut(orderId, req, user);
+        AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
+                req == null ? null : "member=" + req.userId + " handedOut=" + req.handedOut);
+        return Response.ok(order).build();
+    }
+
+    /** The caller confirms (or takes back) having received their delivered entries. */
+    @PUT
+    @Path("/received")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response setReceived(@QueryParam("order") Long orderId, ReceivedRequest req) {
+        User user = currentUser();
+        ForumOrderOrm.OrderView order = orderOrm.setReceived(orderId, req, user);
+        AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
+                req == null ? null : "received=" + req.received);
         return Response.ok(order).build();
     }
 

@@ -76,7 +76,12 @@ public class TeamRulesResource {
         }
         TeamRulesOrm.CleanResult cleaned = TeamRulesOrm.clean(request);
         if (cleaned.error() != null) return Response.status(400).entity(cleaned.error()).build();
-        TeamRulesOrm.VersionDetail detail = teamRulesOrm.publish(cleaned.version(), user.getUserName());
+        TeamRulesOrm.VersionDetail detail;
+        try {
+            detail = teamRulesOrm.publish(cleaned.version(), user.getUserName());
+        } catch (TeamRulesOrm.RulesChangedException e) {
+            return Response.status(409).entity(e.getMessage()).build();
+        }
         AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "TeamRulesVersion", detail.versionNumber());
         return Response.status(201).entity(detail).build();
     }
@@ -94,7 +99,12 @@ public class TeamRulesResource {
         }
         TeamRulesOrm.CleanResult cleaned = TeamRulesOrm.clean(request);
         if (cleaned.error() != null) return Response.status(400).entity(cleaned.error()).build();
-        TeamRulesOrm.VersionDetail detail = teamRulesOrm.update(number, cleaned.version(), user.getUserName());
+        TeamRulesOrm.VersionDetail detail;
+        try {
+            detail = teamRulesOrm.update(number, cleaned.version(), user.getUserName());
+        } catch (TeamRulesOrm.RulesChangedException e) {
+            return Response.status(409).entity(e.getMessage()).build();
+        }
         if (detail == null) return Response.status(404).entity("Version nicht gefunden").build();
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "TeamRulesVersion", number);
         return Response.ok(detail).build();

@@ -283,6 +283,10 @@ public class FeeOrm {
         if (treasuryOrm.feePaid(member.getId(), year)) {
             throw error(409, member.getUserName() + " hat den Beitrag " + year + " schon bezahlt.");
         }
+        if (treasuryOrm.feeBooked(member.getId(), year)) {
+            throw error(409, "In der Teamkasse gibt es schon eine Buchung über den Beitrag " + year + " von "
+                    + member.getUserName() + ". Setze „Beitrag bezahlt“ in der Benutzerverwaltung oder lösche die Buchung.");
+        }
         TreasuryEntry entry = new TreasuryEntry();
         entry.setDirection(TreasuryEntry.IN);
         entry.setAccount(account);

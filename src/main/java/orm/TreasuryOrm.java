@@ -216,10 +216,10 @@ public class TreasuryOrm {
         if (!others.isEmpty()) {
             others.getFirst().setFeeMarked(true);
         } else {
-            em.createQuery("DELETE FROM YearlyFee yf WHERE yf.user.id = :uid AND yf.feeYear = :year")
+            em.createStatement("DELETE FROM YearlyFee yf WHERE yf.user.id = :uid AND yf.feeYear = :year")
                     .setParameter("uid", entry.getPartyUserId())
                     .setParameter("year", entry.getFeeYear())
-                    .executeUpdate();
+                    .execute();
         }
     }
 
@@ -236,9 +236,9 @@ public class TreasuryOrm {
         if (entry.isFeeMarked() && isMemberFee(entry)) {
             releaseFeeMark(entry);
         }
-        em.createQuery("DELETE FROM TreasuryReceipt r WHERE r.entry.id = :id")
+        em.createStatement("DELETE FROM TreasuryReceipt r WHERE r.entry.id = :id")
                 .setParameter("id", id)
-                .executeUpdate();
+                .execute();
         em.remove(entry);
         return true;
     }
@@ -247,6 +247,16 @@ public class TreasuryOrm {
     public boolean feePaid(Long userId, int year) {
         return em.createQuery("SELECT COUNT(yf) FROM YearlyFee yf WHERE yf.user.id = :uid AND yf.feeYear = :year",
                 Long.class)
+                .setParameter("uid", userId)
+                .setParameter("year", year)
+                .getSingleResult() > 0;
+    }
+
+    /** Whether the Teamkasse holds a member fee booking of this member for {@code year}. */
+    @WithSpan
+    public boolean feeBooked(Long userId, int year) {
+        return em.createQuery("SELECT COUNT(t) FROM TreasuryEntry t WHERE t.direction = 'IN' "
+                        + "AND t.category = 'MEMBER_FEE' AND t.partyUserId = :uid AND t.feeYear = :year", Long.class)
                 .setParameter("uid", userId)
                 .setParameter("year", year)
                 .getSingleResult() > 0;

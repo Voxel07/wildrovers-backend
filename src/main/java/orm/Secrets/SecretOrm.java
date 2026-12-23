@@ -61,7 +61,8 @@ public class SecretOrm {
     public static final String VERIFIED = "Erfolgreich validiert";
     /** One answer for every failure, so the endpoint does not reveal which addresses are registered. */
     public static final String VERIFICATION_FAILED =
-            "Der Code ist ungültig oder abgelaufen. Fordere bei Bedarf einen neuen Code an.";
+            "Der Code ist ungültig oder abgelaufen. Einen neuen bekommst du, wenn du dich mit deinem Passwort einloggst.";
+    /** Named in the mail (Email#sendVerificationMail) and on the registration page. */
     private static final long VERIFICATION_TTL_MS = 5 * 60 * 1000L;
 
     /** The value to store for a signup verification code (SHA-256 hex, as for reset tokens). */

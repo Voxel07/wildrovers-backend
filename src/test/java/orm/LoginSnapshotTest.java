@@ -37,23 +37,23 @@ class LoginSnapshotTest {
             };
             for (String change : changes) {
                 QuarkusTransaction.requiringNew().run(() ->
-                    em.createQuery(change).setParameter("id", original.user().getId()).executeUpdate());
+                    em.createStatement(change).setParameter("id", original.user().getId()).execute());
                 UserOrm.LoginResult result = users.completeLoginSession(original, "upgraded-hash", null);
                 assertNull(result.user(), change); assertTrue(result.credentialsRejected());
                 assertEquals(401, result.error().getStatus()); assertNull(result.session());
                 QuarkusTransaction.requiringNew().run(() -> {
-                    em.createQuery("UPDATE User u SET u.tokenVersion = :v, u.isActive = true, u.isBlocked = false, u.oidcIssuer = null, u.oidcSubject = null WHERE u.id = :id")
-                        .setParameter("v", original.tokenVersion()).setParameter("id", original.user().getId()).executeUpdate();
-                    em.createQuery("UPDATE Secret s SET s.password = 'verified-hash', s.isVerifyed = true WHERE s.user.id = :id")
-                        .setParameter("id", original.user().getId()).executeUpdate();
+                    em.createStatement("UPDATE User u SET u.tokenVersion = :v, u.isActive = true, u.isBlocked = false, u.oidcIssuer = null, u.oidcSubject = null WHERE u.id = :id")
+                        .setParameter("v", original.tokenVersion()).setParameter("id", original.user().getId()).execute();
+                    em.createStatement("UPDATE Secret s SET s.password = 'verified-hash', s.isVerifyed = true WHERE s.user.id = :id")
+                        .setParameter("id", original.user().getId()).execute();
                 });
             }
             assertNotNull(users.completeLoginSession(original, null, null).session());
         } finally {
             QuarkusTransaction.requiringNew().run(() -> {
-                em.createQuery("DELETE FROM AuthSession s WHERE s.userId IN (SELECT u.id FROM User u WHERE u.userName = 'snapshot-race')").executeUpdate();
-                em.createQuery("DELETE FROM Secret s WHERE s.user.userName = 'snapshot-race'").executeUpdate();
-                em.createQuery("DELETE FROM User u WHERE u.userName = 'snapshot-race'").executeUpdate();
+                em.createStatement("DELETE FROM AuthSession s WHERE s.userId IN (SELECT u.id FROM User u WHERE u.userName = 'snapshot-race')").execute();
+                em.createStatement("DELETE FROM Secret s WHERE s.user.userName = 'snapshot-race'").execute();
+                em.createStatement("DELETE FROM User u WHERE u.userName = 'snapshot-race'").execute();
             });
         }
     }

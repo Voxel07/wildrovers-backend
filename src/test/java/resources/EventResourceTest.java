@@ -34,11 +34,11 @@ class EventResourceTest {
     @BeforeEach @Transactional
     void setup() {
         try {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (200,'evtest@t.l','evTest','test1234','Ev','Test','Frischling',true,0,false,false)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (200,'test1234',true,'v-ev',200)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (200,'evtest@t.l','evTest','test1234','Ev','Test','Frischling',true,0,false,false)").execute();
+            em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (200,'test1234',true,'v-ev',200)").execute();
 
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (201,'visitor@t.l','visitorTest','test1234','Visitor','Test','Besucher',true,0,false,false)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (201,'test1234',true,'v-vis',201)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (201,'visitor@t.l','visitorTest','test1234','Visitor','Test','Besucher',true,0,false,false)").execute();
+            em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (201,'test1234',true,'v-vis',201)").execute();
 
             em.flush();
         } catch (Exception ignored) {}
@@ -48,10 +48,10 @@ class EventResourceTest {
      * JUnit does not order the @BeforeEach methods, so the users may not exist yet. */
     @BeforeEach @Transactional
     void setupEventTopic() {
-        Number existing = (Number) em.createNativeQuery("SELECT COUNT(*) FROM \"FORUM_TOPIC\" WHERE id = 250").getSingleResult();
-        if (existing.intValue() > 0) return;
-        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (250,'EventCat',0,1,50,'Besucher',NULL)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (250,'Events',0,0,0,NULL,250)").executeUpdate();
+        Long existing = em.createNativeQuery("SELECT COUNT(*) FROM \"FORUM_TOPIC\" WHERE id = 250", Long.class).getSingleResult();
+        if (existing > 0) return;
+        em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (250,'EventCat',0,1,50,'Besucher',NULL)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (250,'Events',0,0,0,NULL,250)").execute();
     }
 
     @Test void getAll() { given().get("/event").then().statusCode(200); }
@@ -116,7 +116,7 @@ class EventResourceTest {
         given().contentType(ContentType.JSON).body("{\"status\":\"YES\"}")
                 .post("/event/" + eventId + "/attendance").then().statusCode(200)
                 .body("attendances.size()", is(1)).body("attendances[0].status", is("YES"))
-                .body("attendances[0].userName", is("Anonym"))
+                .body("attendances[0].userName", is("Anonym")).body("myAttendanceStatus", is("YES"))
                 .body("attendances[0].userId", nullValue()).body("nonRespondents.size()", is(0));
         String item = "find { it.id == " + eventId + " }";
         given().queryParam("year", 2035).queryParam("summary", true).get("/event").then().statusCode(200)
@@ -173,12 +173,26 @@ class EventResourceTest {
                 .post("/event").then().statusCode(400);
     }
     @Test @TestSecurity(user="evTest",roles={"Frischling"})
-    void descriptionTooLongAfterSanitisingIs400() {
-        // 600 '<' become 600 "&lt;" (2400 characters) after sanitising.
-        String description = "<".repeat(600);
+    void descriptionTooLongIs400() {
+        String description = "x".repeat(model.Event.DESCRIPTION_MAX_LENGTH + 1);
         given().contentType(ContentType.JSON)
                 .body(Map.of("title", "Long", "eventDate", "2031-06-01T18:00:00", "location", "x", "description", description))
                 .post("/event").then().statusCode(400);
+    }
+    /** The pages show the description as text, so it must not contain entities; editing must not add any. */
+    @Test @TestSecurity(user="evTest",roles={"Frischling"})
+    void descriptionIsStoredAsPlainText() {
+        String description = "Essen & Trinken ab 18:00\nInfo: orga@example.org <3";
+        Number id = given().contentType(ContentType.JSON)
+                .body(Map.of("title", "Plain", "eventDate", "2036-06-01T18:00:00", "location", "x",
+                        "description", "<b>" + description.replace(" <3", "</b> <3")))
+                .post("/event").then().statusCode(201).body("description", is(description)).extract().path("id");
+        given().contentType(ContentType.JSON)
+                .body(Map.of("id", id, "title", "Plain", "eventDate", "2036-06-01T18:00:00", "location", "x", "description", description))
+                .put("/event").then().statusCode(200).body("description", is(description));
+        given().queryParam("year", 2036).queryParam("summary", true).get("/event").then().statusCode(200)
+                .body("find { it.id == " + id + " }.description", is(description));
+        given().delete("/event/" + id).then().statusCode(200);
     }
     @Test @TestSecurity(user="evTest",roles={"Frischling"})
     void tooLongTitleIs400() {
@@ -217,7 +231,7 @@ class EventResourceTest {
     @Transactional
     Long createEventOn(java.time.LocalDateTime start, java.time.LocalDateTime end) {
         if (em.find(model.User.class, 202L) == null) {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (202,'evboard@t.l','evBoard','test1234','Ev','Board','Vorstand',true,0,false,false)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (202,'evboard@t.l','evBoard','test1234','Ev','Board','Vorstand',true,0,false,false)").execute();
         }
         model.Event event = new model.Event();
         event.setTitle("Past or present");

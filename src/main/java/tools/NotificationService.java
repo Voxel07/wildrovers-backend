@@ -21,8 +21,17 @@ import java.util.Map;
 @ApplicationScoped
 public class NotificationService {
     private static final long WEEK = 7L * 24 * 60 * 60 * 1000;
+    private static final ZoneId ZONE = ZoneId.of("Europe/Berlin");
+    /** News of the daily digest; events are mailed one by one. */
+    private static final String DIGEST_TYPES = "('FORUM','FORUM_REPLY','GALLERY','SIGNUP')";
+    /** A mail that failed this often in a row (about three days) is given up. */
+    static final int MAX_EMAIL_ATTEMPTS = 10;
+    /** How long a mail held back by the mail quota waits, so that others get their turn. */
+    static final long QUOTA_DELAY_MS = 600_000L;
     @Inject
     EntityManager em;
+    @Inject
+    orm.EventOrm eventOrm;
 
     /** Minimum role per resource type when the caller has no finer-grained visibility. */
     public static String defaultRequiredRole(String resourceType) {
@@ -145,19 +154,21 @@ public class NotificationService {
                 Telemetry.event("notification.email_skipped", "notification.item.id", item.getId(), "reason", skipReason);
                 continue;
             }
-            if ("EVENT".equals(item.getResourceType()) && !"DELETED".equals(item.getActionType())) {
-                Event event = em.find(Event.class, item.getEntityId());
-                if (event.getTitle() != null && !event.getTitle().isBlank()) {
-                    item.setTitle(event.getTitle());
-                }
-            }
+            refreshFromEvent(item);
+            boolean changeOfNewEvent = "EVENT".equals(item.getResourceType()) && "UPDATED".equals(item.getActionType())
+                    && announcedInSameRun(item, items);
             int recipients = 0;
             for (NotificationPreference preference : subscribers(item.getResourceType(), item.getRequiredRole(),
                     "p.emailEnabled = true", item.getTargetUserId())) {
                 Long userId = preference.getUser().getId();
                 if (userId.equals(item.getActorUserId()))
                     continue;
-                if ("EVENT".equals(item.getResourceType()) && item.isRequiresResponse() && hasResponded(userId, item.getEntityId()))
+                // Whoever answered already knows a new event, but still has to hear about a change.
+                if ("EVENT".equals(item.getResourceType()) && "CREATED".equals(item.getActionType())
+                        && hasResponded(userId, item.getEntityId()))
+                    continue;
+                // Everyone else learns about the event only now, already with the change.
+                if (changeOfNewEvent && !hasResponded(userId, item.getEntityId()))
                     continue;
                 List<NotificationReceipt> existing = em.createQuery(
                         "SELECT r FROM NotificationReceipt r WHERE r.user.id = :userId AND r.item.id = :itemId",
@@ -192,13 +203,16 @@ public class NotificationService {
             return null;
         String action = item.getActionType();
         Long entityId = item.getEntityId();
-        if (!"DELETED".equals(action) && em.find(Event.class, entityId) == null)
-            return "event was deleted in the meantime";
+        if (!"DELETED".equals(action)) {
+            Event event = em.find(Event.class, entityId);
+            if (event == null)
+                return "event was deleted in the meantime";
+            if (eventOrm.hasPassed(event))
+                return "event is over";
+        }
         for (NotificationItem other : due) {
             if (other == item || !"EVENT".equals(other.getResourceType()) || !entityId.equals(other.getEntityId()))
                 continue;
-            if ("UPDATED".equals(action) && "CREATED".equals(other.getActionType()))
-                return "event is announced as new in the same run";
             if ("UPDATED".equals(action) && "UPDATED".equals(other.getActionType())
                     && (other.getOccurredAt() > item.getOccurredAt()
                             || (other.getOccurredAt() == item.getOccurredAt() && other.getId() > item.getId())))
@@ -207,6 +221,33 @@ public class NotificationService {
                 return "event was created and deleted before anyone was told";
         }
         return null;
+    }
+
+    private static boolean announcedInSameRun(NotificationItem item, List<NotificationItem> due) {
+        return due.stream().anyMatch(other -> "EVENT".equals(other.getResourceType())
+                && "CREATED".equals(other.getActionType()) && item.getEntityId().equals(other.getEntityId()));
+    }
+
+    /**
+     * Title and date of the event as they are now, for a mail or webhook about to be sent; a
+     * cancellation keeps what it was recorded with.
+     *
+     * @return false if the event no longer exists, so there is nothing to tell any more
+     */
+    private boolean refreshFromEvent(NotificationItem item) {
+        if (!"EVENT".equals(item.getResourceType()) || "DELETED".equals(item.getActionType()))
+            return true;
+        Event event = em.find(Event.class, item.getEntityId());
+        if (event == null)
+            return false;
+        if (event.getTitle() != null && !event.getTitle().isBlank())
+            item.setTitle(event.getTitle());
+        item.setEventStartAt(startOf(event));
+        return true;
+    }
+
+    private static Long startOf(Event event) {
+        return event.getEventDate() == null ? null : event.getEventDate().atZone(ZONE).toInstant().toEpochMilli();
     }
 
     private boolean hasResponded(Long userId, Long eventId) {
@@ -232,9 +273,7 @@ public class NotificationService {
 
     @Transactional
     public void recordEvent(Event event, String action, Long actorUserId, String frontendUrl) {
-        Long eventStart = event.getEventDate() == null ? null
-                : event.getEventDate().atZone(ZoneId.of("Europe/Berlin")).toInstant().toEpochMilli();
-        record("EVENT", action, event.getId(), event.getTitle(), frontendUrl + "/events", eventStart,
+        record("EVENT", action, event.getId(), event.getTitle(), frontendUrl + "/events", startOf(event),
                 "CREATED".equals(action) || "UPDATED".equals(action), actorUserId);
     }
 
@@ -244,22 +283,69 @@ public class NotificationService {
                 frontendUrl + "/Admin/UserManagement", null, false, user.getId());
     }
 
+    /** The member answered on the site: nothing recorded about the event so far is sent any more. */
     @Transactional
     public void acknowledgeEvent(Long userId, Long eventId) {
         long now = System.currentTimeMillis();
-        em.createQuery(
+        // Row lock: a double click must not create the same receipt twice.
+        User user = em.find(User.class, userId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (user != null)
+            acknowledgeWaiting(user, "i.resourceType = 'EVENT' AND i.entityId = " + eventId, now);
+        em.createStatement(
                 "UPDATE NotificationReceipt r SET r.acknowledgedAt = :now WHERE r.user.id = :userId AND r.item.resourceType = 'EVENT' AND r.item.entityId = :eventId")
                 .setParameter("now", now).setParameter("userId", userId).setParameter("eventId", eventId)
-                .executeUpdate();
+                .execute();
     }
 
+    /**
+     * Marks all news up to now as read: none of it is mailed any more.
+     *
+     * @return number of news items marked
+     */
     @Transactional
     public int acknowledgeDigest(Long userId) {
-        return em.createQuery(
-                "UPDATE NotificationReceipt r SET r.acknowledgedAt = :now WHERE r.user.id = :userId AND r.item.resourceType IN ('FORUM','FORUM_REPLY','GALLERY','SIGNUP') AND r.acknowledgedAt IS NULL")
-                .setParameter("now", System.currentTimeMillis()).setParameter("userId", userId).executeUpdate();
+        // Row lock as in acknowledgeEvent.
+        User user = em.find(User.class, userId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (user == null)
+            return 0;
+        long now = System.currentTimeMillis();
+        int marked = em.createStatement("UPDATE NotificationReceipt r SET r.acknowledgedAt = :now WHERE r.user.id = :userId "
+                + "AND r.item.resourceType IN " + DIGEST_TYPES + " AND r.acknowledgedAt IS NULL")
+                .setParameter("now", now).setParameter("userId", userId).execute();
+        return marked + acknowledgeWaiting(user, "i.resourceType IN " + DIGEST_TYPES, now);
     }
 
+    /**
+     * Items still waiting for the morning run have no e-mail receipt yet. The user gets one that is
+     * already acknowledged, which {@link #prepareDueEmails()} skips.
+     *
+     * @return number of items marked
+     */
+    private int acknowledgeWaiting(User user, String condition, long now) {
+        List<NotificationItem> waiting = em.createQuery("SELECT i FROM NotificationItem i WHERE i.emailFanoutAt IS NOT NULL "
+                + "AND " + condition + " AND (i.targetUserId IS NULL OR i.targetUserId = :userId) "
+                + "AND (i.actorUserId IS NULL OR i.actorUserId <> :userId) "
+                + "AND NOT EXISTS (SELECT r.id FROM NotificationReceipt r WHERE r.item = i AND r.user.id = :userId)",
+                NotificationItem.class).setParameter("userId", user.getId()).getResultList();
+        int marked = 0;
+        for (NotificationItem item : waiting) {
+            if (!Roles.hasRequiredRole(user.getRole(), item.getRequiredRole()))
+                continue;
+            NotificationReceipt receipt = new NotificationReceipt();
+            receipt.setUser(user);
+            receipt.setItem(item);
+            receipt.setAcknowledgedAt(now);
+            em.persist(receipt);
+            marked++;
+        }
+        return marked;
+    }
+
+    /**
+     * Event news not sent yet, and the weekly request to answer. The request is repeated only while
+     * the event exists, lies ahead and has no answer from this member, and only for the newest of
+     * the event's messages, so an edited event does not start a second series.
+     */
     @Transactional
     public List<DeliveryBatch> dueEventBatches(String channel) {
         long now = System.currentTimeMillis();
@@ -270,18 +356,22 @@ public class NotificationService {
                 + "AND r.acknowledgedAt IS NULL AND " + requested + " = true AND (" + nextField + " IS NULL OR "
                 + nextField + " <= :now) "
                 + "AND (" + lastField + " IS NULL OR (i.requiresResponse = true AND " + lastField
-                + " <= :weekly AND i.eventStartAt > :now "
-                + "AND NOT EXISTS (SELECT a.id FROM EventAttendance a WHERE a.event.id = i.entityId AND a.user.id = r.user.id))) ORDER BY i.occurredAt";
+                + " <= :weekly AND EXISTS (SELECT e.id FROM Event e WHERE e.id = i.entityId AND e.eventDate > :nowLocal) "
+                + "AND NOT EXISTS (SELECT n.id FROM NotificationReceipt n WHERE n.user.id = r.user.id "
+                + "AND n.item.resourceType = 'EVENT' AND n.item.entityId = i.entityId AND " + requested.replace("r.", "n.")
+                + " = true AND n.item.id > i.id) "
+                + "AND NOT EXISTS (SELECT a.id FROM EventAttendance a WHERE a.event.id = i.entityId AND a.user.id = r.user.id))) ORDER BY i.occurredAt, i.id, r.user.id";
         List<NotificationReceipt> receipts = em.createQuery(jpql, NotificationReceipt.class)
-                .setParameter("now", now).setParameter("weekly", now - WEEK).setMaxResults(20).getResultList();
+                .setParameter("now", now).setParameter("weekly", now - WEEK)
+                .setParameter("nowLocal", java.time.LocalDateTime.now(ZONE)).setMaxResults(20).getResultList();
         List<DeliveryBatch> result = new ArrayList<>();
         for (NotificationReceipt receipt : receipts) {
-            if (!mayReceive(receipt)) {
+            if (!mayReceive(receipt) || !currentlyEnabled(receipt.getUser().getId(), "EVENT", channel)
+                    || !refreshFromEvent(receipt.getItem())) {
                 retire(receipt, channel);
                 continue;
             }
-            if (currentlyEnabled(receipt.getUser().getId(), "EVENT", channel))
-                result.add(batch(receipt.getUser(), List.of(receipt)));
+            result.add(batch(receipt.getUser(), List.of(receipt), channel));
         }
         return result;
     }
@@ -296,7 +386,7 @@ public class NotificationService {
         String lastField = "EMAIL".equals(channel) ? "r.emailLastSentAt" : "r.webhookLastSentAt";
         String nextField = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
         String requested = "EMAIL".equals(channel) ? "r.emailRequested" : "r.webhookRequested";
-        String unsent = "r.item.resourceType IN ('FORUM','FORUM_REPLY','GALLERY','SIGNUP') AND r.acknowledgedAt IS NULL AND "
+        String unsent = "r.item.resourceType IN " + DIGEST_TYPES + " AND r.acknowledgedAt IS NULL AND "
                 + requested + " = true AND " + lastField + " IS NULL AND (" + nextField + " IS NULL OR "
                 + nextField + " <= :now)";
         List<Long> userIds = em.createQuery("SELECT DISTINCT r.user.id FROM NotificationReceipt r WHERE " + unsent,
@@ -308,14 +398,13 @@ public class NotificationService {
                             + unsent + " ORDER BY i.occurredAt, i.id",
                     NotificationReceipt.class).setParameter("userId", userId).setParameter("now", now).getResultList();
             receipts.removeIf(r -> {
-                if (!mayReceive(r)) {
-                    retire(r, channel);
-                    return true;
-                }
-                return !currentlyEnabled(userId, r.getItem().getResourceType(), channel);
+                if (mayReceive(r) && currentlyEnabled(userId, r.getItem().getResourceType(), channel))
+                    return false;
+                retire(r, channel);
+                return true;
             });
             if (!receipts.isEmpty())
-                result.add(batch(receipts.getFirst().getUser(), receipts));
+                result.add(batch(receipts.getFirst().getUser(), receipts, channel));
         }
         return result;
     }
@@ -327,10 +416,36 @@ public class NotificationService {
         long now = System.currentTimeMillis();
         String field = "EMAIL".equals(channel) ? "r.emailLastSentAt" : "r.webhookLastSentAt";
         String next = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
-        em.createQuery("UPDATE NotificationReceipt r SET " + field + " = :now, " + next + " = NULL WHERE r.id IN :ids")
-                .setParameter("now", now).setParameter("ids", receiptIds).executeUpdate();
+        String attempts = "EMAIL".equals(channel) ? "r.emailAttempts" : "r.webhookAttempts";
+        em.createStatement("UPDATE NotificationReceipt r SET " + field + " = :now, " + next + " = NULL, " + attempts
+                + " = 0 WHERE r.id IN :ids")
+                .setParameter("now", now).setParameter("ids", receiptIds).execute();
     }
 
+    /** Tries the receipts again at {@code nextAttemptAt} without counting a failed attempt. */
+    @Transactional
+    public void postpone(List<Long> receiptIds, String channel, long nextAttemptAt) {
+        if (receiptIds.isEmpty())
+            return;
+        String next = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
+        em.createStatement("UPDATE NotificationReceipt r SET " + next + " = :next WHERE r.id IN :ids")
+                .setParameter("next", nextAttemptAt).setParameter("ids", receiptIds).execute();
+    }
+
+    /** Stops delivering the receipts on a channel. */
+    @Transactional
+    public void giveUp(List<Long> receiptIds, String channel) {
+        if (receiptIds.isEmpty())
+            return;
+        String requested = "EMAIL".equals(channel) ? "r.emailRequested" : "r.webhookRequested";
+        em.createStatement("UPDATE NotificationReceipt r SET " + requested + " = false WHERE r.id IN :ids")
+                .setParameter("ids", receiptIds).execute();
+    }
+
+    /**
+     * Counts a failed attempt and tries again after a growing delay. An e-mail is given up after
+     * {@link #MAX_EMAIL_ATTEMPTS} failures; a failing webhook pauses as a whole instead.
+     */
     @Transactional
     public void markRetry(List<Long> receiptIds, String channel, int attempts) {
         if (receiptIds.isEmpty())
@@ -343,13 +458,21 @@ public class NotificationService {
             default -> 43_200_000L;
         };
         String next = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
-        em.createQuery("UPDATE NotificationReceipt r SET " + next + " = :next WHERE r.id IN :ids")
+        em.createStatement("UPDATE NotificationReceipt r SET " + next + " = :next WHERE r.id IN :ids")
                 .setParameter("next", System.currentTimeMillis() + delay).setParameter("ids", receiptIds)
-                .executeUpdate();
+                .execute();
         if ("WEBHOOK".equals(channel)) {
-            em.createQuery(
+            em.createStatement(
                     "UPDATE NotificationReceipt r SET r.webhookAttempts = r.webhookAttempts + 1 WHERE r.id IN :ids")
-                    .setParameter("ids", receiptIds).executeUpdate();
+                    .setParameter("ids", receiptIds).execute();
+        } else {
+            em.createStatement("UPDATE NotificationReceipt r SET r.emailAttempts = r.emailAttempts + 1 WHERE r.id IN :ids")
+                    .setParameter("ids", receiptIds).execute();
+            int givenUp = em.createStatement("UPDATE NotificationReceipt r SET r.emailRequested = false "
+                    + "WHERE r.id IN :ids AND r.emailAttempts >= :max")
+                    .setParameter("ids", receiptIds).setParameter("max", MAX_EMAIL_ATTEMPTS).execute();
+            if (givenUp > 0)
+                Telemetry.warn("Notification e-mail given up after repeated failures", "notification.items", givenUp);
         }
     }
 
@@ -383,21 +506,23 @@ public class NotificationService {
         return count > 0;
     }
 
-    private DeliveryBatch batch(User user, List<NotificationReceipt> receipts) {
+    private DeliveryBatch batch(User user, List<NotificationReceipt> receipts, String channel) {
         List<DeliveryItem> items = receipts.stream()
                 .map(r -> new DeliveryItem(r.getItem().getId(), r.getItem().getResourceType(),
                         r.getItem().getActionType(), r.getItem().getEntityId(), r.getItem().getTitle(),
                         r.getItem().getTargetUrl(),
-                        r.getItem().getOccurredAt(), r.getItem().getEventStartAt(), r.getItem().isRequiresResponse()))
+                        r.getItem().getOccurredAt(), r.getItem().getEventStartAt(),
+                        // Whoever answered is told about a change, but not asked to answer again.
+                        r.getItem().isRequiresResponse() && !hasResponded(user.getId(), r.getItem().getEntityId())))
                 .toList();
         return new DeliveryBatch(user.getId(), user.getEmail(), user.getUserName(),
                 receipts.stream().map(NotificationReceipt::getId).toList(), items,
-                receipts.stream().mapToInt(NotificationReceipt::getWebhookAttempts).max().orElse(0));
+                receipts.stream().mapToInt("EMAIL".equals(channel) ? NotificationReceipt::getEmailAttempts
+                        : NotificationReceipt::getWebhookAttempts).max().orElse(0));
     }
 
     private long nextDigestAt(long now) {
-        ZoneId zone = ZoneId.of("Europe/Berlin");
-        ZonedDateTime current = java.time.Instant.ofEpochMilli(now).atZone(zone);
+        ZonedDateTime current = java.time.Instant.ofEpochMilli(now).atZone(ZONE);
         ZonedDateTime next = current.withHour(6).withMinute(0).withSecond(0).withNano(0);
         if (!next.isAfter(current))
             next = next.plusDays(1);

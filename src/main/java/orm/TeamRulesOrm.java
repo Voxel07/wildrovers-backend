@@ -56,7 +56,28 @@ public class TeamRulesOrm {
     /** Request body for a new version, or for the corrected text of a published one. */
     @io.quarkus.runtime.annotations.RegisterForReflection
     public record NewVersion(String label, String changeNote, java.time.LocalDate effectiveFrom,
-            TeamRulesContent content) { }
+            TeamRulesContent content, BasedOn basedOn) { }
+
+    /**
+     * The state the editor started from. A save is refused when the rules changed since, so two
+     * editors cannot overwrite each other. Optional: without it nothing is compared.
+     */
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record BasedOn(Integer versionNumber, Long updatedAt) { }
+
+    /** The rules were changed by someone else since the editor was opened. */
+    public static class RulesChangedException extends RuntimeException {
+        RulesChangedException(String message) { super(message); }
+    }
+
+    private static final String KEEP_TEXT = " Dein Text ist noch nicht gespeichert: Kopiere deine Änderungen, "
+            + "schließe den Editor und öffne ihn neu.";
+
+    private static void requireUnchanged(TeamRulesVersion version, BasedOn basedOn) {
+        if (basedOn == null || java.util.Objects.equals(version.getUpdatedAt(), basedOn.updatedAt())) return;
+        throw new RulesChangedException("Version " + version.getVersionNumber() + " wurde inzwischen von "
+                + version.getUpdatedByName() + " geändert." + KEEP_TEXT);
+    }
 
     /** All versions, newest first. */
     @WithSpan
@@ -137,7 +158,7 @@ public class TeamRulesOrm {
         if (general.size() > MAX_ENTRIES || bylaws.size() > MAX_ENTRIES) return CleanResult.error("Das Regelwerk hat zu viele Einträge.");
         if (general.isEmpty() && bylaws.isEmpty()) return CleanResult.error("Das Regelwerk darf nicht leer sein.");
         return new CleanResult(new NewVersion(label, note.isEmpty() ? null : note, request.effectiveFrom(),
-                new TeamRulesContent(general, bylaws)), null);
+                new TeamRulesContent(general, bylaws), request.basedOn()), null);
     }
 
     private static String text(String value) {
@@ -154,10 +175,18 @@ public class TeamRulesOrm {
     @WithSpan
     public VersionDetail publish(NewVersion cleaned, String creatorName) {
         // Locks existing versions so two publishers cannot take the same number (the unique key would reject one).
-        em.createQuery("SELECT v.id FROM TeamRulesVersion v", Long.class)
+        List<TeamRulesVersion> versions = em.createQuery(
+                "SELECT v FROM TeamRulesVersion v ORDER BY v.versionNumber DESC", TeamRulesVersion.class)
                 .setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
-        Integer newest = em.createQuery("SELECT MAX(v.versionNumber) FROM TeamRulesVersion v", Integer.class)
-                .getSingleResult();
+        Integer newest = versions.isEmpty() ? null : versions.getFirst().getVersionNumber();
+        BasedOn basedOn = cleaned.basedOn();
+        if (basedOn != null && newest != null) {
+            if (!newest.equals(basedOn.versionNumber())) {
+                throw new RulesChangedException("Inzwischen hat " + versions.getFirst().getCreatedByName()
+                        + " Version " + newest + " veröffentlicht." + KEEP_TEXT);
+            }
+            requireUnchanged(versions.getFirst(), basedOn);
+        }
         TeamRulesVersion version = new TeamRulesVersion();
         version.setVersionNumber(newest == null ? 1 : newest + 1);
         version.setLabel(cleaned.label());
@@ -183,6 +212,7 @@ public class TeamRulesOrm {
                 .setParameter("number", number).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
         if (found.isEmpty()) return null;
         TeamRulesVersion version = found.getFirst();
+        requireUnchanged(version, cleaned.basedOn());
         version.setLabel(cleaned.label());
         version.setChangeNote(cleaned.changeNote());
         version.setEffectiveFrom(cleaned.effectiveFrom());

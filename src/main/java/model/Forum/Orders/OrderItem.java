@@ -56,6 +56,10 @@ public class OrderItem {
     @Column(name = "tracking_link", length = 2048)
     private String trackingLink;
 
+    /** Day the ordered item arrived with the organizer; null while not delivered. */
+    @Column(name = "delivered_on")
+    private LocalDate deliveredOn;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -82,4 +86,7 @@ public class OrderItem {
 
     public String getTrackingLink() { return trackingLink; }
     public void setTrackingLink(String trackingLink) { this.trackingLink = trackingLink; }
+
+    public LocalDate getDeliveredOn() { return deliveredOn; }
+    public void setDeliveredOn(LocalDate deliveredOn) { this.deliveredOn = deliveredOn; }
 }

@@ -56,32 +56,32 @@ class FeeResourceTest {
         addUser(FORMER, "feeFormer", "Mitglied", false);
         addUser(SECOND, "feeSecond", "Mitglied", true);
         addUser(NEWBIE, "feeNewbie", "Mitglied", true);
-        em.createNativeQuery("UPDATE \"USER\" SET memberSince = DATE '2010-06-01' WHERE id = " + NEWBIE).executeUpdate();
-        em.createNativeQuery("""
+        em.createNativeStatement("UPDATE \"USER\" SET memberSince = DATE '2010-06-01' WHERE id = " + NEWBIE).execute();
+        em.createNativeStatement("""
                 INSERT INTO "FORUM_CATEGORY" (id,category,creationDate,topicCount,position,visibility,user_id)
                 VALUES (650,'Verein',0,1,65,'Besucher',650)
-                """).executeUpdate();
-        em.createNativeQuery("""
+                """).execute();
+        em.createNativeStatement("""
                 INSERT INTO "FORUM_TOPIC" (id,topic,creationDate,postCount,views,user_id,category_id,special_type)
                 VALUES (650,'Mitgliedsbeiträge',0,0,0,650,650,'FEES')
-                """).executeUpdate();
+                """).execute();
     }
 
     /** Other tests delete all accounts; fee marks and reports would block that. */
     @org.junit.jupiter.api.AfterEach
     @Transactional
     void cleanup() {
-        em.createNativeQuery("DELETE FROM YEARLY_FEE WHERE user_id BETWEEN 650 AND 656").executeUpdate();
-        em.createNativeQuery("DELETE FROM FEE_CLAIM WHERE user_id BETWEEN 650 AND 656").executeUpdate();
+        em.createNativeStatement("DELETE FROM YEARLY_FEE WHERE user_id BETWEEN 650 AND 656").execute();
+        em.createNativeStatement("DELETE FROM FEE_CLAIM WHERE user_id BETWEEN 650 AND 656").execute();
     }
 
     private void addUser(long id, String name, String role, boolean active) {
-        em.createNativeQuery("""
+        em.createNativeStatement("""
                 INSERT INTO "USER"
                 (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
                 VALUES (:id,:email,:name,'test1234','Fee','Test',:role,:active,0,false,false)
                 """).setParameter("id", id).setParameter("email", name + "@t.l").setParameter("name", name)
-                .setParameter("role", role).setParameter("active", active).executeUpdate();
+                .setParameter("role", role).setParameter("active", active).execute();
     }
 
     @Transactional
@@ -274,6 +274,95 @@ class FeeResourceTest {
         assertTrue(old.owesFee(year));
         old.setRole("Besucher");
         assertFalse(old.owesFee(year));
+    }
+
+    @Test
+    void aShortDemotionDoesNotFreeAMemberFromTheFee() {
+        int year = LocalDate.now().getYear();
+        // A member with a date keeps it.
+        User member = new User();
+        member.setRole("Frischling");
+        member.setRole("Mitglied");
+        member.setMemberSince(LocalDate.of(2020, 1, 1));
+        member.setRole("Besucher");
+        member.setRole("Mitglied");
+        assertEquals(LocalDate.of(2020, 1, 1), member.getMemberSince());
+        assertTrue(member.owesFee(year));
+
+        // A member from before the date was kept counts as one since the registration ...
+        User old = new User();
+        old.setRegDate(LocalDate.of(2018, 5, 4).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli());
+        old.setRole("Vorstand");
+        old.setRole("Frischling");
+        assertFalse(old.owesFee(year));
+        old.setRole("Mitglied");
+        assertEquals(LocalDate.of(2018, 5, 4), old.getMemberSince());
+        assertTrue(old.owesFee(year));
+
+        // ... and at the latest since last year, as the account already owed the running one.
+        User recent = new User();
+        recent.setRegDate(System.currentTimeMillis());
+        recent.setRole("Mitglied");
+        recent.setRole("Besucher");
+        recent.setRole("Mitglied");
+        assertTrue(recent.owesFee(year));
+    }
+
+    @Test
+    @TestSecurity(user = "feeBoard", roles = "Vorstand")
+    void aBookedFeeCannotBeUnmarkedOrBookedTwice() {
+        int year = LocalDate.now().getYear();
+        try {
+            Number booking = given().contentType(ContentType.JSON).body(Map.of("direction", "IN", "account", "BANK",
+                    "amount", 30, "date", LocalDate.now().toString(), "category", "MEMBER_FEE",
+                    "description", "Beitrag", "partyUserId", SECOND, "feeYear", year))
+                    .post("/treasury").then().statusCode(201).extract().path("id");
+            given().contentType(ContentType.JSON).body(Map.of("id", SECOND, "hasPaidCurrentYear", false))
+                    .post("/user").then().statusCode(409);
+            assertTrue(treasury.feePaid(SECOND, year));
+
+            // Mark lost although the money is booked (possible before this check): no second booking.
+            FeeRound round = round(2013);
+            bookFeeWithoutMark(2013);
+            given().contentType(ContentType.JSON).body(Map.of("amount", 30, "account", "BANK", "date", "2013-02-01"))
+                    .post("/fees/rounds/" + round.getId() + "/members/" + SECOND + "/approve").then().statusCode(409)
+                    .body(containsString("Teamkasse"));
+
+            // Without the booking the mark can be set and removed by hand.
+            given().delete("/treasury/" + booking).then().statusCode(204);
+            given().contentType(ContentType.JSON).body(Map.of("id", SECOND, "hasPaidCurrentYear", true))
+                    .post("/user").then().statusCode(200);
+            assertTrue(treasury.feePaid(SECOND, year));
+            given().contentType(ContentType.JSON).body(Map.of("id", SECOND, "hasPaidCurrentYear", false))
+                    .post("/user").then().statusCode(200);
+            assertFalse(treasury.feePaid(SECOND, year));
+        } finally {
+            deleteBookings(SECOND);
+        }
+    }
+
+    @Transactional
+    void bookFeeWithoutMark(int year) {
+        em.createNativeStatement("DELETE FROM YEARLY_FEE WHERE user_id = " + SECOND + " AND fee_year = " + year).execute();
+        model.TreasuryEntry entry = new model.TreasuryEntry();
+        entry.setDirection("IN");
+        entry.setAccount("BANK");
+        entry.setAmount(new BigDecimal("30.00"));
+        entry.setDate(LocalDate.of(year, 1, 5));
+        entry.setCategory("MEMBER_FEE");
+        entry.setFeeYear(year);
+        entry.setDescription("Beitrag");
+        entry.setPartyUserId(SECOND);
+        entry.setPartyName("feeSecond");
+        entry.setRecordedById(BOARD);
+        entry.setRecordedByName("feeBoard");
+        entry.setCreatedAt(0L);
+        em.persist(entry);
+    }
+
+    @Transactional
+    void deleteBookings(long member) {
+        em.createStatement("DELETE FROM TreasuryEntry t WHERE t.partyUserId = :id").setParameter("id", member).execute();
     }
 
     @Test

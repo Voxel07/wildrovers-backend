@@ -18,7 +18,8 @@ import io.opentelemetry.instrumentation.annotations.WithSpan;
  *
  * Decoding is bounded: at most {@value #MAX_IMAGES} images per document, at most
  * {@value #MAX_IMAGE_BYTES} decoded bytes per image and {@value #MAX_PIXELS} pixels,
- * checked from the image header before any pixel data is allocated.
+ * checked from the image header before any pixel data is allocated. Content beyond a limit is
+ * refused with a message: an image that silently disappears is only noticed by the readers.
  */
 @ApplicationScoped
 public class ImageExtractor {
@@ -94,6 +95,10 @@ public class ImageExtractor {
         return -1;
     }
 
+    private static jakarta.ws.rs.WebApplicationException refused(String message) {
+        return new jakarta.ws.rs.WebApplicationException(jakarta.ws.rs.core.Response.status(400).entity(message).build());
+    }
+
     @Inject
     ForumImageStore imageStore;
 
@@ -102,8 +107,8 @@ public class ImageExtractor {
 
     /**
      * Scans HTML for base64 images, saves them to disk, and returns the content with
-     * data: URIs replaced by canonical /forum/img/... URLs. Images that exceed the
-     * limits or cannot be decoded are removed.
+     * data: URIs replaced by canonical /forum/img/... URLs. Answers 400 when an image exceeds
+     * the limits or cannot be read.
      */
     @WithSpan
     public String extractAndSaveImages(String html, Long postId, Long authorId) {
@@ -133,9 +138,13 @@ public class ImageExtractor {
             String format = SafeImageReader.outputFormat(tag.type());
             String replacement = "";
             if (imgIndex >= MAX_IMAGES) {
-                Telemetry.warn("Dropping embedded image beyond the limit", "forum.post.id", postId, "image.index", imgIndex, "image.limit", MAX_IMAGES);
+                Telemetry.warn("Too many embedded images", "forum.post.id", postId, "image.index", imgIndex, "image.limit", MAX_IMAGES);
+                throw refused("Höchstens " + MAX_IMAGES + " Bilder können auf einmal eingefügt werden."
+                        + " Lade weitere Bilder über den Bild-Knopf hoch.");
             } else if (b64data.length() > MAX_BASE64_CHARS) {
-                Telemetry.warn("Dropping oversized embedded image", "forum.post.id", postId, "image.index", imgIndex, "image.base64_length", b64data.length());
+                Telemetry.warn("Oversized embedded image", "forum.post.id", postId, "image.index", imgIndex, "image.base64_length", b64data.length());
+                throw refused("Eingefügtes Bild " + (imgIndex + 1) + " ist zu groß (eingefügt höchstens 5 MB)."
+                        + " Lade es über den Bild-Knopf hoch.");
             } else {
                 try {
                     byte[] imageBytes = Base64.getMimeDecoder().decode(b64data);
@@ -153,6 +162,8 @@ public class ImageExtractor {
                     });
                     if (original == null) {
                         Telemetry.warn("Could not decode embedded image", "forum.post.id", postId, "image.index", imgIndex, "image.format", format);
+                        throw refused("Eingefügtes Bild " + (imgIndex + 1) + " konnte nicht gelesen werden. Entferne es oder füge es"
+                                + " als JPG oder PNG ein.");
                     } else {
                         String filename = savedNames.get(imgIndex);
 
@@ -168,6 +179,8 @@ public class ImageExtractor {
                     throw e;
                 } catch (Exception e) {
                     Telemetry.warn("Rejected embedded image", e, "forum.post.id", postId, "image.index", imgIndex);
+                    throw refused("Eingefügtes Bild " + (imgIndex + 1) + " konnte nicht gelesen werden. Entferne es oder füge es"
+                            + " als JPG oder PNG ein.");
                 }
             }
             imgIndex++;

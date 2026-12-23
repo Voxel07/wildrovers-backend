@@ -327,15 +327,31 @@ public class User {
     }
 
     /**
-     * Changes the role. Moving up from Frischling or Besucher to Mitglied or higher records today as
-     * {@link #memberSince}: the running year is then free and the fee is first due next year.
+     * Changes the role. The first move up from Frischling or Besucher to Mitglied or higher records
+     * today as {@link #memberSince}: the running year is then free and the fee is first due next year.
+     * Someone who was a member before keeps that date, so a short demotion frees nobody from the fee.
      * Hibernate fills the field directly, so loading an account never counts as a change.
      */
     public void setRole(String role) {
-        if (this.role != null && role != null && !paysFee(this.role) && paysFee(role)) {
-            this.memberSince = LocalDate.now();
+        if (this.role != null && role != null && this.memberSince == null) {
+            if (paysFee(this.role) && !paysFee(role)) {
+                this.memberSince = earlierMemberDate();
+            } else if (!paysFee(this.role) && paysFee(role)) {
+                this.memberSince = tools.Time.today();
+            }
         }
         this.role = role;
+    }
+
+    /**
+     * Date for a member from before {@link #memberSince} was recorded: the registration, but at the
+     * latest the end of last year, because such an account already owes the running year.
+     */
+    private LocalDate earlierMemberDate() {
+        LocalDate lastYear = LocalDate.of(tools.Time.today().getYear() - 1, 12, 31);
+        if (regDate == null) return lastYear;
+        LocalDate registered = java.time.Instant.ofEpochMilli(regDate).atZone(tools.Time.ZONE).toLocalDate();
+        return registered.isBefore(lastYear) ? registered : lastYear;
     }
 
     /** Roles that owe the yearly fee. Frischlinge and Besucher do not pay. */

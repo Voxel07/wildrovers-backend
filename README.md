@@ -35,11 +35,6 @@ The application can be packaged using:
 It produces the `quarkus-run.jar` file in the `target/quarkus-app/` directory.
 Be aware that it’s not an _über-jar_ as the dependencies are copied into the `target/quarkus-app/lib/` directory.
 
-If you want to build an _über-jar_, execute the following command:
-```shell script
-./mvnw package -Dquarkus.package.type=uber-jar
-```
-
 The application is now runnable using `java -jar target/quarkus-app/quarkus-run.jar`.
 
 ## Creating a native executable
@@ -57,6 +52,20 @@ Or, if you don't have GraalVM installed, you can run the native executable build
 You can then execute your native executable with: `./target/getting-started-1.0.0-SNAPSHOT-runner`
 
 If you want to learn more about building native executables, please consult https://quarkus.io/guides/maven-tooling.html.
+
+## Running the tests
+
+`./mvnw test` runs on H2 and needs no Docker. To run the same tests on MariaDB, as in production and
+including the full-text search, start an empty throwaway server first:
+
+```shell
+docker run -d --rm --name wrw-test-db -e MARIADB_ROOT_PASSWORD=test -e MARIADB_DATABASE=wildrovers_test -p 127.0.0.1:33099:3306 mariadb:12.3 --character-set-server=utf8mb4
+./mvnw test "-Dquarkus.test.profile=test,mariadb"
+docker stop wrw-test-db
+```
+
+The tests drop and create the schema: never point them at a database that holds real data.
+`MARIADB_TEST_HOST` (`host:port`) and `MARIADB_TEST_DB` select another server or database.
 
 ## Building the Docker image
 
@@ -92,7 +101,24 @@ docker build -f src/main/docker/Dockerfile.native-multistage -t wildrovers-backe
 The GitHub Actions workflow `.github/workflows/build-native.yml` builds the
 native executable and publishes the Linux AMD64 image when a tag points to a
 commit on `master`, as `ghcr.io/voxel07/wildrovers-backend:<tag>` and
-`ghcr.io/voxel07/wildrovers-backend:latest`.
+`ghcr.io/voxel07/wildrovers-backend:latest`. A tag on any other commit fails the
+workflow.
+
+Before publishing, the workflow starts the image once (`.github/smoke/smoke_test.py`):
+MariaDB with a database built from `migrations/`, the environment of
+`docker-compose.yml`, then sign-up, login, forum, search, poll, order, event,
+packing list, Teamkasse and image uploads. It runs locally too and takes about
+half a minute (Docker, Python 3 and openssl needed):
+
+```shell
+python .github/smoke/smoke_test.py wildrovers-backend
+```
+
+## Database
+
+Production never changes the schema itself. How to set up a new database, which
+rights the two database users need and in which order the SQL files are applied is
+described in [migrations/README.md](migrations/README.md).
 
 ## DIY Calendar
 
@@ -112,10 +138,14 @@ can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
 ## Security configuration
 
 * **Database user.** Run the backend as a dedicated database user that only has
-  `SELECT, INSERT, UPDATE, DELETE` on the application database, not as `root`. Give `CREATE, ALTER, INDEX`
-  only to the account that applies the SQL files in `migrations/` by hand (production validates the schema
-  and never changes it). Example:
-  `GRANT SELECT, INSERT, UPDATE, DELETE ON wildrovers.* TO 'wildrovers'@'%';`
+  `SELECT, INSERT, UPDATE, DELETE` on the application database, not as `root`. A second user applies the SQL
+  files by hand; [migrations/README.md](migrations/README.md) lists the statements for both.
+* **Reverse proxy.** The limits per address (logins, sign-ups, password resets) and the recorded login address
+  need the real client address. The backend takes it from `X-Forwarded-For`, but only when the request comes
+  from a proxy in `TRUSTED_PROXIES` (default: private networks), and only the entry your own proxy added:
+  `TRUSTED_PROXY_COUNT` is 1 with one reverse proxy and 2 with a CDN in front of it. To check it, log in and
+  compare `USER.lastLoginIp` with your own public address. Too low a count makes all visitors share one address
+  and its limits; too high a count lets clients choose their address.
 * **Keys.** In production `AUTH_SESSION_ENCRYPTION_KEY`, `NOTIFICATION_WEBHOOK_ENCRYPTION_KEY` and
   `FORUM_IMAGE_SIGNING_KEY` must each be at least 32 characters and must not be a placeholder from
   `.env.example`; otherwise the backend refuses to start. Generate them with `openssl rand -base64 48`.
@@ -177,7 +207,7 @@ The models serve multiple purposes thats why they are structured the following w
 # Upload storage
 
 See [upload limits, backups and recovery](docs/uploads-backup.md). Apply
-`migrations/2026-10-22_review_low_fixes.sql` after the medium-fixes migration and
+`migrations/2026-10-22_review_small_fixes.sql` after the medium-fixes migration and
 before deploying this backend: answer `editDate` is now epoch milliseconds and
 the unused `FORUM_PICTURE` table is archived and retired. Set
 `IMMICH_ALLOWED_HOST` to restrict album links to the exact Immich hostname.

@@ -62,20 +62,20 @@ class PerfSecurityReviewTest {
         mailbox.clear();
         clear();
         String hash = BcryptUtil.bcryptHash("test1234");
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,birthday,lastLoginIp,lastLoginCountry) VALUES "
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,birthday,lastLoginIp,lastLoginCountry) VALUES "
                 + "(980,'review-local@test.local','reviewLocal','test1234','Review','Local','Besucher',true,0,false,false,'1990-01-01','203.0.113.9','Germany'),"
                 + "(981,'review-board@test.local','reviewBoard','test1234','Review','Board','Besucher',true,0,false,false,null,null,null),"
                 + "(982,'review-unverified@test.local','reviewUnverified','test1234','Review','Unverified','Besucher',true,0,false,false,null,null,null)")
-                .executeUpdate();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,oidcIssuer,oidcSubject) VALUES "
+                .execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,oidcIssuer,oidcSubject) VALUES "
                 + "(983,'review-oidc@test.local','reviewOidc','test1234','Review','Oidc','Mitglied',true,0,false,false,'https://idp.test/','sub-983')")
-                .executeUpdate();
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES "
+                .execute();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES "
                 + "(980,:p,true,'111111',0,980),(981,:p,true,'222222',0,981),(982,:p,false,'123456',:now,982),(983,:p,true,'444444',0,983)")
                 .setParameter("p", hash)
                 .setParameter("now", System.currentTimeMillis())
-                .executeUpdate();
-        em.createNativeQuery("INSERT INTO \"PHONE\" (id,number,type,user_id) VALUES (980,'+49 123 980','mobil',980)").executeUpdate();
+                .execute();
+        em.createNativeStatement("INSERT INTO \"PHONE\" (id,number,type,user_id) VALUES (980,'+49 123 980','mobil',980)").execute();
         accountSnapshots.invalidateAll();
         teamMembers.invalidateAll().await().indefinitely();
     }
@@ -89,11 +89,11 @@ class PerfSecurityReviewTest {
     }
 
     private void clear() {
-        em.createNativeQuery("DELETE FROM AUTH_SESSION WHERE user_id BETWEEN 980 AND 989").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"PHONE\" WHERE user_id BETWEEN 980 AND 989").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 980 AND 989").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id BETWEEN 980 AND 989 OR userName = 'reviewNewName'").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"EMAIL_SEND_LOG\"").executeUpdate();
+        em.createNativeStatement("DELETE FROM AUTH_SESSION WHERE user_id BETWEEN 980 AND 989").execute();
+        em.createNativeStatement("DELETE FROM \"PHONE\" WHERE user_id BETWEEN 980 AND 989").execute();
+        em.createNativeStatement("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 980 AND 989").execute();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id BETWEEN 980 AND 989 OR userName = 'reviewNewName'").execute();
+        em.createNativeStatement("DELETE FROM \"EMAIL_SEND_LOG\"").execute();
     }
 
     private Response login(String user, String password) {
@@ -229,7 +229,7 @@ class PerfSecurityReviewTest {
         Files.write(background, new byte[] { 1 });
         given().get("/user/photo/980").then().statusCode(200);
 
-        userOrm.deleteUserWithOptions(980L, true, true, false, true, false);
+        userOrm.deleteUserWithOptions(980L, true, true, false, true, false, null);
 
         assertFalse(Files.exists(photo));
         assertFalse(Files.exists(background));
@@ -240,6 +240,12 @@ class PerfSecurityReviewTest {
         assertTrue(deleted.getEmail().endsWith("@deleted.invalid"));
         assertNull(deleted.getBirthday());
         assertNull(deleted.getLastLoginIp());
+        assertEquals("geloescht-980", deleted.getPassword());
+        assertNull(deleted.getRegDate());
+        assertNull(deleted.getMemberSince());
+        assertNull(deleted.getLastLogin());
+        assertNull(deleted.getLastSeen());
+        assertNull(deleted.getVisitedOps());
         assertEquals(0L, ((Number) em.createNativeQuery("SELECT COUNT(*) FROM \"PHONE\" WHERE user_id = 980")
                 .getSingleResult()).longValue());
     }

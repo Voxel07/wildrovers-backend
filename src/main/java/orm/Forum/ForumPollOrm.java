@@ -29,7 +29,11 @@ public class ForumPollOrm {
     /** Longest question or option text. */
     public static final int MAX_TEXT_LENGTH = 255;
     public static final String TEXT_TOO_LONG = "Ein Text darf höchstens " + MAX_TEXT_LENGTH + " Zeichen lang sein.";
+    public static final String OPTION_WITHOUT_TEXT = "Jede Option braucht einen Text. Entferne Optionen, die du nicht mehr brauchst.";
     public static final String ANONYMITY_LOCKED = "Die Anonymität kann nach der ersten Stimme nicht mehr aufgehoben werden.";
+
+    private static final java.util.regex.Pattern HTTP_LINK =
+            java.util.regex.Pattern.compile("(?i)https?://[^\\s\\p{Cc}/?#\\\\<>\"]+([/?#][^\\s\\p{Cc}<>\"]*)?");
 
     @Inject
     EntityManager em;
@@ -50,9 +54,9 @@ public class ForumPollOrm {
         }
         if (poll.getOptions() != null) {
             for (PollOptions option : poll.getOptions()) {
-                if (option.getOptionText() == null) continue;
                 String text = HtmlSanitizer.plainText(option.getOptionText());
-                if (text != null && text.length() > MAX_TEXT_LENGTH) {
+                if (text == null || text.isBlank()) return OPTION_WITHOUT_TEXT;
+                if (text.length() > MAX_TEXT_LENGTH) {
                     return TEXT_TOO_LONG;
                 }
                 option.setOptionText(text);
@@ -134,23 +138,15 @@ public class ForumPollOrm {
         if (link.length() > Polls.LINK_MAX_LENGTH) {
             return "Der Link darf höchstens " + Polls.LINK_MAX_LENGTH + " Zeichen lang sein.";
         }
-        try {
-            java.net.URI uri = new java.net.URI(link);
-            String scheme = uri.getScheme();
-            if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
-                    || uri.getHost() == null) {
-                return "Der Link muss mit http:// oder https:// beginnen.";
-            }
-        } catch (java.net.URISyntaxException _) {
-            return "Der Link ist keine gültige Adresse.";
+        // Not java.net.URI: it refuses characters that shops use and browsers accept (|, [], umlauts, _ in the host).
+        if (!HTTP_LINK.matcher(link).matches()) {
+            return "Der Link muss mit http:// oder https:// beginnen und darf keine Leerzeichen enthalten.";
         }
         return null;
     }
 
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "poll-voted-options")
-    })
+    @CacheInvalidateAll(cacheName = "poll-voted-options")
     @WithSpan
     public Response createPoll(Long postId, Polls poll, Long userId) {
         Telemetry.attrs("forum.post.id", postId, "user.id", userId);
@@ -169,8 +165,8 @@ public class ForumPollOrm {
                     .build();
         }
 
-        // Check if user is creator of post or admin
-        if (!post.getCreatorObj().getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) {
+        // Check if user is creator of post or admin (a deleted member's post has no creator)
+        if (!isPostCreator(post, userId) && !model.Users.Roles.isModerator(user.getRole())) {
             return Response.status(Response.Status.FORBIDDEN).entity("Nicht berechtigt").build();
         }
 
@@ -202,9 +198,7 @@ public class ForumPollOrm {
     }
 
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "poll-voted-options")
-    })
+    @CacheInvalidateAll(cacheName = "poll-voted-options")
     @WithSpan
     public Response vote(Long pollId, List<Long> optionIds, Long userId) {
         Telemetry.attrs("poll.id", pollId, "poll.option.ids", optionIds, "poll.option.count", optionIds != null ? optionIds.size() : 0, "user.id", userId);
@@ -257,26 +251,26 @@ public class ForumPollOrm {
         }
 
         // Remove previous votes in this poll by this user
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE user_id = :userId AND option_id IN "
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE user_id = :userId AND option_id IN "
                 + "(SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id = :pollId)")
-                .setParameter("userId", userId).setParameter("pollId", pollId).executeUpdate();
+                .setParameter("userId", userId).setParameter("pollId", pollId).execute();
 
         // Add user to new selected options
         for (Long optionId : new java.util.LinkedHashSet<>(optionIds)) {
-            em.createNativeQuery("INSERT INTO FORUM_POLL_OPTION_VOTES (option_id, user_id) VALUES (:optionId, :userId)")
-                    .setParameter("optionId", optionId).setParameter("userId", userId).executeUpdate();
+            em.createNativeStatement("INSERT INTO FORUM_POLL_OPTION_VOTES (option_id, user_id) VALUES (:optionId, :userId)")
+                    .setParameter("optionId", optionId).setParameter("userId", userId).execute();
         }
         // The stored counters follow the join table.
-        em.createNativeQuery("UPDATE FORUM_POLL_OPTIONS SET votes = (SELECT COUNT(*) FROM FORUM_POLL_OPTION_VOTES v "
+        em.createNativeStatement("UPDATE FORUM_POLL_OPTIONS SET votes = (SELECT COUNT(*) FROM FORUM_POLL_OPTION_VOTES v "
                 + "WHERE v.option_id = FORUM_POLL_OPTIONS.id) WHERE poll_id = :pollId")
-                .setParameter("pollId", pollId).executeUpdate();
+                .setParameter("pollId", pollId).execute();
 
         // Ensure user is in votedUsers list of the poll
         Long pollVotes = em.createQuery("SELECT COUNT(u) FROM Polls p JOIN p.votedUsers u WHERE p.id = :pollId AND u.id = :userId",
                 Long.class).setParameter("pollId", pollId).setParameter("userId", userId).getSingleResult();
         if (pollVotes == 0) {
-            em.createNativeQuery("INSERT INTO FORUM_POLL_VOTES (poll_id, user_id) VALUES (:pollId, :userId)")
-                    .setParameter("pollId", pollId).setParameter("userId", userId).executeUpdate();
+            em.createNativeStatement("INSERT INTO FORUM_POLL_VOTES (poll_id, user_id) VALUES (:pollId, :userId)")
+                    .setParameter("pollId", pollId).setParameter("userId", userId).execute();
         }
 
         // Return fresh poll details with updated vote counts. The options are serialised after the
@@ -349,8 +343,12 @@ public class ForumPollOrm {
 
     private static boolean isCreator(Polls poll, Long userId) {
         if (poll.getCreatorId() != null) return poll.getCreatorId().equals(userId);
-        User postCreator = poll.getPost().getCreatorObj();
-        return postCreator != null && userId.equals(postCreator.getId());
+        return isPostCreator(poll.getPost(), userId);
+    }
+
+    private static boolean isPostCreator(ForumPost post, Long userId) {
+        User creator = post.getCreatorObj();
+        return creator != null && creator.getId().equals(userId);
     }
 
     @Transactional
@@ -374,9 +372,7 @@ public class ForumPollOrm {
      * Existing options not present in the update are deleted along with their votes.
      */
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "poll-voted-options")
-    })
+    @CacheInvalidateAll(cacheName = "poll-voted-options")
     @WithSpan
     public Response updatePoll(Long pollId, Polls updatedPoll, Long userId) {
         Telemetry.attrs("poll.id", pollId, "user.id", userId);
@@ -474,8 +470,8 @@ public class ForumPollOrm {
             PollOptions existing = optionIterator.next();
             if (!keptOptionIds.contains(existing.getId())) {
                 // Delete votes for this option first
-                em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id = :optId")
-                    .setParameter("optId", existing.getId()).executeUpdate();
+                em.createNativeStatement("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id = :optId")
+                    .setParameter("optId", existing.getId()).execute();
                 optionIterator.remove();
                 em.remove(existing);
             }
@@ -487,9 +483,7 @@ public class ForumPollOrm {
     }
 
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "poll-voted-options")
-    })
+    @CacheInvalidateAll(cacheName = "poll-voted-options")
     @WithSpan
     public Response deletePoll(Long pollId, Long userId) {
         Telemetry.attrs("poll.id", pollId, "user.id", userId);
@@ -508,20 +502,24 @@ public class ForumPollOrm {
             return Response.status(Response.Status.NOT_FOUND).entity("Zugehöriger Post nicht gefunden").build();
         }
 
-        // Only post creator or admin can delete
-        if (!post.getCreatorObj().getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) {
+        if (!canView(poll, user.getRole())) {
+            return Response.status(Response.Status.NOT_FOUND).entity("Umfrage nicht gefunden").build();
+        }
+
+        // Only post creator or admin can delete (a deleted member's post has no creator)
+        if (!isPostCreator(post, userId) && !model.Users.Roles.isModerator(user.getRole())) {
             return Response.status(Response.Status.FORBIDDEN).entity("Nicht berechtigt").build();
         }
 
         // Delete poll option votes
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id IN (SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id = :pollId)")
-                .setParameter("pollId", pollId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id IN (SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id = :pollId)")
+                .setParameter("pollId", pollId).execute();
         // Delete poll votes
-        em.createNativeQuery("DELETE FROM FORUM_POLL_VOTES WHERE poll_id = :pollId")
-                .setParameter("pollId", pollId).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_VOTES WHERE poll_id = :pollId")
+                .setParameter("pollId", pollId).execute();
         // Delete poll options
-        em.createQuery("DELETE FROM PollOptions o WHERE o.poll.id = :pollId")
-                .setParameter("pollId", pollId).executeUpdate();
+        em.createStatement("DELETE FROM PollOptions o WHERE o.poll.id = :pollId")
+                .setParameter("pollId", pollId).execute();
         // Remove poll from post's collection to satisfy orphanRemoval / cascade
         post.getPolls().remove(poll);
         em.merge(post);

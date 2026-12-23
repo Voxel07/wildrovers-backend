@@ -83,7 +83,7 @@ public class GeoIPService {
         }
         try {
             return reader.tryCountry(address)
-                    .map(r -> r.getCountry().getName())
+                    .map(r -> r.country().name())
                     .filter(name -> name != null && !name.isBlank())
                     .orElse("Unknown");
         } catch (Exception _) {

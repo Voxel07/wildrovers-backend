@@ -135,7 +135,7 @@ public class FeeResource {
         if (req == null || req.year == null) {
             return Response.status(400).entity("Bitte das Beitragsjahr angeben.").build();
         }
-        int thisYear = LocalDate.now().getYear();
+        int thisYear = tools.Time.today().getYear();
         if (req.year < 2000 || req.year > thisYear + 2) {
             return Response.status(400).entity("Bitte ein gültiges Beitragsjahr angeben.").build();
         }
@@ -181,7 +181,7 @@ public class FeeResource {
         if (req == null || !TreasuryResource.ACCOUNTS.contains(req.account)) {
             return Response.status(400).entity("Bitte angeben, wohin du bezahlt hast (Bankkonto oder PayPal).").build();
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = tools.Time.today();
         if (req.paidOn == null || req.paidOn.getYear() < 2000 || req.paidOn.isAfter(today)) {
             return Response.status(400).entity("Bitte das Datum der Zahlung angeben (nicht in der Zukunft).").build();
         }
@@ -241,8 +241,8 @@ public class FeeResource {
             return Response.status(400).entity("Bitte das Konto wählen (Bankkonto oder PayPal).").build();
         }
         LocalDate date = body.date != null ? body.date
-                : reported != null && reported.paidOn() != null ? reported.paidOn() : LocalDate.now();
-        if (date.getYear() < 2000 || date.isAfter(LocalDate.now().plusYears(1))) {
+                : reported != null && reported.paidOn() != null ? reported.paidOn() : tools.Time.today();
+        if (date.getYear() < 2000 || date.isAfter(tools.Time.today().plusYears(1))) {
             return Response.status(400).entity("Bitte ein gültiges Datum angeben.").build();
         }
         TreasuryEntry entry = feeOrm.approve(id, userId, user, amount, account, date);

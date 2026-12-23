@@ -273,7 +273,7 @@ public class ForumPostResource {
         if (user == null || !Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Vorstand und Admins dürfen das").build();
         if (postId == null) return Response.status(400).entity("Es muss ein Post angegeben werden").build();
         AuditLogger.crud(user.getUserName(), user.getId(), pinned ? "PIN" : "UNPIN", "Post", postId);
-        return forumPostOrm.setPinned(postId, pinned);
+        return forumPostOrm.setPinned(postId, pinned, user.getRole());
     }
 
     /** Locks ({@code locked=true}) or unlocks a post: a locked post takes no new answers from members. */
@@ -286,7 +286,7 @@ public class ForumPostResource {
         if (user == null || !Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Vorstand und Admins dürfen das").build();
         if (postId == null) return Response.status(400).entity("Es muss ein Post angegeben werden").build();
         AuditLogger.crud(user.getUserName(), user.getId(), locked ? "LOCK" : "UNLOCK", "Post", postId);
-        return forumPostOrm.setLocked(postId, locked);
+        return forumPostOrm.setLocked(postId, locked, user.getRole());
     }
 
     /** Moves a post with everything attached to it into another topic. */

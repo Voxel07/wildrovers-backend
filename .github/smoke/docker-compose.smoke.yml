@@ -1,0 +1,15 @@
+# Used by smoke_test.py on top of docker-compose.yml: the image under test, its own networks and a
+# port on localhost. Everything else, above all the environment, is the production configuration.
+services:
+  backend:
+    image: "${SMOKE_IMAGE}"
+    container_name: "${SMOKE_PROJECT}-backend"
+    restart: "no"
+    ports:
+      - "127.0.0.1::8080"
+
+networks:
+  mariadb_network:
+    name: "${SMOKE_PROJECT}-db"
+  proxy_network:
+    name: "${SMOKE_PROJECT}-proxy"

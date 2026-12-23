@@ -83,19 +83,19 @@ class PerformanceFixesTest {
     void setup() {
         clear();
         String user = "INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ";
-        em.createNativeQuery(user
+        em.createNativeStatement(user
                 + "(9500,'perf-poster@test.local','perfPoster','x','Perf','Poster','Mitglied',true,0,false,false),"
                 + "(9501,'perf-voter1@test.local','perfVoter1','x','Perf','Voter1','Mitglied',true,0,false,false),"
                 + "(9502,'perf-voter2@test.local','perfVoter2','x','Perf','Voter2','Mitglied',true,0,false,false),"
-                + "(9503,'perf-board@test.local','perfBoard','x','Perf','Board','Vorstand',true,0,true,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES "
-                + "(9500,'PerfPublic',0,1,9500,'Besucher',9500)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_TOPIC (id,topic,creationDate,postCount,views,user_id,category_id,special_type) VALUES "
-                + "(9500,'PerfTopic',0,1,0,9500,9500,NULL)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POSTS (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES "
-                + "(9500,'Perf post','<p>Text</p>',0,0,0,0,9500,9500)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POLLS (id,question,post_id,allow_multiple,anonymous,creator_id) VALUES (9500,'Where?',9500,false,false,9500)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POLL_OPTIONS (id,option_text,votes,poll_id) VALUES (9500,'Berlin',0,9500),(9501,'Hamburg',0,9500)").executeUpdate();
+                + "(9503,'perf-board@test.local','perfBoard','x','Perf','Board','Vorstand',true,0,true,false)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES "
+                + "(9500,'PerfPublic',0,1,9500,'Besucher',9500)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_TOPIC (id,topic,creationDate,postCount,views,user_id,category_id,special_type) VALUES "
+                + "(9500,'PerfTopic',0,1,0,9500,9500,NULL)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_POSTS (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES "
+                + "(9500,'Perf post','<p>Text</p>',0,0,0,0,9500,9500)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_POLLS (id,question,post_id,allow_multiple,anonymous,creator_id) VALUES (9500,'Where?',9500,false,false,9500)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_POLL_OPTIONS (id,option_text,votes,poll_id) VALUES (9500,'Berlin',0,9500),(9501,'Hamburg',0,9500)").execute();
         accountSnapshots.invalidateAll();
     }
 
@@ -108,17 +108,17 @@ class PerformanceFixesTest {
 
     private void clear() {
         String polls = "SELECT id FROM FORUM_POLLS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)";
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id IN (SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id IN (" + polls + "))").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POLL_VOTES WHERE poll_id IN (" + polls + ")").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id IN (" + polls + ")").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_ANSWERS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)").executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id IN (SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id IN (" + polls + "))").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_VOTES WHERE poll_id IN (" + polls + ")").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id IN (" + polls + ")").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLLS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)").execute();
+        em.createNativeStatement("DELETE FROM FORUM_ANSWERS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)").execute();
         // Answering marks the post as read for its author.
-        em.createNativeQuery("DELETE FROM FORUM_POST_VIEWS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POSTS WHERE topic_id = 9500").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_TOPIC WHERE id = 9500").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_CATEGORY WHERE id = 9500 OR category = 'Topf & Deckel'").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id BETWEEN 9500 AND 9599").executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POST_VIEWS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id = 9500)").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POSTS WHERE topic_id = 9500").execute();
+        em.createNativeStatement("DELETE FROM FORUM_TOPIC WHERE id = 9500").execute();
+        em.createNativeStatement("DELETE FROM FORUM_CATEGORY WHERE id = 9500 OR category = 'Topf & Deckel'").execute();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id BETWEEN 9500 AND 9599").execute();
     }
 
     // ── Poll votes without loading voter lists ─────────────────────────────────
@@ -146,9 +146,9 @@ class PerformanceFixesTest {
     @TestSecurity(user = "perfVoter2", roles = "Mitglied")
     void secondVoterAddsToTheCounter() {
         QuarkusTransaction.requiringNew().run(() -> {
-            em.createNativeQuery("INSERT INTO FORUM_POLL_OPTION_VOTES (option_id, user_id) VALUES (9501, 9501)").executeUpdate();
-            em.createNativeQuery("UPDATE FORUM_POLL_OPTIONS SET votes = 1 WHERE id = 9501").executeUpdate();
-            em.createNativeQuery("INSERT INTO FORUM_POLL_VOTES (poll_id, user_id) VALUES (9500, 9501)").executeUpdate();
+            em.createNativeStatement("INSERT INTO FORUM_POLL_OPTION_VOTES (option_id, user_id) VALUES (9501, 9501)").execute();
+            em.createNativeStatement("UPDATE FORUM_POLL_OPTIONS SET votes = 1 WHERE id = 9501").execute();
+            em.createNativeStatement("INSERT INTO FORUM_POLL_VOTES (poll_id, user_id) VALUES (9500, 9501)").execute();
         });
         given().queryParam("poll", 9500).queryParam("option", 9501).post("/forum/poll/vote").then().statusCode(200)
                 .body("options.find { it.id == 9501 }.votes", is(2));
@@ -281,6 +281,17 @@ class PerformanceFixesTest {
                 .put("/forum/post").then().statusCode(400).body("message", is("Der Beitrag ist zu lang."));
         assertEquals(0, tmpDirs(9500).size());
 
+        // Images over a limit or unreadable ones are refused with a reason instead of disappearing.
+        String image = "<img src=\"" + pngDataUri() + "\">";
+        for (var refused : Map.of(image.repeat(11), "Höchstens 10 Bilder",
+                image + "<img src=\"data:image/png;base64,AAAA\">", "Bild 2 konnte nicht gelesen werden",
+                "<img src=\"data:image/png;base64," + "A".repeat(7_000_000) + "\">", "Bild 1 ist zu groß").entrySet()) {
+            given().contentType(ContentType.JSON).queryParam("topic", 9500)
+                    .body(Map.of("title", "Refused", "content", refused.getKey()))
+                    .put("/forum/post").then().statusCode(400).body("message", containsString(refused.getValue()));
+            assertEquals(0, tmpDirs(9500).size());
+        }
+
         // An answer with an image works, and a rejected one (unknown post) leaves nothing.
         given().contentType(ContentType.JSON).queryParam("post", postId)
                 .body(Map.of("content", content)).put("/forum/answer").then().statusCode(201);
@@ -322,8 +333,8 @@ class PerformanceFixesTest {
         long now = System.currentTimeMillis();
         int oldWithReceipt = NotificationPurge.BATCH_SIZE + 150;
         QuarkusTransaction.requiringNew().run(() -> {
-            em.createQuery("DELETE FROM NotificationReceipt").executeUpdate();
-            em.createQuery("DELETE FROM NotificationItem").executeUpdate();
+            em.createStatement("DELETE FROM NotificationReceipt").execute();
+            em.createStatement("DELETE FROM NotificationItem").execute();
             model.User user = em.find(model.User.class, 9500L);
             for (int i = 0; i < oldWithReceipt; i++) {
                 NotificationReceipt receipt = new NotificationReceipt();
@@ -349,8 +360,8 @@ class PerformanceFixesTest {
         assertEquals(1L, count("SELECT COUNT(*) FROM NOTIFICATION_ITEM"));
         assertEquals(1L, count("SELECT COUNT(*) FROM NOTIFICATION_RECEIPT"));
         QuarkusTransaction.requiringNew().run(() -> {
-            em.createQuery("DELETE FROM NotificationReceipt").executeUpdate();
-            em.createQuery("DELETE FROM NotificationItem").executeUpdate();
+            em.createStatement("DELETE FROM NotificationReceipt").execute();
+            em.createStatement("DELETE FROM NotificationItem").execute();
         });
     }
 
@@ -370,7 +381,7 @@ class PerformanceFixesTest {
     @Test
     void treasuryBalancesAreSummedByTheDatabase() {
         QuarkusTransaction.requiringNew().run(() -> {
-            em.createQuery("DELETE FROM TreasuryEntry").executeUpdate();
+            em.createStatement("DELETE FROM TreasuryEntry").execute();
             em.persist(booking("IN", "BANK", null, "100.50"));
             em.persist(booking("IN", "BANK", null, "20.00"));
             em.persist(booking("OUT", "BANK", null, "30.25"));
@@ -381,7 +392,7 @@ class PerformanceFixesTest {
         assertEquals(0, new BigDecimal("50.25").compareTo(balances.get("BANK")), balances.toString());
         assertEquals(0, new BigDecimal("50.00").compareTo(balances.get("PAYPAL")), balances.toString());
         assertEquals(List.of("BANK", "PAYPAL"), List.copyOf(balances.keySet()));
-        QuarkusTransaction.requiringNew().run(() -> em.createQuery("DELETE FROM TreasuryEntry").executeUpdate());
+        QuarkusTransaction.requiringNew().run(() -> em.createStatement("DELETE FROM TreasuryEntry").execute());
         Map<String, BigDecimal> empty = treasuryOrm.balances(List.of("BANK", "PAYPAL"));
         assertEquals(0, BigDecimal.ZERO.compareTo(empty.get("BANK")));
     }
@@ -429,7 +440,7 @@ class PerformanceFixesTest {
 
             // The listed check is cached per user for a minute, but a change of the account clears it.
             QuarkusTransaction.requiringNew().run(() ->
-                    em.createNativeQuery("UPDATE \"USER\" SET isBlocked = true WHERE id = 9500").executeUpdate());
+                    em.createNativeStatement("UPDATE \"USER\" SET isBlocked = true WHERE id = 9500").execute());
             accountSnapshots.invalidate(9500L);
             given().get("/user/photo/9500").then().statusCode(404);
         } finally {

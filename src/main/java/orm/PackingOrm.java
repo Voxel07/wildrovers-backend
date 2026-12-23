@@ -39,6 +39,10 @@ public class PackingOrm {
 
     @Inject EntityManager em;
 
+    /** Event dates are local wall-clock times of the team (as in EventOrm). */
+    @org.eclipse.microprofile.config.inject.ConfigProperty(name = "notification.time-zone", defaultValue = "Europe/Berlin")
+    java.time.ZoneId timeZone;
+
     public record InventoryData(Long id, String name, int quantity, String storageLocation, LocalDate purchaseDate,
                                 String purchaseLocation, BigDecimal purchasePrice, String category,
                                 BigDecimal unitPrice, BigDecimal totalPrice) {}
@@ -47,14 +51,21 @@ public class PackingOrm {
     /** {@code id} identifies an entry to keep when editing a list. */
     public record EntryData(Long id, String name, int quantity, boolean shared, Long inventoryId,
                             String category, MaterialSetGroup materialSet) {}
-    public record TemplateData(Long id, String name, List<EntryData> items, String category) {}
+    /**
+     * {@code revision} identifies the saved state of the list. Sent back when saving, the save is
+     * refused if someone else changed the list since. {@code discardPledges} (requests only) confirms
+     * that removed items lose their pledges and ticks.
+     */
+    public record TemplateData(Long id, String name, List<EntryData> items, String category,
+                               String revision, Boolean discardPledges) {}
     public record CheckInput(int quantity, int packedQuantity, boolean fromInventory) {}
     public record Contribution(String member, boolean mine, int quantity, int packedQuantity, boolean fromInventory) {}
     public record EventEntry(Long id, String name, int quantity, boolean shared, Long inventoryId, String storageLocation,
                              Integer inventoryQuantity, boolean checked, List<Contribution> contributions,
                              String category, String inventoryCategory, MaterialSetGroup materialSet) {}
     /** A template or set copied to an event; its items can be changed for that event only. */
-    public record AttachedList(Long id, String name, String category, boolean assembly, List<EventEntry> items) {}
+    public record AttachedList(Long id, String name, String category, boolean assembly, List<EventEntry> items,
+                               String revision) {}
     /**
      * {@code canAttach}: the viewer may attach another list; {@code canManage}: the viewer may edit
      * or remove the attached lists. {@code lists} are in the order they were attached.
@@ -125,6 +136,7 @@ public class PackingOrm {
         String name = validateList(input, assembly ? "Setname" : "Vorlagenname");
         PackingList list = id == null ? new PackingList() : lockTemplate(id, assembly);
         Map<Long, PackingEntry> existing = id == null ? Map.of() : lockEntries(id);
+        requireUnchanged(list, existing.values(), input);
         if ((id == null || !list.name.equalsIgnoreCase(name))
                 && em.createQuery("SELECT COUNT(l) FROM PackingList l WHERE l.event IS NULL AND l.assembly = :assembly"
                         + " AND l.name = :name AND l.id <> :id", Long.class)
@@ -136,7 +148,7 @@ public class PackingOrm {
         list.name = name;
         list.category = optionalText(input.category(), 100, "Kategorie");
         list.assembly = assembly;
-        replaceEntries(list, existing, input.items());
+        replaceEntries(list, existing, input);
         if (id == null) em.persist(list);
         em.flush();
         return templateData(list);
@@ -194,7 +206,36 @@ public class PackingOrm {
     }
 
     private static TemplateData templateData(PackingList list) {
-        return new TemplateData(list.id, list.name, list.entries.stream().map(PackingOrm::entryData).toList(), list.category);
+        return new TemplateData(list.id, list.name, list.entries.stream().map(PackingOrm::entryData).toList(), list.category,
+                revision(list, list.entries), null);
+    }
+
+    /** Fingerprint of everything the list form edits (not of pledges, which change all the time). */
+    private static String revision(PackingList list, Collection<PackingEntry> entries) {
+        StringBuilder state = new StringBuilder();
+        append(state, list.name, list.category);
+        entries.stream().sorted(java.util.Comparator.comparing((PackingEntry entry) -> entry.id)).forEach(entry ->
+                append(state, entry.id, entry.name, entry.quantity, entry.shared,
+                        entry.inventory == null ? null : entry.inventory.id, entry.category,
+                        entry.materialSetGroup, entry.materialSetName));
+        try {
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(state.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(hash, 0, 16);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void append(StringBuilder state, Object... values) {
+        for (Object value : values) state.append(value == null ? "" : value).append('\u0000');
+    }
+
+    private static void requireUnchanged(PackingList list, Collection<PackingEntry> entries, TemplateData input) {
+        if (list.id != null && input.revision() != null && !input.revision().equals(revision(list, entries))) {
+            throw error(409, "„" + list.name + "“ wurde inzwischen von jemand anderem geändert. Deine Änderungen"
+                    + " sind noch nicht gespeichert: Schließe das Formular, öffne es neu und trage sie noch einmal ein.");
+        }
     }
 
     private static EntryData entryData(PackingEntry item) {
@@ -286,7 +327,9 @@ public class PackingOrm {
                 .getSingleResult() > 0) {
             throw error(409, "An dieses Event ist bereits eine Packliste mit diesem Namen angehängt.");
         }
-        replaceEntries(list, lockEntries(list.id), input.items());
+        Map<Long, PackingEntry> existing = lockEntries(list.id);
+        requireUnchanged(list, existing.values(), input);
+        replaceEntries(list, existing, input);
         list.name = name;
         list.category = optionalText(input.category(), 100, "Kategorie");
         em.flush();
@@ -301,12 +344,17 @@ public class PackingOrm {
         return entries;
     }
 
-    private void replaceEntries(PackingList list, Map<Long, PackingEntry> existing, List<EntryData> items) {
+    private void replaceEntries(PackingList list, Map<Long, PackingEntry> existing, TemplateData input) {
+        List<EntryData> items = input.items();
         Map<Long, Long> reserved = new HashMap<>();
         if (!existing.isEmpty()) {
+            // A template serves every event of its name. Events that are over must not block changes.
+            java.time.LocalDateTime since = list.event != null ? java.time.LocalDateTime.of(1, 1, 1, 0, 0)
+                    : LocalDate.now(timeZone).atStartOfDay();
             for (Object[] row : em.createQuery("SELECT c.entry.id, SUM(c.quantity) FROM PackingCheck c"
-                            + " WHERE c.entry.list.id = :list GROUP BY c.entry.id, c.event.id", Object[].class)
-                    .setParameter("list", list.id).getResultList()) {
+                            + " WHERE c.entry.list.id = :list AND COALESCE(c.event.eventEndDate, c.event.eventDate) >= :since"
+                            + " GROUP BY c.entry.id, c.event.id", Object[].class)
+                    .setParameter("list", list.id).setParameter("since", since).getResultList()) {
                 reserved.merge((Long) row[0], (Long) row[1], Math::max);
             }
         }
@@ -330,13 +378,27 @@ public class PackingOrm {
             if (pledged != null && entry.shared && pledged > item.quantity()) {
                 throw error(409, "Für „" + entry.name + "“ sind schon " + pledged + " Stück zugesagt.");
             }
-            if (!entry.shared && entry.quantity != item.quantity()) {
+            if (entry.shared != item.shared()) {
+                // Only events that are over still have some: a pledge is no personal tick, nor the reverse.
+                em.createStatement("DELETE FROM PackingCheck c WHERE c.entry = :entry")
+                        .setParameter("entry", entry).execute();
+            } else if (!entry.shared && entry.quantity != item.quantity()) {
                 // A personal tick always covers the whole quantity (see saveCheck).
-                em.createQuery("UPDATE PackingCheck c SET c.quantity = :quantity, c.packedQuantity = :quantity"
+                em.createStatement("UPDATE PackingCheck c SET c.quantity = :quantity, c.packedQuantity = :quantity"
                                 + " WHERE c.entry = :entry")
-                        .setParameter("quantity", item.quantity()).setParameter("entry", entry).executeUpdate();
+                        .setParameter("quantity", item.quantity()).setParameter("entry", entry).execute();
             }
             applyEntry(entry, item, inventoryOf(item));
+        }
+        String pledged = existing.values().stream()
+                .filter(entry -> !kept.contains(entry.id) && reserved.containsKey(entry.id))
+                .map(entry -> "„" + entry.name + "“").sorted().collect(java.util.stream.Collectors.joining(", "));
+        if (!pledged.isEmpty() && !Boolean.TRUE.equals(input.discardPledges())) {
+            throw new WebApplicationException(Response.status(409).entity(
+                    tools.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                            .put("status", "error").put("code", "PLEDGES_LOST")
+                            .put("message", "Für " + pledged + " gibt es schon Zusagen oder Haken. Sie gehen verloren,"
+                                    + " wenn du die Gegenstände entfernst.")).build());
         }
         list.entries.removeIf(entry -> !kept.contains(entry.id));
         for (EntryData item : added) {
@@ -421,7 +483,8 @@ public class PackingOrm {
                 .map(row -> new OfferData((Long) row[0], (String) row[1], (String) row[2],
                         (String) row[4], viewer.getId().equals(row[3]), (String) row[5])).toList();
         List<AttachedList> attached = lists.stream()
-                .map(l -> new AttachedList(l.id, l.name, l.category, l.assembly, eventEntries(l, shared, checked)))
+                .map(l -> new AttachedList(l.id, l.name, l.category, l.assembly, eventEntries(l, shared, checked),
+                        revision(l, l.entries)))
                 .toList();
         return new EventList(event.getTitle(), canManage && lists.size() < MAX_EVENT_LISTS, canManage, attached,
                 standard == null ? null : standard.name, eventEntries(standard, shared, checked), offers);

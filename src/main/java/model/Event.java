@@ -41,6 +41,7 @@ public class Event {
 
     public static final int DESCRIPTION_MAX_LENGTH = 1000;
 
+    /** Plain text with line breaks, never HTML. */
     @Column(name = "description", length = DESCRIPTION_MAX_LENGTH)
     private String description;
 
@@ -55,10 +56,6 @@ public class Event {
     @Size(max = 255, message = "Der Veranstaltungsort darf höchstens 255 Zeichen lang sein.")
     @Column(name = "location")
     private String location;
-
-    /** Legacy response field for events synced before the calendar provider changed. */
-    @Column(name = "google_calendar_event_id")
-    private String googleCalendarEventId;
 
     @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
@@ -93,6 +90,18 @@ public class Event {
     @jakarta.persistence.Transient
     private model.Packing.PackingProgress packingProgress;
 
+    /** The reader's own answer (YES, NO, MAYBE); set per response, see EventResource#forReader. */
+    @jakarta.persistence.Transient
+    private String myAttendanceStatus;
+
+    public String getMyAttendanceStatus() {
+        return myAttendanceStatus;
+    }
+
+    public void setMyAttendanceStatus(String myAttendanceStatus) {
+        this.myAttendanceStatus = myAttendanceStatus;
+    }
+
     public model.Packing.PackingProgress getPackingProgress() {
         return packingProgress;
     }
@@ -116,7 +125,6 @@ public class Event {
         copy.eventDate = eventDate;
         copy.eventEndDate = eventEndDate;
         copy.location = location;
-        copy.googleCalendarEventId = googleCalendarEventId;
         copy.creator = creator;
         copy.forumPostUrl = forumPostUrl;
         copy.forumPostId = forumPostId;
@@ -172,14 +180,6 @@ public class Event {
 
     public void setLocation(String location) {
         this.location = location;
-    }
-
-    public String getGoogleCalendarEventId() {
-        return googleCalendarEventId;
-    }
-
-    public void setGoogleCalendarEventId(String googleCalendarEventId) {
-        this.googleCalendarEventId = googleCalendarEventId;
     }
 
     @JsonIgnore

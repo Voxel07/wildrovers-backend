@@ -24,31 +24,31 @@ class NotificationPreferenceResourceTest {
     @BeforeEach
     @Transactional
     void setup() {
-        em.createQuery("DELETE FROM NotificationReceipt").executeUpdate();
-        em.createQuery("DELETE FROM NotificationItem").executeUpdate();
-        em.createQuery("DELETE FROM NotificationPreference p WHERE p.user.id IN (950, 951, 952, 953)").executeUpdate();
-        em.createQuery("DELETE FROM UserWebhook w WHERE w.user.id IN (950, 951, 952, 953)").executeUpdate();
+        em.createStatement("DELETE FROM NotificationReceipt").execute();
+        em.createStatement("DELETE FROM NotificationItem").execute();
+        em.createStatement("DELETE FROM NotificationPreference p WHERE p.user.id IN (950, 951, 952, 953)").execute();
+        em.createStatement("DELETE FROM UserWebhook w WHERE w.user.id IN (950, 951, 952, 953)").execute();
         if (em.find(model.User.class, 950L) == null) {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (950,'notify@test.local','notifyTest','test1234','Notify','Test','Mitglied',true,0,false,false)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (950,'notify@test.local','notifyTest','test1234','Notify','Test','Mitglied',true,0,false,false)").execute();
         }
         if (em.find(model.User.class, 951L) == null) {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (951,'notify-admin@test.local','notifyAdmin','test1234','Notify','Admin','Admin',true,0,true,false)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (951,'notify-admin@test.local','notifyAdmin','test1234','Notify','Admin','Admin',true,0,true,false)").execute();
         }
         if (em.find(model.User.class, 952L) == null) {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (952,'notify-vorstand@test.local','notifyVorstand','test1234','Notify','Vorstand','Vorstand',true,0,true,false)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (952,'notify-vorstand@test.local','notifyVorstand','test1234','Notify','Vorstand','Vorstand',true,0,true,false)").execute();
         }
         if (em.find(model.User.class, 953L) == null) {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (953,'new-user@test.local','newNotifyUser','test1234','New','User','Besucher',true,0,false,false)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (953,'new-user@test.local','newNotifyUser','test1234','New','User','Besucher',true,0,false,false)").execute();
         }
     }
 
     @org.junit.jupiter.api.AfterEach
     @Transactional
     void cleanup() {
-        em.createQuery("DELETE FROM NotificationReceipt").executeUpdate();
-        em.createQuery("DELETE FROM NotificationItem").executeUpdate();
-        em.createQuery("DELETE FROM NotificationPreference p WHERE p.user.id IN (950, 951, 952, 953)").executeUpdate();
-        em.createQuery("DELETE FROM UserWebhook w WHERE w.user.id IN (950, 951, 952, 953)").executeUpdate();
+        em.createStatement("DELETE FROM NotificationReceipt").execute();
+        em.createStatement("DELETE FROM NotificationItem").execute();
+        em.createStatement("DELETE FROM NotificationPreference p WHERE p.user.id IN (950, 951, 952, 953)").execute();
+        em.createStatement("DELETE FROM UserWebhook w WHERE w.user.id IN (950, 951, 952, 953)").execute();
     }
 
     @Test
@@ -176,13 +176,13 @@ class NotificationPreferenceResourceTest {
     void subscriberWhoLostTheRoleBeforeTheMorningRunGetsNoMail() {
         persistPreference(951L, "SIGNUP", true, false);
         notificationService.recordSignup(em.find(model.User.class, 953L), "https://wildrovers.example");
-        em.createQuery("UPDATE User u SET u.role = 'Mitglied' WHERE u.id = 951").executeUpdate();
+        em.createStatement("UPDATE User u SET u.role = 'Mitglied' WHERE u.id = 951").execute();
         try {
             makeMorningRunDue();
             assertEquals(0, notificationService.prepareDueEmails());
             assertEquals(List.of(), signupRecipients());
         } finally {
-            em.createQuery("UPDATE User u SET u.role = 'Admin' WHERE u.id = 951").executeUpdate();
+            em.createStatement("UPDATE User u SET u.role = 'Admin' WHERE u.id = 951").execute();
         }
     }
 
@@ -193,8 +193,8 @@ class NotificationPreferenceResourceTest {
     }
 
     private void makeMorningRunDue() {
-        em.createQuery("UPDATE NotificationItem i SET i.emailFanoutAt = :due WHERE i.emailFanoutAt IS NOT NULL")
-                .setParameter("due", System.currentTimeMillis() - 1).executeUpdate();
+        em.createStatement("UPDATE NotificationItem i SET i.emailFanoutAt = :due WHERE i.emailFanoutAt IS NOT NULL")
+                .setParameter("due", System.currentTimeMillis() - 1).execute();
         em.clear();
     }
 

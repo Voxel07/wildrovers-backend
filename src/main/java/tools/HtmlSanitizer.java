@@ -130,7 +130,12 @@ public class HtmlSanitizer {
         if (html == null || html.isBlank()) return "";
         String spaced = BLOCK_END.matcher(html).replaceAll(" ");
         String text = plainText(spaced);
-        return text == null ? "" : WHITESPACE.matcher(text).replaceAll(" ").trim();
+        return text == null ? "" : collapseWhitespace(text);
+    }
+
+    /** Every run of whitespace, including no-break spaces, as one space; none at the ends. */
+    public static String collapseWhitespace(String text) {
+        return WHITESPACE.matcher(text).replaceAll(" ").trim();
     }
 
     /** Escapes plain text for use inside HTML (element content or a quoted attribute). */

@@ -159,9 +159,8 @@ public class AuthResource {
             sessions.revoke(session.getId());
             return denied();
         }
-        // In the grace window another tab already received the rotated refresh cookie.
-        return withSession(user, refresh.outcome() == AuthSessionOrm.Outcome.ROTATED ? refresh.newToken() : null,
-                session.getId());
+        // In the grace window this repeats the cookie of the first answer, which may never have arrived.
+        return withSession(user, refresh.newToken(), session.getId());
     }
 
     /**

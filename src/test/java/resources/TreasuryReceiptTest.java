@@ -40,12 +40,12 @@ class TreasuryReceiptTest {
     }
 
     private void addUser(long id, String name, String role) {
-        em.createNativeQuery("""
+        em.createNativeStatement("""
                 INSERT INTO "USER"
                 (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
                 VALUES (:id,:email,:name,'test1234','Receipt','Test',:role,true,0,false,false)
                 """).setParameter("id", id).setParameter("email", name + "@t.l")
-                .setParameter("name", name).setParameter("role", role).executeUpdate();
+                .setParameter("name", name).setParameter("role", role).execute();
     }
 
     private static byte[] image(String format, int width, int height) throws Exception {

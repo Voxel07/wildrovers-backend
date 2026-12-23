@@ -34,10 +34,10 @@ class ForumImprovementsTest {
 
     @BeforeEach @Transactional
     void reset() {
-        em.createNativeQuery("DELETE FROM FEE_ROUND WHERE fee_year = 1977").executeUpdate();
-        em.createQuery("DELETE FROM NotificationReceipt r WHERE r.user.id IN (7700,7701,7702,7703)").executeUpdate();
-        em.createQuery("DELETE FROM NotificationItem i WHERE i.entityId BETWEEN 7700 AND 7799 OR i.actorUserId IN (7700,7701,7702,7703)").executeUpdate();
-        em.createQuery("DELETE FROM NotificationPreference p WHERE p.user.id IN (7700,7701,7702,7703)").executeUpdate();
+        em.createNativeStatement("DELETE FROM FEE_ROUND WHERE fee_year = 1977").execute();
+        em.createStatement("DELETE FROM NotificationReceipt r WHERE r.user.id IN (7700,7701,7702,7703)").execute();
+        em.createStatement("DELETE FROM NotificationItem i WHERE i.entityId BETWEEN 7700 AND 7799 OR i.actorUserId IN (7700,7701,7702,7703)").execute();
+        em.createStatement("DELETE FROM NotificationPreference p WHERE p.user.id IN (7700,7701,7702,7703)").execute();
         for (String sql : new String[] {
                 "DELETE FROM FORUM_ANSWER_VOTES WHERE user_id BETWEEN 7700 AND 7799",
                 "DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id IN (SELECT id FROM FORUM_POLL_OPTIONS WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 7700 AND 7799)))",
@@ -50,7 +50,7 @@ class ForumImprovementsTest {
                 "DELETE FROM FORUM_TOPIC WHERE id BETWEEN 7700 AND 7799 OR category_id BETWEEN 7700 AND 7799",
                 "DELETE FROM FORUM_CATEGORY WHERE id BETWEEN 7700 AND 7799",
                 "DELETE FROM \"USER\" WHERE id BETWEEN 7700 AND 7799" }) {
-            em.createNativeQuery(sql).executeUpdate();
+            em.createNativeStatement(sql).execute();
         }
         user(AUTHOR, "fiAuthor", "Mitglied");
         user(READER, "fiReader", "Mitglied");
@@ -71,43 +71,43 @@ class ForumImprovementsTest {
     }
 
     private void user(long id, String name, String role) {
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
                 + "VALUES (:id,:email,:name,'test1234','F','I',:role,true,0,false,false)")
                 .setParameter("id", id).setParameter("email", name + "@t.l").setParameter("name", name)
-                .setParameter("role", role).executeUpdate();
+                .setParameter("role", role).execute();
     }
 
     private void category(long id, String name, String visibility, String postRole, long position) {
-        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,post_role,user_id) "
+        em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,post_role,user_id) "
                 + "VALUES (:id,:name,0,1,:pos,:vis,:postRole,7702)")
                 .setParameter("id", id).setParameter("name", name).setParameter("pos", position)
-                .setParameter("vis", visibility).setParameter("postRole", postRole).executeUpdate();
+                .setParameter("vis", visibility).setParameter("postRole", postRole).execute();
     }
 
     private void topic(long id, String name, long categoryId) {
-        em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) "
+        em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) "
                 + "VALUES (:id,:name,0,0,0,7702,:cat)")
-                .setParameter("id", id).setParameter("name", name).setParameter("cat", categoryId).executeUpdate();
+                .setParameter("id", id).setParameter("name", name).setParameter("cat", categoryId).execute();
     }
 
     /** A post written through the entity, so its search text and activity are set as in production. */
     private void post(long id, String title, String content, long created, long topicId) {
-        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,last_activity_at,likes,dislikes,answerCount,views,pinned,locked,user_id,topic_id) "
+        em.createNativeStatement("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,last_activity_at,likes,dislikes,answerCount,views,pinned,locked,user_id,topic_id) "
                 + "VALUES (:id,:title,:content,:created,:created,0,0,0,0,false,false,7700,:topic)")
                 .setParameter("id", id).setParameter("title", title).setParameter("content", content)
-                .setParameter("created", created).setParameter("topic", topicId).executeUpdate();
-        em.createNativeQuery("UPDATE \"FORUM_POSTS\" SET search_text = :text WHERE id = :id")
+                .setParameter("created", created).setParameter("topic", topicId).execute();
+        em.createNativeStatement("UPDATE \"FORUM_POSTS\" SET search_text = :text WHERE id = :id")
                 .setParameter("text", title + " " + tools.HtmlSanitizer.searchText(content)).setParameter("id", id)
-                .executeUpdate();
-        em.createNativeQuery("UPDATE \"FORUM_TOPIC\" SET postCount = postCount + 1 WHERE id = :topic")
-                .setParameter("topic", topicId).executeUpdate();
+                .execute();
+        em.createNativeStatement("UPDATE \"FORUM_TOPIC\" SET postCount = postCount + 1 WHERE id = :topic")
+                .setParameter("topic", topicId).execute();
     }
 
     @Transactional
     void subscribe(long userId, String resource) {
-        em.createNativeQuery("INSERT INTO NOTIFICATION_PREFERENCE (user_id,resource_type,email_enabled,webhook_enabled,updated_at) "
+        em.createNativeStatement("INSERT INTO NOTIFICATION_PREFERENCE (user_id,resource_type,email_enabled,webhook_enabled,updated_at) "
                 + "VALUES (:user,:type,true,false,0)")
-                .setParameter("user", userId).setParameter("type", resource).executeUpdate();
+                .setParameter("user", userId).setParameter("type", resource).execute();
     }
 
     @Transactional
@@ -124,7 +124,7 @@ class ForumImprovementsTest {
 
     @Transactional
     void execute(String sql) {
-        em.createNativeQuery(sql).executeUpdate();
+        em.createNativeStatement(sql).execute();
     }
 
     private static Number answer(String content) {

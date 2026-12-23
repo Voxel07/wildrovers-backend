@@ -54,6 +54,14 @@ public class OrderEntry {
     @Column(name = "paid_at")
     private Long paidAt;
 
+    /** When the organizer handed the item out to the member (epoch ms); null while not handed out. */
+    @Column(name = "handed_out_at")
+    private Long handedOutAt;
+
+    /** When the member confirmed having received it (epoch ms); null until then. */
+    @Column(name = "received_at")
+    private Long receivedAt;
+
     @Column(name = "updated_at", nullable = false)
     private Long updatedAt;
 
@@ -77,6 +85,12 @@ public class OrderEntry {
 
     public Long getPaidAt() { return paidAt; }
     public void setPaidAt(Long paidAt) { this.paidAt = paidAt; }
+
+    public Long getHandedOutAt() { return handedOutAt; }
+    public void setHandedOutAt(Long handedOutAt) { this.handedOutAt = handedOutAt; }
+
+    public Long getReceivedAt() { return receivedAt; }
+    public void setReceivedAt(Long receivedAt) { this.receivedAt = receivedAt; }
 
     public Long getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Long updatedAt) { this.updatedAt = updatedAt; }

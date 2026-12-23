@@ -25,7 +25,6 @@ import model.Users.Roles;
 import jakarta.annotation.security.PermitAll;
 import jakarta.annotation.security.RolesAllowed;
 import model.Forum.ForumTopic;
-import orm.Forum.ForumCategoryOrm;
 import orm.Forum.ForumPage;
 import orm.Forum.ForumTopicOrm;
 import tools.AuditLogger;
@@ -39,9 +38,6 @@ public class ForumTopicResource {
 
     @Inject
     helper.UserPrincipalResolver userPrincipalResolver;
-
-    @Inject
-    ForumCategoryOrm forumCategoryOrm;
 
     @GET
     @PermitAll
@@ -81,7 +77,7 @@ public class ForumTopicResource {
         }
         AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "Topic",
                 forumTopic.getTopic());
-        return invalidateCategoriesOnSuccess(forumTopicOrm.addTopic(forumTopic, categoryId, user.getId()));
+        return forumTopicOrm.addTopic(forumTopic, categoryId, user.getId());
     }
 
     @POST
@@ -121,17 +117,6 @@ public class ForumTopicResource {
             return Response.status(403).entity("Besucher dürfen keine Themen erstellen/verwalten.").build();
         }
         AuditLogger.crud(user.getUserName(), user.getId(), "DELETE", "Topic", ft.getId());
-        return invalidateCategoriesOnSuccess(forumTopicOrm.deleteTopic(ft, user.getId()));
-    }
-
-    /**
-     * Cached categories carry the topic count. Invalidated after the ORM transaction has
-     * committed, so a concurrent read cannot re-cache the old count.
-     */
-    private Response invalidateCategoriesOnSuccess(Response response) {
-        if (response.getStatus() / 100 == 2) {
-            forumCategoryOrm.invalidateCategoryCaches();
-        }
-        return response;
+        return forumTopicOrm.deleteTopic(ft, user.getId());
     }
 }

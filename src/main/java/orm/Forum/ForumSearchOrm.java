@@ -99,10 +99,10 @@ public class ForumSearchOrm {
             return false;
         }
         try {
-            Number count = (Number) em.createNativeQuery(
+            Long count = em.createNativeQuery(
                     "SELECT COUNT(DISTINCT TABLE_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() "
                             + "AND INDEX_TYPE = 'FULLTEXT' AND COLUMN_NAME = 'search_text' "
-                            + "AND TABLE_NAME IN ('FORUM_POSTS', 'FORUM_ANSWERS')").getSingleResult();
+                            + "AND TABLE_NAME IN ('FORUM_POSTS', 'FORUM_ANSWERS')", Long.class).getSingleResult();
             available = count.intValue() == 2;
         } catch (RuntimeException e) {
             Telemetry.error("Checking the forum search indexes failed", e);
@@ -137,17 +137,17 @@ public class ForumSearchOrm {
         String fulltext = fulltextAvailable() ? fulltextExpression(terms) : null;
         if (fulltext != null) {
             String visible = visibilitySql(visibleRoles);
-            jakarta.persistence.Query postQuery = em.createNativeQuery(
+            TypedQuery<Object[]> postQuery = em.createNativeQuery(
                     "SELECT fp.id, fp.creationDate FROM FORUM_POSTS fp LEFT JOIN FORUM_TOPIC t ON t.id = fp.topic_id "
                             + "LEFT JOIN FORUM_CATEGORY c ON c.id = t.category_id WHERE " + visible
                             + " AND MATCH(fp.search_text) AGAINST(:ft IN BOOLEAN MODE)" + termsSql("fp.search_text", terms.size())
-                            + " ORDER BY fp.creationDate DESC");
-            jakarta.persistence.Query answerQuery = em.createNativeQuery(
+                            + " ORDER BY fp.creationDate DESC", Object[].class);
+            TypedQuery<Object[]> answerQuery = em.createNativeQuery(
                     "SELECT a.post_id, a.id, a.creationDate FROM FORUM_ANSWERS a JOIN FORUM_POSTS p ON p.id = a.post_id "
                             + "LEFT JOIN FORUM_TOPIC t ON t.id = p.topic_id LEFT JOIN FORUM_CATEGORY c ON c.id = t.category_id "
                             + "WHERE " + visible + " AND MATCH(a.search_text) AGAINST(:ft IN BOOLEAN MODE)"
-                            + termsSql("a.search_text", terms.size()) + " ORDER BY a.creationDate DESC, a.id DESC");
-            for (jakarta.persistence.Query q : List.of(postQuery, answerQuery)) {
+                            + termsSql("a.search_text", terms.size()) + " ORDER BY a.creationDate DESC, a.id DESC", Object[].class);
+            for (TypedQuery<Object[]> q : List.of(postQuery, answerQuery)) {
                 ForumPage.bindVisibility(q, visibleRoles);
                 bindTerms(q, terms);
                 q.setParameter("ft", fulltext);

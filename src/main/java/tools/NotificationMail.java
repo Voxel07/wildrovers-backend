@@ -124,6 +124,8 @@ final class NotificationMail {
             message = "UPDATED".equals(item.action())
                     ? "Am Event hat sich etwas geändert. Bitte gib kurz Bescheid, ob du dabei bist."
                     : "Bitte gib kurz Bescheid, ob du dabei bist.";
+        else if ("UPDATED".equals(item.action()))
+            message = "Am Event hat sich etwas geändert. Bitte prüfe, ob deine Antwort noch passt.";
         else
             message = "Alle Details findest du auf der Website.";
         body.append(paragraph(escape(message)));

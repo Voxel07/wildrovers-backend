@@ -37,16 +37,16 @@ public class RateLimitTest {
     @Transactional
     void setup() {
         try {
-            em.createNativeQuery("DELETE FROM \"SECRET\"").executeUpdate();
-            em.createNativeQuery("DELETE FROM \"FORUM_CATEGORY\"").executeUpdate();
-            em.createNativeQuery("DELETE FROM \"EVENT\"").executeUpdate();
-            em.createNativeQuery("DELETE FROM \"GALLERY\"").executeUpdate();
-            em.createNativeQuery("DELETE FROM \"USER\"").executeUpdate();
+            em.createNativeStatement("DELETE FROM \"SECRET\"").execute();
+            em.createNativeStatement("DELETE FROM \"FORUM_CATEGORY\"").execute();
+            em.createNativeStatement("DELETE FROM \"EVENT\"").execute();
+            em.createNativeStatement("DELETE FROM \"GALLERY\"").execute();
+            em.createNativeStatement("DELETE FROM \"USER\"").execute();
             em.flush();
 
             // Insert test users
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','test1234','Besucher','Test','Besucher',true,0,false,false),(104,'admin@test.local','testAdmin','test1234','Admin','Test','Admin',true,0,true,false)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (100,'test1234',true,'v-b',100),(104,'test1234',true,'v-a',104)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','test1234','Besucher','Test','Besucher',true,0,false,false),(104,'admin@test.local','testAdmin','test1234','Admin','Test','Admin',true,0,true,false)").execute();
+            em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (100,'test1234',true,'v-b',100),(104,'test1234',true,'v-a',104)").execute();
             em.flush();
         } catch (Exception ignored) {}
     }

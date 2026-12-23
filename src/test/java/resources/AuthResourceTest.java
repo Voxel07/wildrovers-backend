@@ -24,7 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Browser sessions in HttpOnly cookies: login, refresh rotation, reuse detection, CSRF, logout. */
@@ -39,22 +38,22 @@ class AuthResourceTest {
     @BeforeEach
     @Transactional
     void setup() {
-        em.createNativeQuery("DELETE FROM AUTH_SESSION").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 960 AND 969").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id BETWEEN 960 AND 969").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,lastLoginIp,lastLoginCountry) VALUES "
+        em.createNativeStatement("DELETE FROM AUTH_SESSION").execute();
+        em.createNativeStatement("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 960 AND 969").execute();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id BETWEEN 960 AND 969").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,lastLoginIp,lastLoginCountry) VALUES "
                 + "(960,'auth-member@test.local','authMember','test1234','Auth','Member','Frischling',true,0,false,false,'203.0.113.7','Germany'),"
                 + "(961,'auth-admin@test.local','authAdmin','test1234','Auth','Admin','Admin',true,0,true,false,null,null),"
                 + "(962,'auth-other@test.local','authOther','test1234','Auth','Other','Besucher',true,0,false,false,null,null)")
-                .executeUpdate();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,oidcIssuer,oidcSubject) VALUES "
+                .execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,oidcIssuer,oidcSubject) VALUES "
                 + "(963,'auth-oidc@test.local','authOidc','test1234','Auth','Oidc','Mitglied',true,0,false,false,'https://idp.test/','sub-963')")
-                .executeUpdate();
+                .execute();
         String hash = BcryptUtil.bcryptHash("test1234");
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES "
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES "
                 + "(960,:p,true,'a1',960),(961,:p,true,'a2',961),(962,:p,true,'a3',962),(963,:p,true,'a4',963)")
                 .setParameter("p", hash)
-                .executeUpdate();
+                .execute();
         accountSnapshots.invalidateAll();
         teamMembers.invalidateAll().await().indefinitely();
     }
@@ -63,9 +62,9 @@ class AuthResourceTest {
     @AfterEach
     @Transactional
     void cleanup() {
-        em.createNativeQuery("DELETE FROM AUTH_SESSION").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 960 AND 969").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id BETWEEN 960 AND 969").executeUpdate();
+        em.createNativeStatement("DELETE FROM AUTH_SESSION").execute();
+        em.createNativeStatement("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 960 AND 969").execute();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id BETWEEN 960 AND 969").execute();
         accountSnapshots.invalidateAll();
         teamMembers.invalidateAll().await().indefinitely();
     }
@@ -109,8 +108,8 @@ class AuthResourceTest {
 
     @Transactional
     void setLastSeen(long userId, long value) {
-        em.createNativeQuery("UPDATE \"USER\" SET lastSeen = :v WHERE id = :id")
-                .setParameter("v", value).setParameter("id", userId).executeUpdate();
+        em.createNativeStatement("UPDATE \"USER\" SET lastSeen = :v WHERE id = :id")
+                .setParameter("v", value).setParameter("id", userId).execute();
     }
 
     /** "Zuletzt online" follows any authenticated request, not only logins and refreshes. */
@@ -164,15 +163,19 @@ class AuthResourceTest {
         assertNotEquals(first, second);
         assertNotNull(rotated.getCookie("wr_at"));
 
-        // A parallel tab presenting the just-replaced token gets an access token, no new refresh cookie.
+        // The answer may have been lost: the just-replaced token gets the same new refresh cookie again.
         Response grace = given().header(CSRF, "test").cookie("wr_rt", first).post("/auth/refresh");
         grace.then().statusCode(200);
-        assertNull(grace.getCookie("wr_rt"));
+        assertEquals(second, grace.getCookie("wr_rt"));
+        // Once the new token was used, the first one is worthless.
+        String third = given().header(CSRF, "test").cookie("wr_rt", second).post("/auth/refresh").getCookie("wr_rt");
+        assertNotEquals(second, third);
+        given().header(CSRF, "test").cookie("wr_rt", first).post("/auth/refresh").then().statusCode(401);
 
         // Outside the grace window the old token counts as stolen and ends the whole session.
         backdateRotation();
-        given().header(CSRF, "test").cookie("wr_rt", first).post("/auth/refresh").then().statusCode(401);
         given().header(CSRF, "test").cookie("wr_rt", second).post("/auth/refresh").then().statusCode(401);
+        given().header(CSRF, "test").cookie("wr_rt", third).post("/auth/refresh").then().statusCode(401);
     }
 
     @Test
@@ -207,7 +210,7 @@ class AuthResourceTest {
 
     @Transactional
     void backdateRotation() {
-        em.createQuery("UPDATE AuthSession s SET s.rotatedAt = 0").executeUpdate();
+        em.createStatement("UPDATE AuthSession s SET s.rotatedAt = 0").execute();
     }
 
     @Test
@@ -231,7 +234,7 @@ class AuthResourceTest {
 
     @Transactional
     void block(long userId) {
-        em.createNativeQuery("UPDATE \"USER\" SET isBlocked = true WHERE id = " + userId).executeUpdate();
+        em.createNativeStatement("UPDATE \"USER\" SET isBlocked = true WHERE id = " + userId).execute();
         accountSnapshots.invalidate(userId);
     }
 

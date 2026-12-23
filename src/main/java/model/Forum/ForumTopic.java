@@ -205,14 +205,6 @@ public class ForumTopic {
         this.posts = posts;
     }
 
-    public void incPostCount() {
-        this.postCount ++;
-    }
-
-    public void decPostCount() {
-        this.postCount --;
-    }
-
     public void setPostCount(Long postCount){
         this.postCount = postCount;
     }

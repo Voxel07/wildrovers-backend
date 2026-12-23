@@ -39,19 +39,19 @@ class ForumOrderResourceTest {
         insertUser(721, "orderOther", "Mitglied");
         insertUser(722, "orderVisitor", "Besucher");
         insertUser(723, "orderMod", "Vorstand");
-        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (720,'OrderCat',0,1,72,'Besucher',720)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (720,'OrderTopic',0,1,0,720,720)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (720,'Hoodies','<p>C</p>',0,0,0,0,720,720)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (721,'OrderBoard',0,1,73,'Vorstand',723)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (721,'BoardTopic',0,1,0,723,721)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (721,'Intern','<p>C</p>',0,0,0,0,723,721)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (720,'OrderCat',0,1,72,'Besucher',720)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (720,'OrderTopic',0,1,0,720,720)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (720,'Hoodies','<p>C</p>',0,0,0,0,720,720)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (721,'OrderBoard',0,1,73,'Vorstand',723)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (721,'BoardTopic',0,1,0,723,721)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (721,'Intern','<p>C</p>',0,0,0,0,723,721)").execute();
     }
 
     private void insertUser(long id, String name, String role) {
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
-                + id + ",'" + name + "@t.l','" + name + "','test1234','Order','Test','" + role + "',true,0,false,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES ("
-                + id + ",:pw,true,'v-" + name + "'," + id + ")").setParameter("pw", BcryptUtil.bcryptHash("test1234")).executeUpdate();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
+                + id + ",'" + name + "@t.l','" + name + "','test1234','Order','Test','" + role + "',true,0,false,false)").execute();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES ("
+                + id + ",:pw,true,'v-" + name + "'," + id + ")").setParameter("pw", BcryptUtil.bcryptHash("test1234")).execute();
     }
 
     private static final String HOODIE_ORDER = "{\"title\":\"Hoodies\",\"description\":\"Bis Freitag\",\"items\":["
@@ -221,7 +221,8 @@ class ForumOrderResourceTest {
 
         // Editing the order keeps who added an item; the organizer removes any item.
         owner().queryParam("order", orderId)
-                .body("{\"title\":\"Hosen\",\"items\":[{\"id\":" + xl + ",\"name\":\"Hose XL\"},{\"name\":\"Hose M\"}]}")
+                .body("{\"title\":\"Hosen\",\"removedItemIds\":[" + added.getLong("items[0].id") + "],\"items\":[{\"id\":" + xl
+                        + ",\"name\":\"Hose XL\"},{\"name\":\"Hose M\"}]}")
                 .post("/forum/order/update").then().statusCode(200)
                 .body("allowMemberItems", is(true))
                 .body("items[0].addedByName", is("orderFreshman"));
@@ -269,7 +270,8 @@ class ForumOrderResourceTest {
         other().queryParam("order", orderId).body(entry(drop, 1)).put("/forum/order/entry").then().statusCode(200);
         assertEquals(2, entryCount(orderId));
 
-        String update = "{\"title\":\"Hoodies 2027\",\"items\":[{\"name\":\"Mütze\",\"price\":12},"
+        String update = "{\"title\":\"Hoodies 2027\",\"removedItemIds\":[" + drop + "," + created.getLong("items[2].id")
+                + "],\"items\":[{\"name\":\"Mütze\",\"price\":12},"
                 + "{\"id\":" + keep + ",\"name\":\"Hoodie M (blau)\",\"price\":36}]}";
         other().queryParam("order", orderId).body(update).post("/forum/order/update").then().statusCode(403);
         owner().queryParam("order", orderId).body(update).post("/forum/order/update").then().statusCode(200)
@@ -284,6 +286,76 @@ class ForumOrderResourceTest {
         long foreign = createOrder().getLong("items[0].id");
         owner().queryParam("order", orderId).body("{\"title\":\"X\",\"items\":[{\"id\":" + foreign + ",\"name\":\"X\"}]}")
                 .post("/forum/order/update").then().statusCode(400);
+    }
+
+    @Test
+    void updateKeepsItemsTheOrganizerDidNotKnowAbout() {
+        long orderId = createOrderAllowingMemberItems();
+        long known = owner().queryParam("post", POST_ID).get("/forum/order").jsonPath()
+                .getLong("find { it.id == " + orderId + " }.items[0].id");
+        // While the organizer has the dialog open, a member adds an item and signs up for it.
+        long added = other().queryParam("order", orderId).body("{\"items\":[{\"name\":\"Hose XXL\"}]}")
+                .post("/forum/order/items").then().statusCode(200).extract().jsonPath().getLong("items[1].id");
+        other().queryParam("order", orderId).body(entry(added, 2)).put("/forum/order/entry").then().statusCode(200);
+
+        String stale = "{\"title\":\"Hosen neu\",\"items\":[{\"name\":\"Gürtel\"},{\"id\":" + known + ",\"name\":\"Hose M\",\"price\":40}]}";
+        owner().queryParam("order", orderId).body(stale).post("/forum/order/update").then().statusCode(200)
+                .body("title", is("Hosen neu"))
+                .body("items.name", contains("Gürtel", "Hose M", "Hose XXL"))
+                .body("items[2].quantity", is(2));
+        assertEquals(1, entryCount(orderId));
+
+        // Removing needs the id. An id that is gone already is ignored; one that is also sent is an error.
+        String both = "{\"title\":\"Hosen\",\"removedItemIds\":[" + known + "],\"items\":[{\"id\":" + known + ",\"name\":\"Hose M\"}]}";
+        owner().queryParam("order", orderId).body(both).post("/forum/order/update").then().statusCode(400);
+        String remove = "{\"title\":\"Hosen\",\"removedItemIds\":[" + added + ",999999],\"items\":[{\"id\":" + known + ",\"name\":\"Hose M\",\"price\":40}]}";
+        owner().queryParam("order", orderId).body(remove).post("/forum/order/update").then().statusCode(200)
+                .body("items.name", contains("Hose M", "Gürtel"));
+        assertEquals(0, entryCount(orderId));
+    }
+
+    @Test
+    void newQuantityOrPriceResetsThePayment() {
+        var created = createOrder();
+        long orderId = created.getLong("id");
+        long hoodieM = created.getLong("items[0].id");
+        long patch = created.getLong("items[2].id");
+        String paid = "{\"userId\":" + OTHER_ID + ",\"paid\":true}";
+        other().queryParam("order", orderId).body(entry(hoodieM, 1)).put("/forum/order/entry").then().statusCode(200);
+        other().queryParam("order", orderId).body(entry(patch, 1)).put("/forum/order/entry").then().statusCode(200);
+        owner().queryParam("order", orderId).body(paid).put("/forum/order/paid").then().statusCode(200);
+
+        // Same quantity: nothing changes. A new one: only this item is open again.
+        owner().queryParam("order", orderId).body(entryFor(hoodieM, 1, OTHER_ID)).put("/forum/order/entry").then()
+                .statusCode(200).body("items[0].entries[0].paid", is(true));
+        owner().queryParam("order", orderId).body(entryFor(hoodieM, 3, OTHER_ID)).put("/forum/order/entry").then()
+                .statusCode(200).body("items[0].entries[0].paid", is(false)).body("items[2].entries[0].paid", is(true));
+
+        owner().queryParam("order", orderId).body(paid).put("/forum/order/paid").then().statusCode(200);
+        String items = "\"items\":[{\"id\":" + hoodieM + ",\"name\":\"Hoodie M\",\"price\":%s},{\"id\":" + patch + ",\"name\":\"Aufnäher\"}]}";
+        owner().queryParam("order", orderId).body("{\"title\":\"Neuer Titel\"," + items.formatted("35.50"))
+                .post("/forum/order/update").then().statusCode(200).body("items[0].entries[0].paid", is(true));
+        owner().queryParam("order", orderId).body("{\"title\":\"Neuer Titel\"," + items.formatted("38"))
+                .post("/forum/order/update").then().statusCode(200)
+                .body("items[0].entries[0].paid", is(false)).body("items[1].entries[0].paid", is(true));
+    }
+
+    @Test
+    void paymentIsRefusedWhenTheOrderChangedSinceTheOrganizerLooked() {
+        var created = createOrder();
+        long orderId = created.getLong("id");
+        long hoodieM = created.getLong("items[0].id");
+        long patch = created.getLong("items[2].id");
+        String seen = "{\"userId\":" + OTHER_ID + ",\"paid\":%s,\"seen\":[{\"itemId\":" + hoodieM + ",\"quantity\":1,\"price\":%s}]}";
+        other().queryParam("order", orderId).body(entry(hoodieM, 1)).put("/forum/order/entry").then().statusCode(200);
+
+        owner().queryParam("order", orderId).body(seen.formatted("true", "30")).put("/forum/order/paid").then().statusCode(409);
+        other().queryParam("order", orderId).body(entry(patch, 1)).put("/forum/order/entry").then().statusCode(200);
+        owner().queryParam("order", orderId).body(seen.formatted("true", "35.5")).put("/forum/order/paid").then().statusCode(409);
+        other().queryParam("order", orderId).body(entry(patch, 0)).put("/forum/order/entry").then().statusCode(200)
+                .body("items[0].entries[0].paid", is(false));
+        owner().queryParam("order", orderId).body(seen.formatted("true", "35.5")).put("/forum/order/paid").then().statusCode(200)
+                .body("items[0].entries[0].paid", is(true));
     }
 
     @Test
@@ -354,6 +426,114 @@ class ForumOrderResourceTest {
         other().queryParam("order", orderId).body(entry(hoodieM, 1)).put("/forum/order/entry").then().statusCode(200);
     }
 
+    /** An order where orderOther has one hoodie in M and one in L, both ordered on 2026-12-01. */
+    private static io.restassured.path.json.JsonPath createOrderedHoodies() {
+        var created = createOrder();
+        long orderId = created.getLong("id");
+        long hoodieM = created.getLong("items[0].id");
+        long hoodieL = created.getLong("items[1].id");
+        for (long item : new long[] { hoodieM, hoodieL }) {
+            other().queryParam("order", orderId).body(entry(item, 1)).put("/forum/order/entry").then().statusCode(200);
+        }
+        owner().queryParam("order", orderId)
+                .body("{\"itemIds\":[" + hoodieM + "," + hoodieL + "],\"ordered\":true,\"orderedOn\":\"2026-12-01\"}")
+                .put("/forum/order/ordered").then().statusCode(200);
+        return created;
+    }
+
+    private static io.restassured.response.ValidatableResponse put(RequestSpecification user, long orderId, String action, String body) {
+        return user.queryParam("order", orderId).body(body).put("/forum/order/" + action).then();
+    }
+
+    private static String delivered(long itemId, String day) {
+        return "{\"itemIds\":[" + itemId + "],\"delivered\":true,\"deliveredOn\":\"" + day + "\"}";
+    }
+
+    private static final String HAND_OUT = "{\"userId\":" + OTHER_ID + ",\"handedOut\":true}";
+    private static final String RECEIVED = "{\"received\":true}";
+
+    @Test
+    void organizerMarksOrderedItemsAsDeliveredWithDate() {
+        var created = createOrderedHoodies();
+        long orderId = created.getLong("id");
+        long hoodieM = created.getLong("items[0].id");
+        long patch = created.getLong("items[2].id");
+
+        put(other(), orderId, "delivered", delivered(hoodieM, "2026-12-10")).statusCode(403);
+        put(owner(), orderId, "delivered", delivered(patch, "2026-12-10")).statusCode(409);
+        put(owner(), orderId, "delivered", delivered(hoodieM, "2026-11-30")).statusCode(400);
+        put(owner(), orderId, "delivered", delivered(hoodieM, "2999-01-01")).statusCode(400);
+        put(owner(), orderId, "delivered", delivered(999999, "2026-12-10")).statusCode(400);
+        put(owner(), orderId, "delivered", "{\"itemIds\":[],\"delivered\":true}").statusCode(400);
+
+        put(owner(), orderId, "delivered", delivered(hoodieM, "2026-12-10")).statusCode(200)
+                .body("items[0].deliveredOn", is("2026-12-10"))
+                .body("items[1].deliveredOn", org.hamcrest.Matchers.nullValue());
+        // The order day cannot move behind the delivery.
+        put(owner(), orderId, "ordered", "{\"itemIds\":[" + hoodieM + "],\"ordered\":true,\"orderedOn\":\"2026-12-11\"}").statusCode(400);
+        // Without a date the day is today.
+        put(owner(), orderId, "delivered", "{\"itemIds\":[" + hoodieM + "],\"delivered\":true}").statusCode(200)
+                .body("items[0].deliveredOn", is(model.Forum.Orders.CollectiveOrder.today().toString()));
+    }
+
+    @Test
+    void membersConfirmDeliveredItemsWithoutTheHandout() {
+        var created = createOrderedHoodies();
+        long orderId = created.getLong("id");
+        put(other(), orderId, "received", RECEIVED).statusCode(409);
+
+        put(owner(), orderId, "delivered", delivered(created.getLong("items[0].id"), "2026-12-10")).statusCode(200);
+        put(as("orderVisitor"), orderId, "received", RECEIVED).statusCode(409); // ordered nothing
+        put(other(), orderId, "received", "{}").statusCode(400);
+        put(other(), orderId, "received", RECEIVED).statusCode(200)
+                .body("items[0].entries[0].received", is(true))
+                .body("items[0].entries[0].handedOut", is(false))
+                .body("items[1].entries[0].received", is(false));
+        put(other(), orderId, "received", "{\"received\":false}").statusCode(200)
+                .body("items[0].entries[0].received", is(false));
+    }
+
+    @Test
+    void organizerHandsOutDeliveredItemsPerMember() {
+        var created = createOrderedHoodies();
+        long orderId = created.getLong("id");
+        put(owner(), orderId, "handout", HAND_OUT).statusCode(409); // nothing delivered
+        put(owner(), orderId, "delivered", delivered(created.getLong("items[0].id"), "2026-12-10")).statusCode(200);
+        put(other(), orderId, "handout", HAND_OUT).statusCode(403);
+        put(owner(), orderId, "handout", "{\"userId\":722,\"handedOut\":true}").statusCode(404);
+        put(owner(), orderId, "handout", HAND_OUT).statusCode(200)
+                .body("items[0].entries[0].handedOut", is(true))
+                .body("items[1].entries[0].handedOut", is(false));
+
+        // Taking the handout back keeps the member's own confirmation.
+        put(other(), orderId, "received", RECEIVED).statusCode(200);
+        put(owner(), orderId, "handout", HAND_OUT.replace("true", "false")).statusCode(200)
+                .body("items[0].entries[0].handedOut", is(false))
+                .body("items[0].entries[0].received", is(true));
+    }
+
+    @Test
+    void newQuantityOrTakingBackTheDeliveryResetsWhoGotTheItem() {
+        var created = createOrderedHoodies();
+        long orderId = created.getLong("id");
+        long hoodieM = created.getLong("items[0].id");
+        String[] resets = {
+                "entry", entryFor(hoodieM, 3, OTHER_ID),
+                "delivered", "{\"itemIds\":[" + hoodieM + "],\"delivered\":false}",
+                "ordered", "{\"itemIds\":[" + hoodieM + "],\"ordered\":false}" };
+        for (int i = 0; i < resets.length; i += 2) {
+            put(owner(), orderId, "delivered", delivered(hoodieM, "2026-12-10")).statusCode(200);
+            put(owner(), orderId, "handout", HAND_OUT).statusCode(200);
+            put(other(), orderId, "received", RECEIVED).statusCode(200)
+                    .body("items[0].entries[0].received", is(true));
+            put(owner(), orderId, resets[i], resets[i + 1]).statusCode(200)
+                    .body("items[0].entries[0].handedOut", is(false))
+                    .body("items[0].entries[0].received", is(false));
+        }
+        owner().queryParam("post", POST_ID).get("/forum/order").then().statusCode(200)
+                .body("find { it.id == " + orderId + " }.items[0].deliveredOn", org.hamcrest.Matchers.nullValue());
+    }
+
     @Test
     void deleteRemovesOrderWithEntries() {
         var created = createOrder();
@@ -374,8 +554,8 @@ class ForumOrderResourceTest {
 
     @Transactional
     void insertPost(long id) {
-        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES ("
-                + id + ",'Weg','<p>C</p>',0,0,0,0,720,720)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES ("
+                + id + ",'Weg','<p>C</p>',0,0,0,0,720,720)").execute();
     }
 
     @Test

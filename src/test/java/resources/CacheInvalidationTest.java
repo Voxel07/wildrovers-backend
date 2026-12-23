@@ -48,8 +48,8 @@ public class CacheInvalidationTest {
     @Transactional
     void cleanup() {
         // Leave no rows that reference the test users; later test classes delete all users.
-        em.createNativeQuery("DELETE FROM \"EVENT\"").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"GALLERY\"").executeUpdate();
+        em.createNativeStatement("DELETE FROM \"EVENT\"").execute();
+        em.createNativeStatement("DELETE FROM \"GALLERY\"").execute();
     }
 
     @BeforeEach
@@ -57,24 +57,24 @@ public class CacheInvalidationTest {
     void setup() {
         ForumTestData.clear(em);
         // Clean up to ensure test isolation
-        em.createNativeQuery("DELETE FROM \"SECRET\"").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"EVENT\"").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"GALLERY\"").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\"").executeUpdate();
+        em.createNativeStatement("DELETE FROM \"SECRET\"").execute();
+        em.createNativeStatement("DELETE FROM \"EVENT\"").execute();
+        em.createNativeStatement("DELETE FROM \"GALLERY\"").execute();
+        em.createNativeStatement("DELETE FROM \"USER\"").execute();
         em.flush();
 
         // Insert test users
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','test1234','Besucher','Test','Besucher',true,0,false,false),(104,'admin@test.local','testAdmin','test1234','Admin','Test','Admin',true,0,true,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (100,'test1234',true,'v-b',100),(104,'test1234',true,'v-a',104)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','test1234','Besucher','Test','Besucher',true,0,false,false),(104,'admin@test.local','testAdmin','test1234','Admin','Test','Admin',true,0,true,false)").execute();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (100,'test1234',true,'v-b',100),(104,'test1234',true,'v-a',104)").execute();
 
         // Insert Category
-        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (100,'TestCat',0,0,0,'Besucher',104)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (100,'TestCat',0,0,0,'Besucher',104)").execute();
 
         // Insert Event (column: creator_id, event_date)
-        em.createNativeQuery("INSERT INTO \"EVENT\" (id,title,description,location,event_date,creator_id) VALUES (100,'TestEvent','Desc','Location',DATEADD('DAY', 2, CURRENT_TIMESTAMP),104)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"EVENT\" (id,title,description,location,event_date,creator_id) VALUES (100,'TestEvent','Desc','Location',TIMESTAMPADD(DAY, 2, CURRENT_TIMESTAMP),104)").execute();
 
         // Insert Gallery (column: creator_id, gallery_date)
-        em.createNativeQuery("INSERT INTO \"GALLERY\" (id,title,location,url,gallery_date,creator_id) VALUES (100,'TestGallery','Location','http://url.com','2026-06-20',104)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"GALLERY\" (id,title,location,url,gallery_date,creator_id) VALUES (100,'TestGallery','Location','http://url.com','2026-06-20',104)").execute();
 
         em.flush();
     }
@@ -260,10 +260,10 @@ class TestDbHelper {
 
     @Transactional
     public void updateUserFirstNameDirectly(Long id, String newName) {
-        em.createNativeQuery("UPDATE \"USER\" SET firstName = :name WHERE id = :id")
+        em.createNativeStatement("UPDATE \"USER\" SET firstName = :name WHERE id = :id")
           .setParameter("name", newName)
           .setParameter("id", id)
-          .executeUpdate();
+          .execute();
     }
 
     @Transactional
@@ -273,10 +273,10 @@ class TestDbHelper {
 
     @Transactional
     public void updateEventTitleDirectly(Long id, String newTitle) {
-        em.createNativeQuery("UPDATE \"EVENT\" SET title = :title WHERE id = :id")
+        em.createNativeStatement("UPDATE \"EVENT\" SET title = :title WHERE id = :id")
           .setParameter("title", newTitle)
           .setParameter("id", id)
-          .executeUpdate();
+          .execute();
     }
 
     @Transactional
@@ -289,10 +289,10 @@ class TestDbHelper {
 
     @Transactional
     public void updateGalleryTitleDirectly(Long id, String newTitle) {
-        em.createNativeQuery("UPDATE \"GALLERY\" SET title = :title WHERE id = :id")
+        em.createNativeStatement("UPDATE \"GALLERY\" SET title = :title WHERE id = :id")
           .setParameter("title", newTitle)
           .setParameter("id", id)
-          .executeUpdate();
+          .execute();
     }
 
     @Transactional
@@ -305,10 +305,10 @@ class TestDbHelper {
 
     @Transactional
     public void updateCategoryNameDirectly(Long id, String newName) {
-        em.createNativeQuery("UPDATE \"FORUM_CATEGORY\" SET category = :name WHERE id = :id")
+        em.createNativeStatement("UPDATE \"FORUM_CATEGORY\" SET category = :name WHERE id = :id")
           .setParameter("name", newName)
           .setParameter("id", id)
-          .executeUpdate();
+          .execute();
     }
 
     @Transactional

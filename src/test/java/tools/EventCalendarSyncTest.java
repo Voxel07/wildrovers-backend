@@ -37,11 +37,10 @@ class EventCalendarSyncTest {
 
     @Test
     void retriesAnUnconfirmedCreateWithTheSamePayloadAndRetriesDeletion() {
-        Event initial = event("Winter &amp; summer");
+        Event initial = event("Winter & summer");
         String notes = "Training & planning. ".repeat(35).strip();
-        initial.setDescription("<p>" + notes.replace("&", "&amp;") + "</p>");
+        initial.setDescription(notes);
         long id = QuarkusTransaction.requiringNew().call(() -> {
-            initial.setGoogleCalendarEventId("legacy-google-id");
             em.persist(initial);
             return initial.getId();
         });
@@ -87,7 +86,7 @@ class EventCalendarSyncTest {
     private Event event(String title) {
         var event = new Event();
         event.setTitle(title);
-        event.setDescription("<p>Training &amp; planning</p>");
+        event.setDescription("Training & planning");
         event.setLocation("Club room");
         event.setEventDate(LocalDateTime.of(2040, 1, 10, 12, 0));
         return event;

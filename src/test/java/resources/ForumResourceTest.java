@@ -23,24 +23,24 @@ class ForumResourceTest {
     void setupStatusFixtures() {
         Number existing = (Number) em.createNativeQuery("SELECT COUNT(*) FROM \"FORUM_POSTS\" WHERE id = 410").getSingleResult();
         if (existing.intValue() > 0) return;
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id IN (410,411,412)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (410,'forum-owner@t.l','forumOwner','test1234','Forum','Owner','Mitglied',true,0,true,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (411,'forum-other@t.l','forumOther','test1234','Forum','Other','Mitglied',true,0,false,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (412,'forum-blocked@t.l','forumBlocked','test1234','Forum','Blocked','Mitglied',true,0,false,true)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (410,'StatusCat',0,1,99,'Besucher',410)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (410,'StatusTopic',0,1,0,410,410)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (410,'StatusPost','<p>C</p>',0,0,0,1,410,410)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_ANSWERS\" (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (410,'<p>A</p>',0,0,0,410,410)").executeUpdate();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id IN (410,411,412)").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (410,'forum-owner@t.l','forumOwner','test1234','Forum','Owner','Mitglied',true,0,true,false)").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (411,'forum-other@t.l','forumOther','test1234','Forum','Other','Mitglied',true,0,false,false)").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (412,'forum-blocked@t.l','forumBlocked','test1234','Forum','Blocked','Mitglied',true,0,false,true)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (410,'StatusCat',0,1,99,'Besucher',410)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (410,'StatusTopic',0,1,0,410,410)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (410,'StatusPost','<p>C</p>',0,0,0,1,410,410)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_ANSWERS\" (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (410,'<p>A</p>',0,0,0,410,410)").execute();
         // Answers inserted out of creation order: the API must return 410, 412, 411.
-        em.createNativeQuery("INSERT INTO \"FORUM_ANSWERS\" (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (411,'<p>late</p>',20,0,0,410,410)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_ANSWERS\" (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (412,'<p>early</p>',10,0,0,410,410)").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"FORUM_ANSWERS\" (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (411,'<p>late</p>',20,0,0,410,410)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_ANSWERS\" (id,content,creationDate,likes,dislikes,user_id,post_id) VALUES (412,'<p>early</p>',10,0,0,410,410)").execute();
         // Moderator, a Vorstand-only category and a second public category for the topic-name tests.
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id = 416").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (416,'forum-mod@t.l','forumMod','test1234','Forum','Mod','Vorstand',true,0,true,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (413,'BoardCat',0,1,98,'Vorstand',410)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (413,'BoardTopic',0,1,0,410,413)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (413,'BoardPost','<p>secret</p>',0,0,0,0,410,413)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (414,'SecondCat',0,0,97,'Besucher',410)").executeUpdate();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id = 416").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (416,'forum-mod@t.l','forumMod','test1234','Forum','Mod','Vorstand',true,0,true,false)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (413,'BoardCat',0,1,98,'Vorstand',410)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (413,'BoardTopic',0,1,0,410,413)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (413,'BoardPost','<p>secret</p>',0,0,0,0,410,413)").execute();
+        em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (414,'SecondCat',0,0,97,'Besucher',410)").execute();
     }
 
     // ── Pagination and visibility in the query (2.2) ──
@@ -224,12 +224,12 @@ class ForumResourceTest {
 
     void insertPoll(long id) {
         QuarkusTransaction.requiringNew().run(() -> {
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id = :id").setParameter("id", id).executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE id = :id").setParameter("id", id).executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POLLS (id,question,post_id,allow_multiple,anonymous,creator_id) VALUES (:id,'Q?',410,false,false,410)")
-                .setParameter("id", id).executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POLL_OPTIONS (id,option_text,votes,poll_id) VALUES (:id,'A',0,:id)")
-                .setParameter("id", id).executeUpdate();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id = :id").setParameter("id", id).execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLLS WHERE id = :id").setParameter("id", id).execute();
+        em.createNativeStatement("INSERT INTO FORUM_POLLS (id,question,post_id,allow_multiple,anonymous,creator_id) VALUES (:id,'Q?',410,false,false,410)")
+                .setParameter("id", id).execute();
+        em.createNativeStatement("INSERT INTO FORUM_POLL_OPTIONS (id,option_text,votes,poll_id) VALUES (:id,'A',0,:id)")
+                .setParameter("id", id).execute();
         });
     }
 

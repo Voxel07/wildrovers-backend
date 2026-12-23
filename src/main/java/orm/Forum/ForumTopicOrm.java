@@ -99,11 +99,10 @@ public class ForumTopicOrm {
         // Grouping or sorting by COALESCE(lastActivityAt, creationDate) cannot use an index and
         // read every post of the topics. Posts always carry an activity time (set on creation,
         // filled by the 2026-12-14 migration).
-        List<?> rows = em.createNativeQuery(newestPostSql(false) + " UNION ALL " + newestPostSql(true))
+        List<Object[]> rows = em.createNativeQuery(newestPostSql(false) + " UNION ALL " + newestPostSql(true), Object[].class)
                 .setParameter("ids", ids)
                 .getResultList();
-        for (Object result : rows) {
-            Object[] row = (Object[]) result;
+        for (Object[] row : rows) {
             Long topicId = ((Number) row[0]).longValue();
             ForumTopic.LatestPost candidate = new ForumTopic.LatestPost(((Number) row[1]).longValue(),
                     (String) row[2], row[3] != null ? (String) row[3] : "deleted",
@@ -122,17 +121,16 @@ public class ForumTopicOrm {
             // at the first unread post. A read marker older than the post's content change (e.g. the
             // fee list) or its last activity (a new answer) is stale. Counting all unread posts, or
             // a WHERE EXISTS that MariaDB turns into a semi-join, checked every post.
-            List<?> firstUnread = em.createNativeQuery(
+            List<Object[]> firstUnread = em.createNativeQuery(
                     "SELECT ft.id, (SELECT p.id FROM FORUM_POSTS p WHERE p.topic_id = ft.id AND NOT EXISTS "
                             + "(SELECT 1 FROM FORUM_POST_VIEWS v WHERE v.post_id = p.id AND v.user_id = :userId "
                             + "AND (p.content_changed_at IS NULL OR v.viewed_at >= p.content_changed_at) "
                             + "AND (p.last_activity_at IS NULL OR v.viewed_at >= p.last_activity_at)) LIMIT 1) "
-                            + "FROM FORUM_TOPIC ft WHERE ft.id IN (:ids)")
+                            + "FROM FORUM_TOPIC ft WHERE ft.id IN (:ids)", Object[].class)
                     .setParameter("ids", ids)
                     .setParameter("userId", userId)
                     .getResultList();
-            for (Object result : firstUnread) {
-                Object[] row = (Object[]) result;
+            for (Object[] row : firstUnread) {
                 if (row[1] != null) unread.add(((Number) row[0]).longValue());
             }
             List<Long> changed = topics.stream().filter(t -> t.getContentChangedAt() != null)
@@ -187,12 +185,12 @@ public class ForumTopicOrm {
     @WithSpan
     public void recordTopicView(Long topicId, Long userId) {
         long now = Time.currentTimeInMillis();
-        int updated = em.createQuery(
+        int updated = em.createStatement(
                 "UPDATE ForumTopicView v SET v.viewedAt = :now WHERE v.userId = :userId AND v.topicId = :topicId")
                 .setParameter("now", now)
                 .setParameter("userId", userId)
                 .setParameter("topicId", topicId)
-                .executeUpdate();
+                .execute();
         if (updated > 0) return;
         model.Forum.ForumTopicView view = new model.Forum.ForumTopicView();
         view.setUserId(userId);
@@ -296,7 +294,7 @@ public class ForumTopicOrm {
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
 
         ForumTopic forumTopicAusDB = em.find(ForumTopic.class, forumTopic.getId());
-        if(forumTopicAusDB == null) return Response.status(404).entity("Thema nicht in der DB gefunden").build();
+        if(forumTopicAusDB == null || (forumTopicAusDB.getCategory() != null && !forumTopicAusDB.getCategory().isVisibleTo(user.getRole()))) return Response.status(404).entity("Thema nicht in der DB gefunden").build();
 
         User creator = forumTopicAusDB.getCreatorObj();
         if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
@@ -330,7 +328,7 @@ public class ForumTopicOrm {
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
         Long topicId = forumTopic.getId();
         ForumTopic forumTopicAusDB = em.find(ForumTopic.class, topicId);
-        if(forumTopicAusDB == null) return Response.status(404).entity("Thema nicht in der DB gefunden").build();
+        if(forumTopicAusDB == null || (forumTopicAusDB.getCategory() != null && !forumTopicAusDB.getCategory().isVisibleTo(user.getRole()))) return Response.status(404).entity("Thema nicht in der DB gefunden").build();
 
         User creator = forumTopicAusDB.getCreatorObj();
         if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
@@ -348,8 +346,8 @@ public class ForumTopicOrm {
             Long categoryId = forumTopicAusDB.getCategory() != null ? forumTopicAusDB.getCategory().getId() : null;
             // Clears the persistence context: the topic is deleted by id, not through the entity.
             forumPostOrm.deleteAllPostsFromTopic(topicId);
-            em.createQuery("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topicId).executeUpdate();
-            em.createQuery("DELETE FROM ForumTopic t WHERE t.id = :id").setParameter("id", topicId).executeUpdate();
+            em.createStatement("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topicId).execute();
+            em.createStatement("DELETE FROM ForumTopic t WHERE t.id = :id").setParameter("id", topicId).execute();
             ForumCounters.adjust(em, "ForumCategory", "topicCount", categoryId, -1);
         } catch (Exception e) {
             Telemetry.error("Deleting topic failed", e, "forum.topic.id", forumTopic.getId(), "user.id", userId);
@@ -369,9 +367,9 @@ public class ForumTopicOrm {
                 .setParameter("val", categoryId).getResultList();
         for (Long topicId : topicIds) {
             forumPostOrm.deleteAllPostsFromTopic(topicId);
-            em.createQuery("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topicId).executeUpdate();
+            em.createStatement("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topicId).execute();
         }
-        em.createQuery("DELETE FROM ForumTopic ft WHERE ft.category.id = :val").setParameter("val", categoryId).executeUpdate();
+        em.createStatement("DELETE FROM ForumTopic ft WHERE ft.category.id = :val").setParameter("val", categoryId).execute();
         return topicIds.size() + " Themen erfolgreich gelöscht";
     }
 }

@@ -64,7 +64,7 @@ class AuditFixesTest {
         String hash12 = BcryptUtil.bcryptHash("test1234", 12);
         String hash10 = BcryptUtil.bcryptHash("test1234", 10);
         String user = "INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ";
-        em.createNativeQuery(user
+        em.createNativeStatement(user
                 + "(9400,'audit-admin@test.local','auditAdmin','test1234','Audit','Admin','Admin',true,0,true,false),"
                 + "(9401,'audit-creator@test.local','auditCreator','test1234','Audit','Creator','Mitglied',true,0,false,false),"
                 + "(9402,'audit-visitor@test.local','auditVisitor','test1234','Audit','Visitor','Besucher',true,0,false,false),"
@@ -75,27 +75,27 @@ class AuditFixesTest {
                 + "(9407,'audit-email@test.local','auditEmail','test1234','Audit','Email','Besucher',true,0,false,false),"
                 + "(9408,'x@audit.test','plainname','test1234','Audit','Plain','Besucher',true,0,false,false),"
                 + "(9409,'audit-decoy@test.local','x@audit.test','test1234','Audit','Decoy','Besucher',true,0,false,false),"
-                + "(9410,'audit-team@test.local','auditTeam','test1234','Audit','Team','Frischling',true,0,false,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES "
+                + "(9410,'audit-team@test.local','auditTeam','test1234','Audit','Team','Frischling',true,0,false,false)").execute();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES "
                 + "(9400,'x',true,'a0',0,9400),(9401,'x',true,'a1',0,9401),(9402,'x',true,'a2',0,9402),(9403,'x',true,'a3',0,9403),"
                 + "(9404,'x',true,'a4',0,9404),(9405,:h10,true,'a5',0,9405),(9407,'x',true,'a7',0,9407),"
                 + "(9408,:h12,true,'a8',0,9408),(9409,:hDecoy,true,'a9',0,9409),(9410,'x',true,'aa',0,9410)")
                 .setParameter("h10", hash10).setParameter("h12", hash12)
-                .setParameter("hDecoy", BcryptUtil.bcryptHash("decoy-pass", 12)).executeUpdate();
+                .setParameter("hDecoy", BcryptUtil.bcryptHash("decoy-pass", 12)).execute();
         // A verification code issued before codes were hashed: plain six digits, still pending.
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES (9406,:p,false,'123456',:now,9406)")
-                .setParameter("p", hash12).setParameter("now", System.currentTimeMillis()).executeUpdate();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES (9406,:p,false,'123456',:now,9406)")
+                .setParameter("p", hash12).setParameter("now", System.currentTimeMillis()).execute();
 
-        em.createNativeQuery("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES "
-                + "(9400,'AuditPublic',0,2,9400,'Besucher',9401),(9401,'AuditMembers',0,1,9401,'Mitglied',9400),(9402,'AuditEmptyCat',0,0,9402,'Besucher',9401)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_TOPIC (id,topic,creationDate,postCount,views,user_id,category_id,special_type) VALUES "
+        em.createNativeStatement("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES "
+                + "(9400,'AuditPublic',0,2,9400,'Besucher',9401),(9401,'AuditMembers',0,1,9401,'Mitglied',9400),(9402,'AuditEmptyCat',0,0,9402,'Besucher',9401)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_TOPIC (id,topic,creationDate,postCount,views,user_id,category_id,special_type) VALUES "
                 + "(9400,'AuditTopic',0,1,0,9401,9400,NULL),(9401,'AuditEmptyTopic',0,0,0,9401,9400,NULL),"
-                + "(9402,'AuditMemberTopic',0,1,0,9400,9401,NULL),(9403,'AuditFees',0,0,0,9400,9400,'FEES')").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POSTS (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES "
-                + "(9400,'Audit post','<p>Text</p>',0,0,0,0,9401,9400),(9402,'Members post','<p>Secret</p>',0,0,0,0,9400,9402)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POLLS (id,question,post_id,allow_multiple,anonymous,creator_id) VALUES (9400,'Anonymous?',9400,false,true,9401)").executeUpdate();
-        em.createNativeQuery("INSERT INTO FORUM_POLL_OPTIONS (id,option_text,votes,poll_id) VALUES (9400,'Yes',0,9400)").executeUpdate();
-        em.createNativeQuery("INSERT INTO GALLERY (id,title,url,gallery_date,location,creator_id) VALUES (9400,'Album','https://fotos.test/album',DATE '2026-06-01','Ort',9401)").executeUpdate();
+                + "(9402,'AuditMemberTopic',0,1,0,9400,9401,NULL),(9403,'AuditFees',0,0,0,9400,9400,'FEES')").execute();
+        em.createNativeStatement("INSERT INTO FORUM_POSTS (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES "
+                + "(9400,'Audit post','<p>Text</p>',0,0,0,0,9401,9400),(9402,'Members post','<p>Secret</p>',0,0,0,0,9400,9402)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_POLLS (id,question,post_id,allow_multiple,anonymous,creator_id) VALUES (9400,'Anonymous?',9400,false,true,9401)").execute();
+        em.createNativeStatement("INSERT INTO FORUM_POLL_OPTIONS (id,option_text,votes,poll_id) VALUES (9400,'Yes',0,9400)").execute();
+        em.createNativeStatement("INSERT INTO GALLERY (id,title,url,gallery_date,location,creator_id) VALUES (9400,'Album','https://fotos.test/album',DATE '2026-06-01','Ort',9401)").execute();
         accountSnapshots.invalidateAll();
         teamMembers.invalidateAll().await().indefinitely();
     }
@@ -109,22 +109,22 @@ class AuditFixesTest {
     }
 
     private void clear() {
-        em.createNativeQuery("DELETE FROM AUTH_SESSION WHERE user_id BETWEEN 9400 AND 9499").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id BETWEEN 9400 AND 9499").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POLL_VOTES WHERE poll_id BETWEEN 9400 AND 9499").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499))").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POLLS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499)").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POST_VOTES WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499)").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POST_VIEWS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499)").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_ANSWERS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499)").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_TOPIC WHERE category_id BETWEEN 9400 AND 9499 OR id BETWEEN 9400 AND 9499").executeUpdate();
-        em.createNativeQuery("DELETE FROM FORUM_CATEGORY WHERE id BETWEEN 9400 AND 9499 OR user_id BETWEEN 9400 AND 9499 OR category = 'NeueKat'").executeUpdate();
-        em.createNativeQuery("DELETE FROM GALLERY WHERE creator_id BETWEEN 9400 AND 9499").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"EMAIL_SEND_LOG\"").executeUpdate();
-        em.createNativeQuery("DELETE FROM PACKING_INVENTORY WHERE name = 'Zelt'").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 9400 AND 9499 OR user_id IN (SELECT id FROM \"USER\" WHERE userName LIKE 'audit-signup%')").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id BETWEEN 9400 AND 9499 OR userName LIKE 'audit-signup%'").executeUpdate();
+        em.createNativeStatement("DELETE FROM AUTH_SESSION WHERE user_id BETWEEN 9400 AND 9499").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTION_VOTES WHERE option_id BETWEEN 9400 AND 9499").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_VOTES WHERE poll_id BETWEEN 9400 AND 9499").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLL_OPTIONS WHERE poll_id IN (SELECT id FROM FORUM_POLLS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499))").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POLLS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499)").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POST_VOTES WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499)").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POST_VIEWS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499)").execute();
+        em.createNativeStatement("DELETE FROM FORUM_ANSWERS WHERE post_id IN (SELECT id FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499)").execute();
+        em.createNativeStatement("DELETE FROM FORUM_POSTS WHERE topic_id BETWEEN 9400 AND 9499").execute();
+        em.createNativeStatement("DELETE FROM FORUM_TOPIC WHERE category_id BETWEEN 9400 AND 9499 OR id BETWEEN 9400 AND 9499").execute();
+        em.createNativeStatement("DELETE FROM FORUM_CATEGORY WHERE id BETWEEN 9400 AND 9499 OR user_id BETWEEN 9400 AND 9499 OR category = 'NeueKat'").execute();
+        em.createNativeStatement("DELETE FROM GALLERY WHERE creator_id BETWEEN 9400 AND 9499").execute();
+        em.createNativeStatement("DELETE FROM \"EMAIL_SEND_LOG\"").execute();
+        em.createNativeStatement("DELETE FROM PACKING_INVENTORY WHERE name = 'Zelt'").execute();
+        em.createNativeStatement("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 9400 AND 9499 OR user_id IN (SELECT id FROM \"USER\" WHERE userName LIKE 'audit-signup%')").execute();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id BETWEEN 9400 AND 9499 OR userName LIKE 'audit-signup%'").execute();
     }
 
     private Response login(String user, String password) {
@@ -390,8 +390,8 @@ class AuditFixesTest {
 
     @Transactional
     void addVote(long optionId, long userId) {
-        em.createNativeQuery("INSERT INTO FORUM_POLL_OPTION_VOTES (option_id,user_id) VALUES (:o,:u)")
-                .setParameter("o", optionId).setParameter("u", userId).executeUpdate();
+        em.createNativeStatement("INSERT INTO FORUM_POLL_OPTION_VOTES (option_id,user_id) VALUES (:o,:u)")
+                .setParameter("o", optionId).setParameter("u", userId).execute();
     }
 
     @Test
@@ -536,7 +536,7 @@ class AuditFixesTest {
 
     @Transactional
     long postsTitled(String title) {
-        return ((Number) em.createNativeQuery("SELECT COUNT(*) FROM FORUM_POSTS WHERE title = :t").setParameter("t", title).getSingleResult()).longValue();
+        return em.createNativeQuery("SELECT COUNT(*) FROM FORUM_POSTS WHERE title = :t", Long.class).setParameter("t", title).getSingleResult();
     }
 
     // ── A15: generic webhook rejection ─────────────────────────────────────────

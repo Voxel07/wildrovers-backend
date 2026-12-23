@@ -43,14 +43,15 @@ public class NotificationPreferenceService {
         return saveValidated(userId, selections, webhookUrl);
     }
 
+    /** Types missing in {@code selections} keep their setting. */
     @Transactional
     String saveValidated(Long userId, Map<String, ChannelSelection> selections, String webhookUrl) {
         User user = em.find(User.class, userId);
         if (user == null) throw new IllegalArgumentException("Benutzer nicht gefunden");
         List<String> allowedTypes = resourceTypesFor(user);
         boolean wantsWebhook = allowedTypes.stream()
-                .map(type -> selections.getOrDefault(type, new ChannelSelection(false, false)))
-                .anyMatch(ChannelSelection::webhook);
+                .map(selections::get)
+                .anyMatch(selection -> selection != null && selection.webhook());
         UserWebhook webhook = getWebhook(userId);
         String newSecret = null;
         if (webhookUrl != null && !webhookUrl.isBlank()) {
@@ -60,12 +61,15 @@ public class NotificationPreferenceService {
                 webhook.setUser(user);
                 newSecret = crypto.newSecret();
                 webhook.setSecretEncrypted(crypto.encrypt(newSecret));
-                em.persist(webhook);
             } else if (!webhookUrl.trim().equals(currentUrl)) {
                 webhook.setVerifiedAt(null);
             }
             webhook.setUrlEncrypted(crypto.encrypt(webhookUrl.trim()));
             webhook.setEnabled(true);
+            // Entering an address, new or repaired, ends the pause after repeated failures.
+            resume(webhook);
+            // Only now: the insert happens at once and needs the address.
+            if (webhook.getId() == null) em.persist(webhook);
         }
         if (wantsWebhook && webhook == null) throw new IllegalArgumentException("Bitte zuerst eine Webhook-URL angeben");
 
@@ -73,10 +77,12 @@ public class NotificationPreferenceService {
         Map<String, NotificationPreference> existing = new HashMap<>();
         getPreferences(userId).forEach(p -> existing.put(p.getResourceType(), p));
         for (String type : RESOURCE_TYPES) {
-            ChannelSelection selected = allowedTypes.contains(type)
-                    ? selections.getOrDefault(type, new ChannelSelection(false, false))
-                    : new ChannelSelection(false, false);
             NotificationPreference preference = existing.get(type);
+            ChannelSelection selected = allowedTypes.contains(type) ? selections.get(type) : new ChannelSelection(false, false);
+            if (selected == null) {
+                selected = preference == null ? new ChannelSelection(false, false)
+                        : new ChannelSelection(preference.isEmailEnabled(), preference.isWebhookEnabled());
+            }
             if (preference == null) {
                 preference = new NotificationPreference();
                 preference.setUser(user);
@@ -114,10 +120,35 @@ public class NotificationPreferenceService {
         getPreferences(userId).forEach(p -> p.setWebhookEnabled(false));
     }
 
+    /** Where to deliver to; null without an active webhook or while it pauses after repeated failures. */
     public WebhookTarget target(Long userId) {
+        Long resumesAt = webhookResumesAt(userId);
+        return resumesAt == null || resumesAt > System.currentTimeMillis() ? null : testTarget(userId);
+    }
+
+    /** When deliveries may go out: 0 for now, a later time while paused, null without an active webhook. */
+    public Long webhookResumesAt(Long userId) {
         UserWebhook webhook = getWebhook(userId);
         if (webhook == null || !webhook.isEnabled()) return null;
-        if (webhook.getDisabledUntil() != null && webhook.getDisabledUntil() > System.currentTimeMillis()) return null;
+        return webhook.getDisabledUntil() == null ? 0L : webhook.getDisabledUntil();
+    }
+
+    /** Ends the pause and makes the news that waited for it due at once. */
+    private void resume(UserWebhook webhook) {
+        webhook.setFailureCount(0);
+        webhook.setDisabledUntil(null);
+        webhook.setLastError(null);
+        em.createStatement("UPDATE NotificationReceipt r SET r.webhookNextAttemptAt = :now, r.webhookAttempts = 0 "
+                + "WHERE r.user.id = :userId AND r.webhookRequested = true AND r.acknowledgedAt IS NULL "
+                + "AND r.webhookNextAttemptAt > :now")
+                .setParameter("now", System.currentTimeMillis())
+                .setParameter("userId", webhook.getUser().getId()).execute();
+    }
+
+    /** Like {@link #target}, but also while paused: a successful test ends the pause. */
+    public WebhookTarget testTarget(Long userId) {
+        UserWebhook webhook = getWebhook(userId);
+        if (webhook == null || !webhook.isEnabled()) return null;
         return new WebhookTarget(webhook.getId(), crypto.decrypt(webhook.getUrlEncrypted()), crypto.decrypt(webhook.getSecretEncrypted()));
     }
 
@@ -129,8 +160,7 @@ public class NotificationPreferenceService {
         if (success) {
             if (webhook.getVerifiedAt() == null) webhook.setVerifiedAt(now);
             webhook.setLastSuccessAt(now);
-            webhook.setFailureCount(0);
-            webhook.setDisabledUntil(null);
+            if (webhook.getFailureCount() > 0 || webhook.getDisabledUntil() != null) resume(webhook);
             webhook.setLastError(null);
         } else {
             webhook.setLastFailureAt(now);

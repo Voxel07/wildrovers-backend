@@ -51,7 +51,8 @@ public class NotificationPreferenceResource {
             Map<String, NotificationPreferenceService.ChannelSelection> selections = new LinkedHashMap<>();
             for (String type : NotificationPreferenceService.RESOURCE_TYPES) {
                 ChannelRequest channel = request != null && request.resources != null ? request.resources.get(type) : null;
-                selections.put(type, new NotificationPreferenceService.ChannelSelection(channel != null && channel.email, channel != null && channel.webhook));
+                // A type the request leaves out keeps its setting.
+                if (channel != null) selections.put(type, new NotificationPreferenceService.ChannelSelection(channel.email, channel.webhook));
             }
             String secret = service.save(user.getId(), selections, request == null ? null : request.webhookUrl);
             return Response.ok(response(user, secret)).build();
@@ -64,7 +65,7 @@ public class NotificationPreferenceResource {
     public Response testWebhook() {
         User user = resolver.resolveUser();
         if (user == null) return Response.status(401).build();
-        NotificationPreferenceService.WebhookTarget target = service.target(user.getId());
+        NotificationPreferenceService.WebhookTarget target = service.testTarget(user.getId());
         if (target == null) return Response.status(400).entity(Map.of("message", "Kein aktiver Webhook konfiguriert")).build();
         String delivery = UUID.randomUUID().toString();
         String body = "{\"id\":\"" + delivery + "\",\"type\":\"webhook.test\",\"message\":\"Wild Rovers Webhook funktioniert\"}";

@@ -43,7 +43,7 @@ public class ForumCategory {
     private Long id;
 
     @NotBlank(message = "Category is required")
-    @Size(min = 4, max = 35, message = "Category must be between 4 and 35 characters")
+    @Size(min = 4, max = 35, message = "Der Name der Kategorie muss 4 bis 35 Zeichen lang sein.")
     @Column(name = "category", unique = true)
     private String category;
 
@@ -154,14 +154,6 @@ public class ForumCategory {
         this.topics = topics;
     }
 
-    public void incTopicCount() {
-        this.topicCount ++;
-    }
-
-    public void decTopicCount() {
-        this.topicCount --;
-    }
-
     public void setTopicCount(Long topicCount){
         this.topicCount = topicCount;
     }
@@ -186,6 +178,12 @@ public class ForumCategory {
 
     public void setPostRole(String postRole) {
         this.postRole = postRole;
+    }
+
+    /** Whether a user with this role may read the category; hidden ones look missing. */
+    public boolean isVisibleTo(String role) {
+        return model.Users.Roles.hasRequiredRole(role,
+                visibility == null || visibility.isBlank() ? model.Users.Roles.VSISITOR : visibility);
     }
 
     /** The role needed to create topics and posts: the post role, but never below the visibility. */

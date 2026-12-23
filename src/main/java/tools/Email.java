@@ -46,7 +46,7 @@ public class Email {
             "      <div class=\"header\">Wild Rovers</div>" +
             "      <div class=\"text\">" +
             "        Hallo!<br><br>" +
-            "        Vielen Dank für deine Registrierung bei den Wild Rovers. Bitte gib den folgenden 6-stelligen Verifizierungscode auf der Registrierungsseite ein, um dein Konto zu verifizieren und zu aktivieren:" +
+            "        Vielen Dank für deine Registrierung bei den Wild Rovers. Bitte gib den folgenden 6-stelligen Verifizierungscode auf der Registrierungsseite ein, um dein Konto zu verifizieren und zu aktivieren. Er ist 5 Minuten gültig; danach kannst du beim Einloggen einen neuen anfordern:" +
             "      </div>" +
             "      <div class=\"code-box\">" + verificationCode + "</div>" +
             "      <div class=\"footer\">" +
@@ -155,16 +155,19 @@ public class Email {
                 .replace("\"", "&quot;");
     }
 
+    /** What became of a notification mail; a failed send throws instead. */
+    public enum NotificationResult { SENT, QUOTA_REACHED, NO_ADDRESS }
+
     @WithSpan
-    public boolean trySendNotificationMail(String recipient, String subject, String htmlBody, String textBody) {
+    public NotificationResult trySendNotificationMail(String recipient, String subject, String htmlBody, String textBody) {
         if (recipient == null || recipient.isBlank()) {
             Telemetry.warn("Notification e-mail has no recipient address");
-            return false;
+            return NotificationResult.NO_ADDRESS;
         }
         Long reservation = quotaService.reserve(recipient, EmailQuotaService.TYPE_NOTIFICATION);
         if (reservation == null) {
             Telemetry.warn("Notification e-mail quota reached", "email.quota.kind", "NOTIFICATION");
-            return false;
+            return NotificationResult.QUOTA_REACHED;
         }
         try {
             Mail mail = Mail.withHtml(recipient, subject, htmlBody);
@@ -172,7 +175,7 @@ public class Email {
                 mail.setText(textBody);
             mailer.send(mail);
             quotaService.complete(reservation, true);
-            return true;
+            return NotificationResult.SENT;
         } catch (RuntimeException e) {
             quotaService.complete(reservation, false);
             throw e;

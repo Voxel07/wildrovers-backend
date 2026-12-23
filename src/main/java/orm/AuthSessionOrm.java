@@ -19,18 +19,19 @@ import io.opentelemetry.instrumentation.annotations.WithSpan;
 
 /**
  * Refresh sessions behind the HttpOnly {@code wr_rt} cookie. Each refresh
- * rotates the token; presenting a replaced token again (outside a short grace
- * window for parallel tabs) is treated as theft and ends the session.
+ * rotates the token; presenting a replaced token again is treated as theft and ends the
+ * session, except for a short grace window: parallel tabs, and browsers that never got the
+ * answer with the new token (connection lost), receive that same new token again.
  */
 @ApplicationScoped
 public class AuthSessionOrm {
 
-    /** Parallel requests from several tabs may present the token that was just replaced. */
-    static final long ROTATION_GRACE_MS = 30_000L;
+    /** Long enough for the frontend to retry a refresh whose answer was lost (every 10 seconds). */
+    static final long ROTATION_GRACE_MS = 2 * 60_000L;
 
     public enum Outcome { ROTATED, GRACE, INVALID, REUSED, EXPIRED }
 
-    /** Result of a refresh lookup; {@code newToken} is set only for {@link Outcome#ROTATED}. */
+    /** Result of a refresh lookup; {@code newToken} is set for {@link Outcome#ROTATED} and, if known, for {@link Outcome#GRACE}. */
     public record Refresh(Outcome outcome, AuthSession session, String newToken) { }
 
     /** A new session: the raw refresh token for the cookie and the session id for the access token's {@code sid}. */
@@ -53,12 +54,6 @@ public class AuthSessionOrm {
 
     @ConfigProperty(name = "app.auth.session-encryption-key")
     String encryptionKey;
-
-    /** Creates a session and returns the raw refresh token for the cookie. */
-    public String create(Long userId, int tokenVersion, String loginMethod, String idpRefreshToken,
-            Long idpAccessExpiresAt, String userAgent) {
-        return createSession(userId, tokenVersion, loginMethod, idpRefreshToken, idpAccessExpiresAt, userAgent).refreshToken();
-    }
 
     /** Creates a session; the result has the raw refresh token and the new session's id. */
     @Transactional
@@ -99,7 +94,9 @@ public class AuthSessionOrm {
                 return new Refresh(Outcome.INVALID, null, null);
             }
             if (replaced.getRotatedAt() != null && now - replaced.getRotatedAt() <= ROTATION_GRACE_MS) {
-                return new Refresh(Outcome.GRACE, replaced, null);
+                String successor = successorOf(replaced, presentedToken);
+                boolean current = SecretOrm.hashResetToken(successor).equals(replaced.getTokenHash());
+                return new Refresh(Outcome.GRACE, replaced, current ? successor : null);
             }
             Telemetry.warn("Refresh token reuse detected; ending the session",
                     "auth.session.id", replaced.getId(), "user.id", replaced.getUserId(), "security.event", "refresh_token_reuse");
@@ -115,16 +112,16 @@ public class AuthSessionOrm {
             revokedSessions.revoke(session.getId());
             return new Refresh(Outcome.EXPIRED, session, null);
         }
-        String token = AesGcm.randomToken();
+        String token = successorOf(session, presentedToken);
         session.setPreviousTokenHash(hash);
         session.setTokenHash(SecretOrm.hashResetToken(token));
         session.setRotatedAt(now);
         session.setLastUsedAt(now);
         // A refresh means the account is in use: "zuletzt online" in the user management.
-        em.createQuery("UPDATE User u SET u.lastSeen = :now WHERE u.id = :id")
+        em.createStatement("UPDATE User u SET u.lastSeen = :now WHERE u.id = :id")
                 .setParameter("now", now)
                 .setParameter("id", session.getUserId())
-                .executeUpdate();
+                .execute();
         return new Refresh(Outcome.ROTATED, session, token);
     }
 
@@ -160,10 +157,10 @@ public class AuthSessionOrm {
     @Transactional
     @WithSpan
     public void revokeAllForUser(Long userId) {
-        em.createQuery("UPDATE AuthSession s SET s.revokedAt = :now WHERE s.userId = :uid AND s.revokedAt IS NULL")
+        em.createStatement("UPDATE AuthSession s SET s.revokedAt = :now WHERE s.userId = :uid AND s.revokedAt IS NULL")
                 .setParameter("now", Time.currentTimeInMillis())
                 .setParameter("uid", userId)
-                .executeUpdate();
+                .execute();
     }
 
     /** Stores the identity provider's rotated refresh token after a successful re-check there. */
@@ -195,11 +192,16 @@ public class AuthSessionOrm {
     @WithSpan
     void purgeExpired() {
         long now = Time.currentTimeInMillis();
-        int removed = em.createQuery("DELETE FROM AuthSession s WHERE s.revokedAt IS NOT NULL OR s.lastUsedAt < :idle OR s.createdAt < :max")
+        int removed = em.createStatement("DELETE FROM AuthSession s WHERE s.revokedAt IS NOT NULL OR s.lastUsedAt < :idle OR s.createdAt < :max")
                 .setParameter("idle", now - idleTtl.toMillis())
                 .setParameter("max", now - maxAge.toMillis())
-                .executeUpdate();
+                .execute();
         Telemetry.attr("auth.sessions.purged", removed);
+    }
+
+    /** The token that replaces {@code token}. Derived, not random, so it can be sent again without storing it. */
+    private String successorOf(AuthSession session, String token) {
+        return AesGcm.deriveToken(encryptionKey, "refresh-successor:" + session.getId() + ":" + token);
     }
 
     private AuthSession findBy(String field, String hash) {

@@ -12,7 +12,6 @@ import jakarta.transaction.Transactional;
 import jakarta.ws.rs.core.Response;
 import jakarta.persistence.Query;
 import io.quarkus.cache.CacheResult;
-import io.quarkus.cache.CacheInvalidateAll;
 
 
 //Logging
@@ -39,7 +38,7 @@ public class ForumCategoryOrm {
     @Inject
     tools.HtmlSanitizer htmlSanitizer;
 
-    static final String NAME_LENGTH_MESSAGE = "Category must be between 4 and 35 characters";
+    static final String NAME_LENGTH_MESSAGE = "Der Name der Kategorie muss 4 bis 35 Zeichen lang sein.";
 
     // Entity reads are intentionally uncached: JPA objects must not be shared between requests.
     //Basic GET methods
@@ -68,11 +67,6 @@ public class ForumCategoryOrm {
         - returns success or the error that accured as a string
     */
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "forum-categories"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-name"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-id")
-    })
     @WithSpan
     public Response addCategory(ForumCategory category, Long userId){
         // Plain text only: HTML in a category name is stripped before the name is checked and stored.
@@ -140,18 +134,13 @@ public class ForumCategoryOrm {
     }
 
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "forum-categories"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-name"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-id")
-    })
     @WithSpan
     public Response updateCategory(ForumCategory forumCategory, Long userId){
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
 
         ForumCategory forumCategoryAusDB = em.find(ForumCategory.class, forumCategory.getId());
-        if(forumCategoryAusDB == null) return Response.status(404).entity("Kategorie nicht in der DB gefunden").build();
+        if(forumCategoryAusDB == null || !forumCategoryAusDB.isVisibleTo(user.getRole())) return Response.status(404).entity("Kategorie nicht in der DB gefunden").build();
 
         User creator = forumCategoryAusDB.getCreatorObj();
         if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
@@ -159,32 +148,36 @@ public class ForumCategoryOrm {
         if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
 
 
-        // Update visibility if set
-        if (forumCategory.getVisibility() != null) {
-            List<String> allowedVis = Roles.getRoles();
-            if (allowedVis.contains(forumCategory.getVisibility())) {
-                if (Roles.hasRequiredRole(user.getRole(), forumCategory.getVisibility())) {
-                    forumCategoryAusDB.setVisibility(forumCategory.getVisibility());
-                } else {
-                    return Response.status(403).entity("Die angegebene Nutzergruppe hat mehr Rechte als deine eigene").build();
-                }
-            } else {
+        // Check everything before changing anything: returning an error does not roll back earlier changes.
+        String visibility = forumCategory.getVisibility();
+        if (visibility != null) {
+            if (!Roles.getRoles().contains(visibility)) {
                 return Response.status(400).entity("Die angegebene Nutzergruppe existiert nicht").build();
             }
+            if (!Roles.hasRequiredRole(user.getRole(), visibility)) {
+                return Response.status(403).entity("Die angegebene Nutzergruppe hat mehr Rechte als deine eigene").build();
+            }
         }
-
-        // Null leaves the post role as it is; an empty value removes it.
-        if (forumCategory.getPostRole() != null) {
-            String postRoleError = normalisePostRole(forumCategoryAusDB, forumCategory.getPostRole(), user);
+        // Null leaves the post role as it is; an empty value removes it. An unchanged one may be above the user's own.
+        String postRole = forumCategory.getPostRole();
+        boolean newPostRole = postRole != null && !postRole.equals(forumCategoryAusDB.getPostRole());
+        if (newPostRole) {
+            String postRoleError = postRoleError(postRole, user);
             if (postRoleError != null) return Response.status(postRoleError.startsWith("403:") ? 403 : 400)
                     .entity(postRoleError.substring(4)).build();
         }
-
+        String newName = null;
         if (forumCategory.getCategory() != null) {
-            String newName = tools.HtmlSanitizer.plainText(forumCategory.getCategory());
+            newName = tools.HtmlSanitizer.plainText(forumCategory.getCategory());
             if (!validName(newName)) return Response.status(400).entity(NAME_LENGTH_MESSAGE).build();
-            forumCategoryAusDB.setCategory(newName);
+            if (getCategoriesByName(newName).stream().anyMatch(c -> !c.getId().equals(forumCategoryAusDB.getId()))) {
+                return Response.status(409).entity("Kategorie existiert bereits").build();
+            }
         }
+
+        if (visibility != null) forumCategoryAusDB.setVisibility(visibility);
+        if (newPostRole) normalisePostRole(forumCategoryAusDB, postRole, user);
+        if (newName != null) forumCategoryAusDB.setCategory(newName);
         positionCategory(forumCategoryAusDB, forumCategory.getPosition());
 
         try{
@@ -200,18 +193,13 @@ public class ForumCategoryOrm {
      * Only the category creator or an Admin may delete a category.
      */
     @Transactional
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "forum-categories"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-name"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-id")
-    })
     @WithSpan
     public Response deleteCategory(ForumCategory forumCategory, Long userId){
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
         Long categoryId = forumCategory.getId();
         ForumCategory forumCategoryAusDB = em.find(ForumCategory.class, categoryId);
-        if(forumCategoryAusDB == null) return Response.status(404).entity("Kategorie nicht in der DB gefunden").build();
+        if(forumCategoryAusDB == null || !forumCategoryAusDB.isVisibleTo(user.getRole())) return Response.status(404).entity("Kategorie nicht in der DB gefunden").build();
 
         User creator = forumCategoryAusDB.getCreatorObj();
         if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
@@ -228,7 +216,7 @@ public class ForumCategoryOrm {
         try {
             // Clears the persistence context: the category is deleted by id, not through the entity.
             forumTopicOrm.deleteAllTopicsFromCategory(categoryId);
-            em.createQuery("DELETE FROM ForumCategory c WHERE c.id = :id").setParameter("id", categoryId).executeUpdate();
+            em.createStatement("DELETE FROM ForumCategory c WHERE c.id = :id").setParameter("id", categoryId).execute();
             em.flush();
             List<ForumCategory> remaining = em.createQuery(
                     "SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator ORDER BY c.position ASC, c.id ASC", ForumCategory.class)
@@ -240,15 +228,6 @@ public class ForumCategoryOrm {
         }
 
         return Response.status(200).entity("Kategorie erfolgreich gelöscht").build();
-    }
-
-    @CacheInvalidateAll.List({
-        @CacheInvalidateAll(cacheName = "forum-categories"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-name"),
-        @CacheInvalidateAll(cacheName = "forum-categories-by-id")
-    })
-    @WithSpan
-    public void invalidateCategoryCaches(){
     }
 
     /**
@@ -263,13 +242,20 @@ public class ForumCategoryOrm {
             category.setPostRole(null);
             return null;
         }
+        String error = postRoleError(postRole, user);
+        if (error != null) return error;
+        String visibility = category.getVisibility() == null || category.getVisibility().isBlank()
+                ? Roles.VSISITOR : category.getVisibility();
+        category.setPostRole(Roles.hasRequiredRole(visibility, postRole) ? null : postRole);
+        return null;
+    }
+
+    private static String postRoleError(String postRole, User user) {
+        if (postRole == null || postRole.isBlank()) return null;
         if (!Roles.getRoles().contains(postRole)) return "400:Die angegebene Nutzergruppe existiert nicht";
         if (!Roles.hasRequiredRole(user.getRole(), postRole)) {
             return "403:Die angegebene Nutzergruppe hat mehr Rechte als deine eigene";
         }
-        String visibility = category.getVisibility() == null || category.getVisibility().isBlank()
-                ? Roles.VSISITOR : category.getVisibility();
-        category.setPostRole(Roles.hasRequiredRole(visibility, postRole) ? null : postRole);
         return null;
     }
 }

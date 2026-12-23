@@ -268,12 +268,6 @@ public class ForumPost {
         return answers;
     }
 
-    public void incAnswerCount(){
-        this.answerCount ++;
-    }
-    public void decAnswerCount(){
-        this.answerCount --;
-    }
 
     @JsonIgnore
     public void setAnswers(List<ForumAnswer> answers) {

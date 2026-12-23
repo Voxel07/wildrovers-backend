@@ -74,7 +74,7 @@ public class NotificationPurge {
                 .setMaxResults(BATCH_SIZE)
                 .getResultList();
         if (ids.isEmpty()) return 0;
-        em.createQuery(delete).setParameter("ids", ids).executeUpdate();
+        em.createStatement(delete).setParameter("ids", ids).execute();
         return ids.size();
     }
 }

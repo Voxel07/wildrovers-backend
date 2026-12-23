@@ -44,6 +44,17 @@ public final class AesGcm {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    /** A 256-bit token that only follows from {@code value} with the key: the same input gives the same token. */
+    public static String deriveToken(String keyMaterial, String value) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(keyMaterial.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("Token could not be derived", e);
+        }
+    }
+
     private static SecretKeySpec key(String keyMaterial) throws GeneralSecurityException {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(keyMaterial.getBytes(StandardCharsets.UTF_8));
         return new SecretKeySpec(digest, "AES");

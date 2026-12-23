@@ -188,7 +188,7 @@ public class TreasuryResource {
         }
 
         TreasuryEntry entry = new TreasuryEntry();
-        Response invalid = fill(entry, req);
+        Response invalid = fill(entry, req, null);
         if (invalid != null) {
             return invalid;
         }
@@ -240,7 +240,7 @@ public class TreasuryResource {
         String before = summary(existing);
         Integer feeYearBefore = existing.getFeeYear();
         TreasuryEntry changes = new TreasuryEntry();
-        Response invalid = fill(changes, req);
+        Response invalid = fill(changes, req, existing);
         if (invalid != null) {
             return invalid;
         }
@@ -459,9 +459,10 @@ public class TreasuryResource {
     /**
      * Checks a booking from the form (POST and PUT) and copies it into {@code entry}.
      *
+     * @param existing the booking being changed; null for a new one
      * @return null when it is valid, otherwise the 400 answer
      */
-    private Response fill(TreasuryEntry entry, EntryRequest req) {
+    private Response fill(TreasuryEntry entry, EntryRequest req, TreasuryEntry existing) {
         String direction = req.direction == null ? "" : req.direction.trim().toUpperCase();
         boolean transfer = TreasuryEntry.TRANSFER.equals(direction);
         if (!TreasuryEntry.IN.equals(direction) && !TreasuryEntry.OUT.equals(direction) && !transfer) {
@@ -479,7 +480,7 @@ public class TreasuryResource {
         if (req.amount.stripTrailingZeros().scale() > 2) {
             return Response.status(400).entity("Der Betrag darf höchstens zwei Nachkommastellen haben.").build();
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = tools.Time.today();
         if (req.date == null || req.date.getYear() < 2000 || req.date.isAfter(today.plusYears(1))) {
             return Response.status(400).entity("Bitte ein gültiges Datum angeben.").build();
         }
@@ -504,6 +505,10 @@ public class TreasuryResource {
         String partyName = null;
         if (transfer) {
             // Money stays with the team: there is no payer or recipient.
+        } else if (existing != null && req.partyUserId != null && req.partyUserId.equals(existing.getPartyUserId())) {
+            // Unchanged member: the booking keeps the name it was made with, also when the account is deleted.
+            partyUserId = existing.getPartyUserId();
+            partyName = existing.getPartyName();
         } else if (req.partyUserId != null) {
             User party = treasuryOrm.findUser(req.partyUserId);
             if (party == null) {

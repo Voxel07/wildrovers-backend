@@ -26,10 +26,10 @@ class NotificationSchedulerTest {
     @Transactional
     void setup() {
         mailbox.clear();
-        em.createQuery("DELETE FROM NotificationReceipt").executeUpdate();
-        em.createQuery("DELETE FROM NotificationItem").executeUpdate();
-        em.createQuery("DELETE FROM NotificationPreference p WHERE p.user.id IN (970, 971)").executeUpdate();
-        em.createQuery("DELETE FROM EmailSendLog").executeUpdate();
+        em.createStatement("DELETE FROM NotificationReceipt").execute();
+        em.createStatement("DELETE FROM NotificationItem").execute();
+        em.createStatement("DELETE FROM NotificationPreference p WHERE p.user.id IN (970, 971)").execute();
+        em.createStatement("DELETE FROM EmailSendLog").execute();
         insertUserIfMissing(970L, "mailSubscriber", "mail-subscriber@test.local");
         insertUserIfMissing(971L, "mailCreator", "mail-creator@test.local");
     }
@@ -37,10 +37,10 @@ class NotificationSchedulerTest {
     @org.junit.jupiter.api.AfterEach
     @Transactional
     void cleanup() {
-        em.createQuery("DELETE FROM NotificationReceipt").executeUpdate();
-        em.createQuery("DELETE FROM NotificationItem").executeUpdate();
-        em.createQuery("DELETE FROM NotificationPreference p WHERE p.user.id IN (970, 971)").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"EVENT\" WHERE id IN (998877, 998878)").executeUpdate();
+        em.createStatement("DELETE FROM NotificationReceipt").execute();
+        em.createStatement("DELETE FROM NotificationItem").execute();
+        em.createStatement("DELETE FROM NotificationPreference p WHERE p.user.id IN (970, 971)").execute();
+        em.createNativeStatement("DELETE FROM \"EVENT\" WHERE id IN (998877, 998878)").execute();
     }
 
     @Test
@@ -72,9 +72,10 @@ class NotificationSchedulerTest {
                 "SELECT r.emailLastSentAt FROM NotificationReceipt r WHERE r.user.id = 970",
                 Long.class).getSingleResult();
         assertNotNull(sentAt);
-        assertEquals("SENT", em.createQuery(
+        // The log is written in its own transaction; MariaDB hides it from this test's older snapshot.
+        assertEquals("SENT", io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().call(() -> em.createQuery(
                 "SELECT l.status FROM EmailSendLog l WHERE l.recipient = 'mail-subscriber@test.local'",
-                String.class).getSingleResult());
+                String.class).getSingleResult()));
     }
 
     @Test
@@ -84,7 +85,7 @@ class NotificationSchedulerTest {
         insertEvent(998878L, "Short-lived event");
         notificationService.record("EVENT", "CREATED", 998878L, "Short-lived event", "/events",
                 System.currentTimeMillis() + 86_400_000L, true, 971L);
-        em.createNativeQuery("DELETE FROM \"EVENT\" WHERE id = 998878").executeUpdate();
+        em.createNativeStatement("DELETE FROM \"EVENT\" WHERE id = 998878").execute();
         notificationService.record("EVENT", "DELETED", 998878L, "Short-lived event", "/events",
                 System.currentTimeMillis() + 86_400_000L, false, 971L);
         em.flush();
@@ -126,8 +127,8 @@ class NotificationSchedulerTest {
         assertFalse(mails.get(1).getHtml().contains("Bollerwagen"));
 
         // A week later, unacknowledged news is not sent again either.
-        em.createQuery("UPDATE NotificationReceipt r SET r.emailLastSentAt = :old")
-                .setParameter("old", System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000).executeUpdate();
+        em.createStatement("UPDATE NotificationReceipt r SET r.emailLastSentAt = :old")
+                .setParameter("old", System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000).execute();
         em.clear();
         scheduler.deliverEmails();
         em.flush();
@@ -150,15 +151,15 @@ class NotificationSchedulerTest {
     }
 
     private void insertEvent(Long id, String title) {
-        em.createNativeQuery("DELETE FROM \"EVENT\" WHERE id = :id").setParameter("id", id).executeUpdate();
-        em.createNativeQuery("INSERT INTO \"EVENT\" (id,title,description,location,event_date,creator_id) "
-                + "VALUES (:id,:title,'Desc','Location',DATEADD('DAY', 2, CURRENT_TIMESTAMP),971)")
-                .setParameter("id", id).setParameter("title", title).executeUpdate();
+        em.createNativeStatement("DELETE FROM \"EVENT\" WHERE id = :id").setParameter("id", id).execute();
+        em.createNativeStatement("INSERT INTO \"EVENT\" (id,title,description,location,event_date,creator_id) "
+                + "VALUES (:id,:title,'Desc','Location',TIMESTAMPADD(DAY, 2, CURRENT_TIMESTAMP),971)")
+                .setParameter("id", id).setParameter("title", title).execute();
     }
 
     private void makeMorningRunDue() {
-        em.createQuery("UPDATE NotificationItem i SET i.emailFanoutAt = :due WHERE i.emailFanoutAt IS NOT NULL")
-                .setParameter("due", System.currentTimeMillis() - 1).executeUpdate();
+        em.createStatement("UPDATE NotificationItem i SET i.emailFanoutAt = :due WHERE i.emailFanoutAt IS NOT NULL")
+                .setParameter("due", System.currentTimeMillis() - 1).execute();
         em.clear();
     }
 
@@ -169,12 +170,12 @@ class NotificationSchedulerTest {
 
     private void insertUserIfMissing(Long id, String username, String email) {
         if (em.find(User.class, id) == null) {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
                     + "VALUES (:id,:email,:username,'test1234','Mail','Test','Mitglied',true,0,false,false)")
                     .setParameter("id", id)
                     .setParameter("email", email)
                     .setParameter("username", username)
-                    .executeUpdate();
+                    .execute();
         }
     }
 }

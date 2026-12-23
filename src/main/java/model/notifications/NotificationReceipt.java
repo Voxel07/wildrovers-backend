@@ -47,6 +47,10 @@ public class NotificationReceipt {
     private Long webhookNextAttemptAt;
     @Column(name = "webhook_attempts", nullable = false)
     private int webhookAttempts;
+    /** Failed e-mail attempts in a row (waiting for the mail quota does not count). */
+    @Column(name = "email_attempts", nullable = false)
+    @org.hibernate.annotations.ColumnDefault("0")
+    private int emailAttempts;
     @Column(name = "acknowledged_at")
     private Long acknowledgedAt;
 
@@ -69,6 +73,8 @@ public class NotificationReceipt {
     public void setWebhookNextAttemptAt(Long webhookNextAttemptAt) { this.webhookNextAttemptAt = webhookNextAttemptAt; }
     public int getWebhookAttempts() { return webhookAttempts; }
     public void setWebhookAttempts(int webhookAttempts) { this.webhookAttempts = webhookAttempts; }
+    public int getEmailAttempts() { return emailAttempts; }
+    public void setEmailAttempts(int emailAttempts) { this.emailAttempts = emailAttempts; }
     public Long getAcknowledgedAt() { return acknowledgedAt; }
     public void setAcknowledgedAt(Long acknowledgedAt) { this.acknowledgedAt = acknowledgedAt; }
 }

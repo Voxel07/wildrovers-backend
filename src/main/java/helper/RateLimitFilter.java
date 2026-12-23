@@ -77,9 +77,8 @@ public class RateLimitFilter implements ContainerRequestFilter {
     }
 
     /**
-     * Resolve the real client IP, honouring X-Forwarded-For when behind a proxy.
-     * quarkus.http.proxy.proxy-address-forwarding=true is already set, so Quarkus
-     * rewrites remoteAddress, but we also check X-Forwarded-For as a safety net.
+     * The client address. Behind a trusted proxy Quarkus has already replaced remoteAddress with the
+     * X-Forwarded-For entry that proxy added (see quarkus.http.proxy.* in application.properties).
      */
     private String resolveClientIp() {
         if (httpRequest != null) {

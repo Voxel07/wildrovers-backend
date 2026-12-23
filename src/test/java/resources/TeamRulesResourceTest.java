@@ -23,12 +23,12 @@ class TeamRulesResourceTest {
 
     @BeforeEach @Transactional
     void reset() {
-        em.createNativeQuery("DELETE FROM TEAM_RULES_VERSION").executeUpdate();
-        em.createNativeQuery("DELETE FROM \"USER\" WHERE id IN (7800,7801,7802)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES "
+        em.createNativeStatement("DELETE FROM TEAM_RULES_VERSION").execute();
+        em.createNativeStatement("DELETE FROM \"USER\" WHERE id IN (7800,7801,7802)").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES "
                 + "(7800,'rules-board@t.l','rulesBoard','x','R','B','Vorstand',true,0,false,false),"
                 + "(7801,'rules-member@t.l','rulesMember','x','R','M','Mitglied',true,0,false,false),"
-                + "(7802,'rules-guest@t.l','rulesGuest','x','R','G','Besucher',true,0,false,false)").executeUpdate();
+                + "(7802,'rules-guest@t.l','rulesGuest','x','R','G','Besucher',true,0,false,false)").execute();
     }
 
     @Test @TestSecurity(user = "rulesBoard", roles = "Vorstand")
@@ -83,6 +83,27 @@ class TeamRulesResourceTest {
         given().contentType(ContentType.JSON).body(V1).put("/rules/versions/9").then().statusCode(404);
         given().contentType(ContentType.JSON).body("{\"label\":\"x\",\"content\":{\"general\":[],\"bylaws\":[]}}")
                 .put("/rules/versions/1").then().statusCode(400);
+    }
+
+    /** Two editors open the same version: the second save must not overwrite the first. */
+    @Test @TestSecurity(user = "rulesBoard", roles = "Vorstand")
+    void staleEditsAreRefused() {
+        given().contentType(ContentType.JSON).body(V1).post("/rules/versions").then().statusCode(201);
+        String never = "\"basedOn\":{\"versionNumber\":1},";
+        Long updated = given().contentType(ContentType.JSON).body(V1.replaceFirst("\\{", "{" + never))
+                .put("/rules/versions/1").then().statusCode(200).extract().jsonPath().getLong("updatedAt");
+        given().contentType(ContentType.JSON).body(V1.replace("18 Jahre", "21 Jahre").replaceFirst("\\{", "{" + never))
+                .put("/rules/versions/1").then().statusCode(409).body("message", org.hamcrest.Matchers.containsString("rulesBoard"));
+        given().contentType(ContentType.JSON).body(V1.replaceFirst("\\{", "{" + never))
+                .post("/rules/versions").then().statusCode(409);
+        given().get("/rules/current").then().body("content.general[0].text", is("18 Jahre."));
+
+        String current = "\"basedOn\":{\"versionNumber\":1,\"updatedAt\":" + updated + "},";
+        given().contentType(ContentType.JSON).body(V1.replaceFirst("\\{", "{" + current))
+                .post("/rules/versions").then().statusCode(201).body("versionNumber", is(2));
+        // The second publisher still saw version 1 as the newest.
+        given().contentType(ContentType.JSON).body(V1.replaceFirst("\\{", "{" + current))
+                .post("/rules/versions").then().statusCode(409);
     }
 
     @Test @TestSecurity(user = "rulesBoard", roles = "Vorstand")

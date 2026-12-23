@@ -52,6 +52,8 @@ service_account.json
 !src/test/resources/testPublicKey.pem
 
 .env
+# Database dumps hold personal data of members.
+dump-*.sql
 
 target/
 *.code-workspace

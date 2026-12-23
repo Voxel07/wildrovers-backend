@@ -35,7 +35,8 @@ import tools.Telemetry;
  * post) and moderators edit the order, close it, change any entry and mark who has paid. When the
  * organizer allows it, members from Frischling up add items to an open order as well. The organizer
  * marks items as ordered at the shop, with the day and an optional tracking link; members can then
- * no longer change their entries for those items.
+ * no longer change their entries for those items. Later the organizer marks items as delivered and
+ * hands them out per member; members confirm themselves what they received once it is delivered.
  */
 @ApplicationScoped
 public class ForumOrderOrm {
@@ -70,6 +71,8 @@ public class ForumOrderOrm {
         /** Members from Frischling up may add items; null keeps the current setting (false on create). */
         public Boolean allowMemberItems;
         public List<ItemRequest> items;
+        /** Update only: items to delete with their entries. Items neither here nor in {@code items} stay. */
+        public List<Long> removedItemIds;
     }
 
     /** Body of POST /forum/order/items: items appended to an existing order. */
@@ -86,11 +89,23 @@ public class ForumOrderOrm {
         public Long userId;
     }
 
-    /** Body of PUT /forum/order/paid: marks all entries of one member. */
+    /**
+     * Body of PUT /forum/order/paid: marks all entries of one member. {@code seen} lists the entries
+     * the organizer had on screen; marking them as paid is refused (409) when they changed since.
+     */
     @RegisterForReflection
     public static class PaidRequest {
         public Long userId;
         public Boolean paid;
+        public List<SeenEntry> seen;
+    }
+
+    /** One entry as the organizer saw it: quantity and price per piece (null without a price). */
+    @RegisterForReflection
+    public static class SeenEntry {
+        public Long itemId;
+        public Integer quantity;
+        public BigDecimal price;
     }
 
     /**
@@ -105,16 +120,41 @@ public class ForumOrderOrm {
         public String trackingLink;
     }
 
+    /** Body of PUT /forum/order/delivered: marks ordered items as delivered (deliveredOn defaults to today) or not. */
     @RegisterForReflection
-    public record EntryView(Long id, Long userId, String userName, int quantity, boolean paid) { }
+    public static class DeliveredRequest {
+        public List<Long> itemIds;
+        public Boolean delivered;
+        public LocalDate deliveredOn;
+    }
+
+    /** Body of PUT /forum/order/handout: hands out (or takes back) the delivered entries of one member. */
+    @RegisterForReflection
+    public static class HandoutRequest {
+        public Long userId;
+        public Boolean handedOut;
+    }
+
+    /** Body of PUT /forum/order/received: the caller confirms (or takes back) receipt of their delivered entries. */
+    @RegisterForReflection
+    public static class ReceivedRequest {
+        public Boolean received;
+    }
+
+    /** handedOut: the organizer handed the item out to the member; received: the member confirmed it. */
+    @RegisterForReflection
+    public record EntryView(Long id, Long userId, String userName, int quantity, boolean paid, boolean handedOut,
+            boolean received) { }
 
     /**
      * addedById/addedByName: the member who added the item to the open order; null for the organizer's items.
-     * orderedOn: day the organizer ordered it at the shop, null while not ordered; trackingLink: shipment link.
+     * orderedOn: day the organizer ordered it at the shop, null while not ordered; trackingLink: shipment link;
+     * deliveredOn: day it arrived with the organizer, null while not delivered.
      */
     @RegisterForReflection
     public record ItemView(Long id, String name, BigDecimal price, String link, int quantity, Long addedById,
-            String addedByName, LocalDate orderedOn, String trackingLink, List<EntryView> entries) { }
+            String addedByName, LocalDate orderedOn, String trackingLink, LocalDate deliveredOn,
+            List<EntryView> entries) { }
 
     /** An order as the viewer sees it; the overview (totals per item and member) is built from the items. */
     @RegisterForReflection
@@ -150,14 +190,16 @@ public class ForumOrderOrm {
             itemsByOrder.computeIfAbsent(item.getCollectiveOrder().getId(), _ -> new ArrayList<>()).add(item);
         }
 
-        // Entries without loading whole users: id, item, user id, user name, quantity, paid.
+        // Entries without loading whole users: id, item, user id, user name, quantity, paid, handed out, received.
         Map<Long, List<EntryView>> entriesByItem = new HashMap<>();
         for (Object[] row : em.createQuery(
-                "SELECT e.id, e.item.id, u.id, u.userName, e.quantity, e.paid FROM OrderEntry e JOIN e.user u "
+                "SELECT e.id, e.item.id, u.id, u.userName, e.quantity, e.paid, e.handedOutAt, e.receivedAt "
+                        + "FROM OrderEntry e JOIN e.user u "
                         + "WHERE e.collectiveOrder.id IN :ids ORDER BY LOWER(u.userName), e.id", Object[].class)
                 .setParameter("ids", orderIds).getResultList()) {
             entriesByItem.computeIfAbsent((Long) row[1], _ -> new ArrayList<>()).add(new EntryView(
-                    (Long) row[0], (Long) row[2], (String) row[3], (Integer) row[4], Boolean.TRUE.equals(row[5])));
+                    (Long) row[0], (Long) row[2], (String) row[3], (Integer) row[4], Boolean.TRUE.equals(row[5]),
+                    row[6] != null, row[7] != null));
         }
 
         // Names of the organizers and of members who added items.
@@ -182,7 +224,7 @@ public class ForumOrderOrm {
                 int quantity = entries.stream().mapToInt(EntryView::quantity).sum();
                 items.add(new ItemView(item.getId(), item.getName(), item.getPrice(), item.getLink(), quantity,
                         item.getAddedBy(), creatorNames.get(item.getAddedBy()), item.getOrderedOn(),
-                        item.getTrackingLink(), entries));
+                        item.getTrackingLink(), item.getDeliveredOn(), entries));
             }
             boolean closed = order.isClosed();
             result.add(new OrderView(order.getId(), order.getPost().getId(), order.getTitle(),
@@ -234,7 +276,9 @@ public class ForumOrderOrm {
 
     /**
      * Changes title, description, link, deadline and items. Items with an id are renamed or
-     * repriced and keep their entries; items left out are deleted with their entries.
+     * repriced and keep their entries; a new price resets their payment marks. Only the items in
+     * {@code removedItemIds} are deleted, with their entries. Items the request does not mention
+     * (e.g. added by a member while the organizer was editing) stay at the end of the list.
      */
     @Transactional
     @WithSpan
@@ -254,27 +298,46 @@ public class ForumOrderOrm {
             }
         }
 
+        Set<Long> sent = new HashSet<>();
+        for (ItemRequest incoming : req.items) if (incoming.id != null) sent.add(incoming.id);
+        // Ids that are gone already are ignored: someone else removed the item first.
+        Set<Long> removed = new HashSet<>(req.removedItemIds == null ? List.of() : req.removedItemIds);
+        removed.retainAll(existing.keySet());
+        if (removed.stream().anyMatch(sent::contains)) throw error(400, "Ungültiger Artikel");
+        List<OrderItem> unmentioned = existing.values().stream()
+                .filter(item -> !sent.contains(item.getId()) && !removed.contains(item.getId())).toList();
+        if (req.items.size() + unmentioned.size() > MAX_ITEMS) {
+            throw error(400, "Eine Sammelbestellung darf höchstens " + MAX_ITEMS + " Artikel haben.");
+        }
+
         applyFields(order, req);
-        Set<Long> kept = new HashSet<>();
+        List<Long> repriced = new ArrayList<>();
         List<OrderItem> ordered = new ArrayList<>();
         int position = 0;
         for (ItemRequest incoming : req.items) {
             if (incoming.id != null) {
                 OrderItem item = existing.get(incoming.id);
+                if (!samePrice(item.getPrice(), incoming.price)) repriced.add(item.getId());
                 item.setName(incoming.name);
                 item.setPrice(incoming.price);
                 item.setLink(incoming.link);
                 item.setPosition(position++);
-                kept.add(item.getId());
                 ordered.add(item);
             } else {
                 ordered.add(newItem(order, incoming, position++));
             }
         }
-        List<Long> removed = existing.keySet().stream().filter(id -> !kept.contains(id)).toList();
+        for (OrderItem item : unmentioned) {
+            item.setPosition(position++);
+            ordered.add(item);
+        }
+        if (!repriced.isEmpty()) {
+            em.createStatement("UPDATE OrderEntry e SET e.paid = false, e.paidAt = NULL WHERE e.item.id IN :ids AND e.paid = true")
+                    .setParameter("ids", repriced).execute();
+        }
         if (!removed.isEmpty()) {
-            em.createQuery("DELETE FROM OrderEntry e WHERE e.item.id IN :ids")
-                    .setParameter("ids", removed).executeUpdate();
+            em.createStatement("DELETE FROM OrderEntry e WHERE e.item.id IN :ids")
+                    .setParameter("ids", removed).execute();
         }
         // orphanRemoval deletes the items that are no longer in the list.
         order.getItems().clear();
@@ -287,8 +350,8 @@ public class ForumOrderOrm {
     @WithSpan
     public void delete(Long orderId, User user) {
         CollectiveOrder order = lockManaged(orderId, user);
-        em.createQuery("DELETE FROM OrderEntry e WHERE e.collectiveOrder.id = :id")
-                .setParameter("id", order.getId()).executeUpdate();
+        em.createStatement("DELETE FROM OrderEntry e WHERE e.collectiveOrder.id = :id")
+                .setParameter("id", order.getId()).execute();
         em.remove(order);
     }
 
@@ -327,6 +390,9 @@ public class ForumOrderOrm {
         if (entries.isEmpty()) {
             throw error(404, "Dieses Mitglied hat nichts bestellt.");
         }
+        if (req.paid && req.seen != null && !matches(entries, req.seen)) {
+            throw error(409, "Die Bestellung dieses Mitglieds hat sich geändert. Bitte prüfe den Betrag und markiere sie dann erneut.");
+        }
         long now = System.currentTimeMillis();
         for (OrderEntry entry : entries) {
             if (!req.paid.equals(entry.getPaid())) {
@@ -348,19 +414,14 @@ public class ForumOrderOrm {
         if (req == null || req.ordered == null || req.itemIds == null || req.itemIds.isEmpty()) {
             throw error(400, "Artikel und Bestellstatus angeben.");
         }
-        Map<Long, OrderItem> byId = new HashMap<>();
-        for (OrderItem item : order.getItems()) byId.put(item.getId(), item);
-        List<OrderItem> targets = new ArrayList<>();
-        for (Long itemId : new java.util.LinkedHashSet<>(req.itemIds)) {
-            OrderItem item = itemId == null ? null : byId.get(itemId);
-            if (item == null) throw error(400, "Ungültiger Artikel");
-            targets.add(item);
-        }
+        List<OrderItem> targets = itemsOf(order, req.itemIds);
         if (!req.ordered) {
             for (OrderItem item : targets) {
                 item.setOrderedOn(null);
                 item.setTrackingLink(null);
+                item.setDeliveredOn(null);
             }
+            clearHandouts(targets);
             return view(order, user);
         }
         LocalDate orderedOn = req.orderedOn != null ? req.orderedOn : CollectiveOrder.today();
@@ -373,8 +434,78 @@ public class ForumOrderOrm {
             if (linkError != null) throw error(400, linkError);
         }
         for (OrderItem item : targets) {
+            if (item.getDeliveredOn() != null && orderedOn.isAfter(item.getDeliveredOn())) {
+                throw error(400, "Das Bestelldatum liegt nach dem Lieferdatum.");
+            }
             item.setOrderedOn(orderedOn);
             item.setTrackingLink(trackingLink);
+        }
+        return view(order, user);
+    }
+
+    /**
+     * Marks ordered items as delivered (arrived with the organizer) with the day (today when left
+     * out), or takes the mark back. Taking it back also clears who got those items.
+     */
+    @Transactional
+    @WithSpan
+    public OrderView setDelivered(Long orderId, DeliveredRequest req, User user) {
+        CollectiveOrder order = lockManaged(orderId, user);
+        if (req == null || req.delivered == null || req.itemIds == null || req.itemIds.isEmpty()) {
+            throw error(400, "Artikel und Liefermarkierung angeben.");
+        }
+        List<OrderItem> targets = itemsOf(order, req.itemIds);
+        if (!req.delivered) {
+            for (OrderItem item : targets) item.setDeliveredOn(null);
+            clearHandouts(targets);
+            return view(order, user);
+        }
+        for (OrderItem item : targets) {
+            if (item.getOrderedOn() == null) throw error(409, "Erst bestellen, dann als geliefert markieren.");
+        }
+        LocalDate deliveredOn = req.deliveredOn != null ? req.deliveredOn : CollectiveOrder.today();
+        if (deliveredOn.isAfter(CollectiveOrder.today())) {
+            throw error(400, "Das Lieferdatum liegt in der Zukunft.");
+        }
+        for (OrderItem item : targets) {
+            if (deliveredOn.isBefore(item.getOrderedOn())) {
+                throw error(400, "Das Lieferdatum liegt vor dem Bestelldatum.");
+            }
+            item.setDeliveredOn(deliveredOn);
+        }
+        return view(order, user);
+    }
+
+    /**
+     * Hands out all delivered entries of one member, or takes that back. The member's own
+     * confirmation (setReceived) is independent of it.
+     */
+    @Transactional
+    @WithSpan
+    public OrderView setHandedOut(Long orderId, HandoutRequest req, User user) {
+        CollectiveOrder order = lockManaged(orderId, user);
+        if (req == null || req.userId == null || req.handedOut == null) {
+            throw error(400, "Mitglied und Ausgabestatus angeben.");
+        }
+        List<OrderEntry> entries = em.createQuery(
+                "SELECT e FROM OrderEntry e WHERE e.collectiveOrder.id = :orderId AND e.user.id = :userId", OrderEntry.class)
+                .setParameter("orderId", order.getId()).setParameter("userId", req.userId).getResultList();
+        if (entries.isEmpty()) {
+            throw error(404, "Dieses Mitglied hat nichts bestellt.");
+        }
+        long now = System.currentTimeMillis();
+        if (req.handedOut) {
+            List<OrderEntry> delivered = entries.stream().filter(e -> e.getItem().getDeliveredOn() != null).toList();
+            if (delivered.isEmpty()) {
+                throw error(409, "Für dieses Mitglied ist noch nichts geliefert.");
+            }
+            for (OrderEntry entry : delivered) {
+                if (entry.getHandedOutAt() == null) entry.setHandedOutAt(now);
+            }
+        } else {
+            for (OrderEntry entry : entries) {
+                entry.setHandedOutAt(null);
+            }
         }
         return view(order, user);
     }
@@ -384,7 +515,8 @@ public class ForumOrderOrm {
     /**
      * Sets how many pieces of an item a member orders; 0 removes the entry. Members change their
      * own entries while the order is open and not yet paid; the organizer changes any entry,
-     * also for other members and after closing.
+     * also for other members and after closing. A new quantity resets the payment, handout and
+     * receipt marks.
      */
     @Transactional
     @WithSpan
@@ -444,7 +576,42 @@ public class ForumOrderOrm {
             em.persist(entry);
         } else if (!entry.getQuantity().equals(req.quantity)) {
             entry.setQuantity(req.quantity);
+            entry.setPaid(false);
+            entry.setPaidAt(null);
+            entry.setHandedOutAt(null);
+            entry.setReceivedAt(null);
             entry.setUpdatedAt(now);
+        }
+        return view(order, user);
+    }
+
+    /**
+     * The member confirms having received their items, or takes that back. Possible as soon as an
+     * item is delivered, whether or not the organizer marked the handout; it covers all of the
+     * member's delivered items.
+     */
+    @Transactional
+    @WithSpan
+    public OrderView setReceived(Long orderId, ReceivedRequest req, User user) {
+        Telemetry.attrs("forum.order.id", orderId, "user.id", user.getId());
+        CollectiveOrder order = orderId == null ? null : em.find(CollectiveOrder.class, orderId, LockModeType.PESSIMISTIC_WRITE);
+        if (order == null || !canView(order.getPost(), user.getRole())) {
+            throw error(404, "Sammelbestellung nicht gefunden");
+        }
+        if (req == null || req.received == null) {
+            throw error(400, "Empfangsstatus angeben.");
+        }
+        List<OrderEntry> delivered = em.createQuery(
+                "SELECT e FROM OrderEntry e WHERE e.collectiveOrder.id = :orderId AND e.user.id = :userId "
+                        + "AND e.item.deliveredOn IS NOT NULL", OrderEntry.class)
+                .setParameter("orderId", order.getId()).setParameter("userId", user.getId()).getResultList();
+        if (delivered.isEmpty()) {
+            throw error(409, "Von deiner Bestellung ist noch nichts geliefert.");
+        }
+        long now = System.currentTimeMillis();
+        for (OrderEntry entry : delivered) {
+            if (!req.received) entry.setReceivedAt(null);
+            else if (entry.getReceivedAt() == null) entry.setReceivedAt(now);
         }
         return view(order, user);
     }
@@ -518,7 +685,7 @@ public class ForumOrderOrm {
             }
         }
         if (order.getItems().size() <= 1) throw error(400, "Eine Sammelbestellung braucht mindestens einen Artikel.");
-        em.createQuery("DELETE FROM OrderEntry e WHERE e.item.id = :itemId").setParameter("itemId", item.getId()).executeUpdate();
+        em.createStatement("DELETE FROM OrderEntry e WHERE e.item.id = :itemId").setParameter("itemId", item.getId()).execute();
         order.getItems().remove(item);
         return view(order, user);
     }
@@ -536,6 +703,43 @@ public class ForumOrderOrm {
             throw error(403, "Nur der Organisator kann die Sammelbestellung verwalten.");
         }
         return order;
+    }
+
+    /** The items of the order with these ids; 400 when one does not belong to it. */
+    private static List<OrderItem> itemsOf(CollectiveOrder order, List<Long> itemIds) {
+        Map<Long, OrderItem> byId = new HashMap<>();
+        for (OrderItem item : order.getItems()) byId.put(item.getId(), item);
+        List<OrderItem> items = new ArrayList<>();
+        for (Long itemId : new java.util.LinkedHashSet<>(itemIds)) {
+            OrderItem item = itemId == null ? null : byId.get(itemId);
+            if (item == null) throw error(400, "Ungültiger Artikel");
+            items.add(item);
+        }
+        return items;
+    }
+
+    /** Takes back the handout and receipt marks of all entries of the given items. */
+    private void clearHandouts(List<OrderItem> items) {
+        List<Long> ids = items.stream().map(OrderItem::getId).toList();
+        if (ids.isEmpty()) return;
+        em.createStatement("UPDATE OrderEntry e SET e.handedOutAt = NULL, e.receivedAt = NULL WHERE e.item.id IN :ids")
+                .setParameter("ids", ids).execute();
+    }
+
+    private static boolean samePrice(BigDecimal a, BigDecimal b) {
+        return a == null || b == null ? a == b : a.compareTo(b) == 0;
+    }
+
+    /** Whether the member's entries are exactly the ones the organizer saw. */
+    private static boolean matches(List<OrderEntry> entries, List<SeenEntry> seen) {
+        if (entries.size() != seen.size()) return false;
+        Map<Long, SeenEntry> byItem = new HashMap<>();
+        for (SeenEntry entry : seen) if (entry != null) byItem.put(entry.itemId, entry);
+        return entries.stream().allMatch(entry -> {
+            SeenEntry shown = byItem.get(entry.getItem().getId());
+            return shown != null && entry.getQuantity().equals(shown.quantity)
+                    && samePrice(entry.getItem().getPrice(), shown.price);
+        });
     }
 
     private static OrderItem newItem(CollectiveOrder order, ItemRequest incoming, int position) {
@@ -562,14 +766,14 @@ public class ForumOrderOrm {
      */
     public static void deleteForPosts(EntityManager em, java.util.Collection<Long> postIds) {
         if (postIds == null || postIds.isEmpty()) return;
-        em.createQuery("DELETE FROM OrderEntry e WHERE e.collectiveOrder.id IN "
+        em.createStatement("DELETE FROM OrderEntry e WHERE e.collectiveOrder.id IN "
                 + "(SELECT o.id FROM CollectiveOrder o WHERE o.post.id IN :ids)")
-                .setParameter("ids", postIds).executeUpdate();
-        em.createQuery("DELETE FROM OrderItem i WHERE i.collectiveOrder.id IN "
+                .setParameter("ids", postIds).execute();
+        em.createStatement("DELETE FROM OrderItem i WHERE i.collectiveOrder.id IN "
                 + "(SELECT o.id FROM CollectiveOrder o WHERE o.post.id IN :ids)")
-                .setParameter("ids", postIds).executeUpdate();
-        em.createQuery("DELETE FROM CollectiveOrder o WHERE o.post.id IN :ids")
-                .setParameter("ids", postIds).executeUpdate();
+                .setParameter("ids", postIds).execute();
+        em.createStatement("DELETE FROM CollectiveOrder o WHERE o.post.id IN :ids")
+                .setParameter("ids", postIds).execute();
     }
 
     /** The organizer any time; members from Frischling up while the order is open and allows it. */

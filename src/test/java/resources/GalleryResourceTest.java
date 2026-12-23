@@ -19,11 +19,11 @@ class GalleryResourceTest {
     @BeforeEach @Transactional
     void setup() {
         try {
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (300,'gal@t.l','galTest','test1234','Gal','Test','Frischling',true,0,false,false)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (300,'test1234',true,'v-ga',300)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (300,'gal@t.l','galTest','test1234','Gal','Test','Frischling',true,0,false,false)").execute();
+            em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (300,'test1234',true,'v-ga',300)").execute();
 
-            em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (301,'visitor@t.l','visitorTest','test1234','Visitor','Test','Besucher',true,0,false,false)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (301,'test1234',true,'v-vis',301)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (301,'visitor@t.l','visitorTest','test1234','Visitor','Test','Besucher',true,0,false,false)").execute();
+            em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (301,'test1234',true,'v-vis',301)").execute();
             
             em.flush();
         } catch (Exception ignored) {}
@@ -32,7 +32,7 @@ class GalleryResourceTest {
     /** The galleries created here would keep their creators from being deleted by other test classes. */
     @AfterEach @Transactional
     void removeGalleries() {
-        em.createNativeQuery("DELETE FROM \"GALLERY\"").executeUpdate();
+        em.createNativeStatement("DELETE FROM \"GALLERY\"").execute();
     }
 
     @Test void getAll() { given().get("/gallery").then().statusCode(200); }

@@ -45,33 +45,33 @@ class SpecialTopicReadStateTest {
             addUser(MEMBER, "readMember", "Mitglied");
         }
         if (em.find(model.Forum.ForumCategory.class, CATEGORY) == null) {
-            em.createNativeQuery("""
+            em.createNativeStatement("""
                     INSERT INTO "FORUM_CATEGORY" (id,category,creationDate,topicCount,position,visibility,user_id)
                     VALUES (780,'Lesestand',0,0,78,'Besucher',780)
-                    """).executeUpdate();
+                    """).execute();
         }
         // Each special topic exists once; another test class may have created it already.
         if (topics.findSpecialTopic(ForumTopic.TREASURY) == null) {
-            em.createNativeQuery("""
+            em.createNativeStatement("""
                     INSERT INTO "FORUM_TOPIC" (id,topic,creationDate,postCount,views,user_id,category_id,special_type)
                     VALUES (780,'Teamkasse',0,0,0,780,780,'TREASURY')
-                    """).executeUpdate();
+                    """).execute();
         }
         if (topics.findSpecialTopic(ForumTopic.FEES) == null) {
-            em.createNativeQuery("""
+            em.createNativeStatement("""
                     INSERT INTO "FORUM_TOPIC" (id,topic,creationDate,postCount,views,user_id,category_id,special_type)
                     VALUES (781,'Mitgliedsbeiträge',0,0,0,780,780,'FEES')
-                    """).executeUpdate();
+                    """).execute();
         }
     }
 
     private void addUser(long id, String name, String role) {
-        em.createNativeQuery("""
+        em.createNativeStatement("""
                 INSERT INTO "USER"
                 (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
                 VALUES (:id,:email,:name,'test1234','Read','Test',:role,true,0,false,false)
                 """).setParameter("id", id).setParameter("email", name + "@t.l")
-                .setParameter("name", name).setParameter("role", role).executeUpdate();
+                .setParameter("name", name).setParameter("role", role).execute();
     }
 
     @Transactional

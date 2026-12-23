@@ -43,23 +43,23 @@ class PollDateEventTest {
             insertUser(601, "pollOther", "Mitglied");
             insertUser(602, "pollVisitor", "Besucher");
             insertUser(603, "pollMod", "Vorstand");
-            em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (600,'PollDateCat',0,1,60,'Besucher',600)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (600,'PollDateTopic',0,1,0,600,600)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (600,'Welches Wochenende?','<p>C</p>',0,0,0,0,600,600)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (600,'PollDateCat',0,1,60,'Besucher',600)").execute();
+            em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (600,'PollDateTopic',0,1,0,600,600)").execute();
+            em.createNativeStatement("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (600,'Welches Wochenende?','<p>C</p>',0,0,0,0,600,600)").execute();
         }
         // Topic for the event discussion posts (app.events.forum-topic-id=250 in the profile).
         Number eventTopic = (Number) em.createNativeQuery("SELECT COUNT(*) FROM \"FORUM_TOPIC\" WHERE id = 250").getSingleResult();
         if (eventTopic.intValue() == 0) {
-            em.createNativeQuery("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (250,'EventCat',0,1,50,'Besucher',NULL)").executeUpdate();
-            em.createNativeQuery("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (250,'Events',0,0,0,NULL,250)").executeUpdate();
+            em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (250,'EventCat',0,1,50,'Besucher',NULL)").execute();
+            em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (250,'Events',0,0,0,NULL,250)").execute();
         }
     }
 
     private void insertUser(long id, String name, String role) {
-        em.createNativeQuery("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
-                + id + ",'" + name + "@t.l','" + name + "','test1234','Poll','Test','" + role + "',true,0,false,false)").executeUpdate();
-        em.createNativeQuery("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES ("
-                + id + ",'test1234',true,'v-" + name + "'," + id + ")").executeUpdate();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
+                + id + ",'" + name + "@t.l','" + name + "','test1234','Poll','Test','" + role + "',true,0,false,false)").execute();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES ("
+                + id + ",'test1234',true,'v-" + name + "'," + id + ")").execute();
     }
 
     /** Poll of the owner's post with two weekend options; returns the option ids. */

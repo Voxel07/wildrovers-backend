@@ -46,27 +46,27 @@ class PackingResourceTest {
         addUser(OWNER, "packingOwner", "Frischling");
         addUser(TEAMMATE, "packingTeammate", "Mitglied");
         addUser(VISITOR, "packingVisitor", "Besucher");
-        em.createNativeQuery("""
+        em.createNativeStatement("""
                 INSERT INTO "FORUM_CATEGORY" (id,category,creationDate,topicCount,position,visibility,user_id)
                 VALUES (620,'Packing',0,1,62,'Besucher',620)
-                """).executeUpdate();
-        em.createNativeQuery("""
+                """).execute();
+        em.createNativeStatement("""
                 INSERT INTO "FORUM_TOPIC" (id,topic,creationDate,postCount,views,user_id,category_id)
                 VALUES (620,'Packing',0,1,0,620,620)
-                """).executeUpdate();
-        em.createNativeQuery("""
+                """).execute();
+        em.createNativeStatement("""
                 INSERT INTO "FORUM_POSTS" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id)
                 VALUES (620,'Sommerlager','Planung',0,0,0,0,620,620)
-                """).executeUpdate();
+                """).execute();
     }
 
     private void addUser(long id, String name, String role) {
-        em.createNativeQuery("""
+        em.createNativeStatement("""
                 INSERT INTO "USER"
                 (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
                 VALUES (:id,:email,:name,'test1234','Packing','Test',:role,true,0,false,false)
                 """).setParameter("id", id).setParameter("email", name + "@t.l")
-                .setParameter("name", name).setParameter("role", role).executeUpdate();
+                .setParameter("name", name).setParameter("role", role).execute();
     }
 
     @Transactional
@@ -92,7 +92,7 @@ class PackingResourceTest {
         Long id = event();
         TemplateData template = packing.saveTemplate(null,
                 new TemplateData(null, "Privater Packplan " + id,
-                        List.of(new EntryData(null, "Zelt", 1, true, null, null, null)), null));
+                        List.of(new EntryData(null, "Zelt", 1, true, null, null, null)), null, null, null));
         packing.attach(id, template.id(), em.find(User.class, OWNER));
         return id;
     }
@@ -242,7 +242,7 @@ class PackingResourceTest {
         String otherPath = "/packing/events/" + different;
         TemplateData template = packing.saveTemplate(null, new TemplateData(null, " Dark Emergency ", List.of(
                 new EntryData(null, "Pavillon", 2, true, null, null, null),
-                new EntryData(null, "Schlafsack", 1, false, null, null, null)), null));
+                new EntryData(null, "Schlafsack", 1, false, null, null, null)), null, null, null));
         Long pavilion = template.items().getFirst().id();
         Long sleepingBag = template.items().get(1).id();
         User teammate = teammate();
@@ -259,7 +259,7 @@ class PackingResourceTest {
                 .put(otherPath + "/items/" + pavilion).then().statusCode(404);
 
         packing.saveTemplate(template.id(), new TemplateData(template.id(), template.name(), List.of(
-                new EntryData(pavilion, "Team-Pavillon", 2, true, null, null, null), template.items().get(1)), null));
+                new EntryData(pavilion, "Team-Pavillon", 2, true, null, null, null), template.items().get(1)), null, null, null));
         given().get(firstPath).then().statusCode(200)
                 .body("standardItems[0].name", is("Team-Pavillon"))
                 .body("standardItems[0].contributions[0].packedQuantity", is(1))
@@ -360,7 +360,7 @@ class PackingResourceTest {
 
         // Members other than the creator or a moderator may not change the list.
         TemplateData unchanged = new TemplateData(null, "Wochenende",
-                List.of(new EntryData(pot, "Topf", 3, true, null, null, null)), null);
+                List.of(new EntryData(pot, "Topf", 3, true, null, null, null)), null, null, null);
         assertEquals(403, assertThrows(jakarta.ws.rs.WebApplicationException.class,
                 () -> packing.updateEventList(event, list, unchanged, teammate)).getResponse().getStatus());
         assertEquals(403, assertThrows(jakarta.ws.rs.WebApplicationException.class,
@@ -377,9 +377,16 @@ class PackingResourceTest {
                         Map.of("id", 999999, "name", "Fremd", "quantity", 1, "shared", true))))
                 .put(listPath).then().statusCode(400);
 
+        // Dropping an item with pledges needs a confirmation: the pledge may be new to the editor.
+        given().contentType(ContentType.JSON).body(Map.of("name", "Wochenende", "items", List.of(
+                        Map.of("id", pot, "name", "Topf", "quantity", 3, "shared", true),
+                        Map.of("id", bag, "name", "Schlafsack", "quantity", 1, "shared", false))))
+                .put(listPath).then().statusCode(409).body("code", is("PLEDGES_LOST"))
+                .body("message", org.hamcrest.Matchers.containsString("Plane"));
+
         // Rename the list, lower the pot to what is pledged, need two sleeping bags each,
         // drop the tarp and add a stove.
-        given().contentType(ContentType.JSON).body(Map.of("name", "Sommerwochenende", "items", List.of(
+        given().contentType(ContentType.JSON).body(Map.of("name", "Sommerwochenende", "discardPledges", true, "items", List.of(
                         Map.of("id", pot, "name", "Kochtopf", "quantity", 2, "shared", true),
                         Map.of("id", bag, "name", "Schlafsack", "quantity", 2, "shared", false),
                         Map.of("name", "Kocher", "quantity", 1, "shared", true))))
@@ -410,6 +417,77 @@ class PackingResourceTest {
                 .body("lists[0].items.find { it.name == 'Topf' }.contributions.size()", is(0));
         given().delete("/event/" + event).then().statusCode(200);
         given().delete("/packing/templates/" + template).then().statusCode(204);
+    }
+
+    /** Two members edit the same list: the older form must not drop what the first one added. */
+    @Test
+    @TestSecurity(user = "packingOwner", roles = "Frischling")
+    void staleListsAreRefused() {
+        var template = given().contentType(ContentType.JSON).body(Map.of("name", "Veraltet", "items",
+                        List.of(Map.of("name", "Topf", "quantity", 1, "shared", true))))
+                .post("/packing/templates").then().statusCode(200).extract();
+        Number id = template.path("id");
+        Number pot = template.path("items[0].id");
+        String revision = template.path("revision");
+        List<Map<String, Object>> first = List.of(Map.of("id", pot, "name", "Topf", "quantity", 1, "shared", true),
+                Map.of("name", "Zelt", "quantity", 1, "shared", true));
+        given().get("/packing/templates").then().body("find { it.id == " + id + " }.revision", is(revision));
+        given().contentType(ContentType.JSON).body(Map.of("name", "Veraltet", "revision", revision, "items", first))
+                .put("/packing/templates/" + id).then().statusCode(200).body("items.size()", is(2));
+        given().contentType(ContentType.JSON).body(Map.of("name", "Veraltet", "revision", revision, "items", first.subList(0, 1)))
+                .put("/packing/templates/" + id).then().statusCode(409);
+
+        Long event = event();
+        String path = "/packing/events/" + event;
+        var list = given().contentType(ContentType.JSON).body(Map.of("templateId", id)).post(path)
+                .then().statusCode(200).body("lists[0].items.size()", is(2)).extract();
+        String listPath = path + "/lists/" + list.path("lists[0].id");
+        String listRevision = list.path("lists[0].revision");
+        List<Map<String, Object>> items = List.of(Map.of("name", "Neu", "quantity", 1, "shared", true));
+        // Pledges alone do not make a form outdated.
+        packing.saveCheck(event, ((Number) list.path("lists[0].items[0].id")).longValue(), teammate(), new CheckInput(1, 0, false));
+        given().contentType(ContentType.JSON).body(Map.of("name", "A", "revision", listRevision, "discardPledges", true, "items", items))
+                .put(listPath).then().statusCode(200);
+        given().contentType(ContentType.JSON).body(Map.of("name", "B", "revision", listRevision, "items", items))
+                .put(listPath).then().statusCode(409).body("code", is("CONFLICT"));
+        given().delete("/event/" + event).then().statusCode(200);
+        given().delete("/packing/templates/" + id).then().statusCode(204);
+    }
+
+    @Transactional
+    void moveToThePast(Long event) {
+        em.find(Event.class, event).setEventDate(LocalDateTime.now().minusDays(3));
+    }
+
+    /** Pledges of events that are over must not block changes to the template they used. */
+    @Test
+    @TestSecurity(user = "packingOwner", roles = "Frischling")
+    void pastEventsDoNotBlockTemplateChanges() {
+        TemplateData template = packing.saveTemplate(null, new TemplateData(null, "Altes Lager", List.of(
+                new EntryData(null, "Topf", 5, true, null, null, null),
+                new EntryData(null, "Plane", 1, true, null, null, null)), null, null, null));
+        long pot = template.items().get(0).id();
+        long tarp = template.items().get(1).id();
+        Long event = event("Altes Lager");
+        packing.saveCheck(event, pot, teammate(), new CheckInput(5, 5, false));
+        packing.saveCheck(event, tarp, teammate(), new CheckInput(1, 1, false));
+        var fewer = Map.of("name", "Altes Lager", "items",
+                List.of(Map.of("id", pot, "name", "Topf", "quantity", 2, "shared", true),
+                        Map.of("id", tarp, "name", "Plane", "quantity", 1, "shared", false)));
+        given().contentType(ContentType.JSON).body(fewer).put("/packing/templates/" + template.id()).then().statusCode(409);
+        moveToThePast(event);
+        given().contentType(ContentType.JSON).body(fewer).put("/packing/templates/" + template.id()).then().statusCode(200)
+                .body("items.find { it.id == " + pot + " }.quantity", is(2));
+        // The old event still opens; a team pledge does not turn into a personal tick.
+        given().get("/packing/events/" + event).then().statusCode(200)
+                .body("standardItems.find { it.id == " + pot + " }.contributions[0].quantity", is(5));
+        assertEquals(false, packing.eventList(event, teammate()).standardItems().stream()
+                .filter(item -> item.id() == tarp).findFirst().orElseThrow().checked());
+        given().contentType(ContentType.JSON).body(Map.of("name", "Altes Lager", "items",
+                        List.of(Map.of("name", "Neu", "quantity", 1, "shared", true))))
+                .put("/packing/templates/" + template.id()).then().statusCode(200);
+        given().delete("/event/" + event).then().statusCode(200);
+        packing.deleteTemplate(template.id());
     }
 
     @Test
