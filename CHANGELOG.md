@@ -5,6 +5,11 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+### Added
+- Telemetry: SQL statements (without values) in the traces, metrics for the connection pool, the background jobs
+  and the caches, and the release as `service.version` instead of always `1.0.0-SNAPSHOT`. Exported traces
+  have about 2.6 times as many spans as before.
+
 ## [0.5.0] 23.12.2026
 
 ### Upgrade notes

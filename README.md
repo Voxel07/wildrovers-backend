@@ -172,7 +172,10 @@ can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
   `PACKING_LIST.name` and `EVENT.title` (packing lists are matched to events by plain equality now).
 * **Database pool.** `DB_POOL_MAX` (default 16) is the largest number of database connections; the pool keeps
   at least 2. bcrypt, image decoding, webhook DNS checks and calendar calls never hold a connection.
-* **Tracing.** `OTEL_SAMPLE_RATIO` (default `0.1`) is the share of requests whose traces are exported.
+* **Tracing.** `OTEL_SAMPLE_RATIO` (default `0.1`) is the share of requests whose traces are exported. A trace
+  contains every SQL statement of the request, without the values.
+* **Metrics.** Besides HTTP and process metrics, the backend reports the connection pool (`agroal_*`), the
+  background jobs (`scheduled_methods*`) and the caches (`cache_*`).
 * **Notification purge.** Every night at 04:30 (Europe/Berlin; `NOTIFICATION_PURGE_CRON`, Quartz syntax)
   notifications older than `NOTIFICATION_RETENTION_DAYS` (default 180) are deleted in batches of 1000.
   Webhook delivery now runs every 15 s by default (`NOTIFICATION_WEBHOOK_DELIVERY_INTERVAL`, was 5 s).
