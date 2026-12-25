@@ -118,8 +118,8 @@ public class ForumPostResource {
     }
 
     /**
-     * Marks a post as read by the current user. Kept out of GET so that reloads and silent
-     * refetches neither change state nor count as new views. Answers with
+     * The current user opened the post page: marks the post as read and counts a view. Kept out of
+     * GET so that silent refetches (after an answer, a vote) do not count. Answers with
      * {@code previousViewedAt}: when the user had read the post before (epoch ms, null on the first
      * read), so the page can jump to the first new answer.
      */
@@ -141,10 +141,37 @@ public class ForumPostResource {
             // A parallel request recorded the same view first (unique key); nothing to do.
             Telemetry.event("forum.post.view_already_recorded", "forum.post.id", postId);
         }
+        countView(postId);
         ObjectNode result = JsonNodeFactory.instance.objectNode();
         if (previous != null) result.put("previousViewedAt", previous);
         else result.putNull("previousViewedAt");
         return Response.ok(result).build();
+    }
+
+    /**
+     * A visitor without a login opened the post page: only counts the view. Separate from
+     * {@link #recordView}, which has to answer 401 to an expired session: the frontend then renews
+     * the session and repeats the request, otherwise the read marker would be lost.
+     */
+    @POST
+    @Path("/view/visitor")
+    @PermitAll
+    public Response recordVisitorView(@QueryParam("post") Long postId) {
+        if (postId == null) return Response.status(400).entity("Es muss ein Post angegeben werden").build();
+        if (!forumPostOrm.isVisible(postId, Roles.visibleTo(Roles.VSISITOR))) {
+            return Response.status(404).entity("Post nicht gefunden").build();
+        }
+        countView(postId);
+        return Response.noContent().build();
+    }
+
+    /** In its own transaction after the read marker, so neither can undo the other. */
+    private void countView(Long postId) {
+        try {
+            forumPostOrm.countPostView(postId);
+        } catch (Exception e) {
+            Telemetry.warn("Counting a post view failed", e, "forum.post.id", postId);
+        }
     }
 
     /** Forum notifications only reach subscribers who may read the post's category. */

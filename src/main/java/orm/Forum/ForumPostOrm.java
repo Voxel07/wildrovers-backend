@@ -657,9 +657,8 @@ public class ForumPostOrm {
     public record ViewResult(boolean found, Long previousViewedAt) { }
 
     /**
-     * Marks the post as read by the user. The first read per user also counts one view on the
-     * post and its topic, so reloads and refetches do not inflate the counters. A concurrent
-     * duplicate fails on the unique (user_id, post_id) key and rolls back as a whole.
+     * Marks the post as read by the user. This is only the read marker; {@link #countPostView}
+     * counts the views. A concurrent duplicate fails on the unique (user_id, post_id) key.
      * A marker is renewed only when it is older than the post's last activity or content change,
      * so the previous marker tells the reader which answers are new.
      */
@@ -668,6 +667,21 @@ public class ForumPostOrm {
     public ViewResult recordPostView(Long postId, Long userId) {
         Telemetry.attrs("forum.post.id", postId, "user.id", userId);
         return markRead(postId, userId, Time.currentTimeInMillis());
+    }
+
+    /**
+     * Counts one opening of the post page on the post and its topic, for every reader and every
+     * time. Independent of the read markers, so the count says nothing about who has read the post.
+     */
+    @Transactional
+    @WithSpan
+    public void countPostView(Long postId) {
+        Telemetry.attrs("forum.post.id", postId);
+        ForumCounters.adjust(em, "ForumPost", "views", postId, 1);
+        em.createQuery("SELECT p.topic.id FROM ForumPost p WHERE p.id = :postId AND p.topic.id IS NOT NULL", Long.class)
+                .setParameter("postId", postId)
+                .getResultStream().findFirst()
+                .ifPresent(topicId -> ForumCounters.adjust(em, "ForumTopic", "views", topicId, 1));
     }
 
     /** See {@link #recordPostView}; also used when the user answers the post. Needs a transaction. */
@@ -693,13 +707,12 @@ public class ForumPostOrm {
         }
         // Only ids are needed: loading the post would read its whole text and its author.
         List<Object[]> found = em.createQuery(
-                "SELECT p.id, p.topic.id, (SELECT u.id FROM User u WHERE u.id = :userId) FROM ForumPost p WHERE p.id = :postId",
+                "SELECT p.id, (SELECT u.id FROM User u WHERE u.id = :userId) FROM ForumPost p WHERE p.id = :postId",
                 Object[].class)
                 .setParameter("postId", postId)
                 .setParameter("userId", userId)
                 .getResultList();
-        if (found.isEmpty() || found.getFirst()[2] == null) return new ViewResult(false, null);
-        Long topicId = (Long) found.getFirst()[1];
+        if (found.isEmpty() || found.getFirst()[1] == null) return new ViewResult(false, null);
 
         ForumPostView view = new ForumPostView();
         view.setUser(em.getReference(User.class, userId));
@@ -707,10 +720,6 @@ public class ForumPostOrm {
         view.setViewedAt(now);
         em.persist(view);
         em.flush();
-        ForumCounters.adjust(em, "ForumPost", "views", postId, 1);
-        if (topicId != null) {
-            ForumCounters.adjust(em, "ForumTopic", "views", topicId, 1);
-        }
         return new ViewResult(true, null);
     }
 

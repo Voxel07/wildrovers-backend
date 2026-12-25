@@ -5,10 +5,19 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] 24.12.2026
+
 ### Added
 - Telemetry: SQL statements (without values) in the traces, metrics for the connection pool, the background jobs
   and the caches, and the release as `service.version` instead of always `1.0.0-SNAPSHOT`. Exported traces
   have about 2.6 times as many spans as before.
+- `POST /forum/post/view/visitor` counts a view by a visitor without a login.
+
+### Changed
+- Views of forum posts and their topics: every opening of the page counts, including reloads and visitors
+  without a login, instead of only the first one per user. The same goes for the Teamkasse
+  (`POST /treasury/seen`). Who has read what is still tracked per user in `FORUM_POST_VIEWS` and
+  `FORUM_TOPIC_VIEWS`. Answering a post or changing a fee list or booking no longer counts as a view.
 
 ## [0.5.0] 23.12.2026
 

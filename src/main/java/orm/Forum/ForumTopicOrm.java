@@ -178,8 +178,8 @@ public class ForumTopicOrm {
     }
 
     /**
-     * Records that the user opened a topic without posts (the Teamkasse). The first time counts
-     * as a view of the topic.
+     * Records that the user has seen a topic without posts (the Teamkasse). This is only the read
+     * marker; {@link #countTopicView} counts the views.
      */
     @Transactional
     @WithSpan
@@ -198,6 +198,12 @@ public class ForumTopicOrm {
         view.setViewedAt(now);
         em.persist(view);
         em.flush();
+    }
+
+    /** Counts one opening of a topic without posts (the Teamkasse), every time it is opened. */
+    @Transactional
+    @WithSpan
+    public void countTopicView(Long topicId) {
         ForumCounters.adjust(em, "ForumTopic", "views", topicId, 1);
     }
 

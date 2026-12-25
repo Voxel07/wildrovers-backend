@@ -141,8 +141,9 @@ public class TreasuryResource {
     }
 
     /**
-     * Marks the Teamkasse as read by the current user (the topic list shows it as unread after
-     * bookings change). Kept out of GET so reloads and refetches change no state.
+     * The current user opened the Teamkasse: marks it as read (the topic list shows it as unread
+     * after bookings change) and counts a view of its topic. Kept out of GET so that silent
+     * refetches do not count.
      */
     @POST
     @Path("/seen")
@@ -161,6 +162,11 @@ public class TreasuryResource {
         } catch (Exception _) {
             // A parallel request created the marker first (unique key); nothing to do.
             Telemetry.event("treasury.seen_already_recorded", "forum.topic.id", topic.getId());
+        }
+        try {
+            forumTopicOrm.countTopicView(topic.getId());
+        } catch (Exception e) {
+            Telemetry.warn("Counting a Teamkasse view failed", e, "forum.topic.id", topic.getId());
         }
         return Response.noContent().build();
     }

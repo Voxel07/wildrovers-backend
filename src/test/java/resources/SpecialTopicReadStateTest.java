@@ -100,6 +100,12 @@ class SpecialTopicReadStateTest {
     }
 
     @Transactional
+    long topicViews(Long topicId) {
+        return em.createQuery("SELECT COALESCE(t.views, 0) FROM ForumTopic t WHERE t.id = :id", Long.class)
+                .setParameter("id", topicId).getSingleResult();
+    }
+
+    @Transactional
     long notifications(String action, long entityId) {
         return em.createQuery("SELECT COUNT(i) FROM NotificationItem i WHERE i.resourceType = 'FORUM' "
                 + "AND i.actionType = :action AND i.entityId = :id", Long.class)
@@ -134,9 +140,13 @@ class SpecialTopicReadStateTest {
         topics.recordTopicView(topicId, MEMBER);
         assertTrue(topicRead(topicId, MEMBER));
 
+        long views = topicViews(topicId);
         given().post("/treasury/seen").then().statusCode(204);
+        given().post("/treasury/seen").then().statusCode(204);
+        assertEquals(views + 2, topicViews(topicId), "every opening counts as a view");
         given().delete("/treasury/" + id).then().statusCode(204);
         assertEquals(1, notifications("TREASURY_DELETED", id.longValue()));
+        assertEquals(views + 2, topicViews(topicId), "changing a booking is not a view");
     }
 
     @Test
@@ -168,6 +178,6 @@ class SpecialTopicReadStateTest {
         long views = postViews(postId);
         posts.recordPostView(postId, MEMBER);
         assertTrue(postRead(postId, MEMBER));
-        assertEquals(views, postViews(postId), "reading it again renews the marker without counting a new view");
+        assertEquals(views, postViews(postId), "the read marker is renewed without counting a view");
     }
 }

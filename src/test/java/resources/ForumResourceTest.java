@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.CoreMatchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @QuarkusTest
 class ForumResourceTest {
@@ -78,14 +79,46 @@ class ForumResourceTest {
 
     // ── View counter (2.5) and votes (2.6) ──
     @Test @TestSecurity(user="forumOther",roles={"Mitglied"})
-    void viewIsCountedOncePerUserAndNotOnGet() {
-        given().queryParam("post",410).get("/forum/post").then().statusCode(200).body("[0].views", anyOf(nullValue(), is(0)));
+    void everyOpeningCountsAsAViewAndTheReadMarkerStaysOnePerUser() {
+        int before = views("FORUM_POSTS");
+        int topicBefore = views("FORUM_TOPIC");
+        given().queryParam("post",410).get("/forum/post").then().statusCode(200).body("[0].viewed", is(false));
         given().queryParam("post",410).post("/forum/post/view").then().statusCode(200)
                 .body("previousViewedAt", nullValue());
         given().queryParam("post",410).post("/forum/post/view").then().statusCode(200)
                 .body("previousViewedAt", notNullValue());
         given().queryParam("post",410).get("/forum/post").then().statusCode(200)
-                .body("[0].views", is(1)).body("[0].viewed", is(true));
+                .body("[0].views", is(before + 2)).body("[0].viewed", is(true));
+        assertEquals(topicBefore + 2, views("FORUM_TOPIC"));
+        assertEquals(1, readMarkers(411));
+    }
+    @Test
+    void visitorsCountAsViewsWithoutAReadMarker() {
+        int before = views("FORUM_POSTS");
+        int topicBefore = views("FORUM_TOPIC");
+        long markers = readMarkers(null);
+        given().queryParam("post",410).post("/forum/post/view/visitor").then().statusCode(204);
+        given().queryParam("post",410).post("/forum/post/view/visitor").then().statusCode(204);
+        assertEquals(before + 2, views("FORUM_POSTS"));
+        assertEquals(topicBefore + 2, views("FORUM_TOPIC"));
+        assertEquals(markers, readMarkers(null));
+        given().post("/forum/post/view/visitor").then().statusCode(400);
+        given().queryParam("post",413).post("/forum/post/view/visitor").then().statusCode(404);
+        // An expired session must get 401 here, so that the frontend renews it and repeats the request.
+        given().queryParam("post",410).post("/forum/post/view").then().statusCode(401);
+    }
+
+    /** Views of the post or the topic 410. */
+    private int views(String table) {
+        return QuarkusTransaction.requiringNew().call(() -> ((Number) em
+                .createNativeQuery("SELECT COALESCE(views, 0) FROM \"" + table + "\" WHERE id = 410").getSingleResult()).intValue());
+    }
+
+    /** Read markers of post 410, of one user or (null) of all. */
+    private long readMarkers(Integer userId) {
+        return QuarkusTransaction.requiringNew().call(() -> ((Number) em
+                .createNativeQuery("SELECT COUNT(*) FROM \"FORUM_POST_VIEWS\" WHERE post_id = 410"
+                        + (userId != null ? " AND user_id = " + userId : "")).getSingleResult()).longValue());
     }
     @Test @TestSecurity(user="forumOther",roles={"Mitglied"})
     void viewOfHiddenPostIs404() {
