@@ -21,6 +21,7 @@ import model.User;
 @Table(name = "FORUM_ANSWERS", indexes = {
         @jakarta.persistence.Index(name = "IDX_FORUM_ANSWERS_POST_CREATED", columnList = "post_id, creationDate, id"),
         @jakarta.persistence.Index(name = "IDX_FORUM_ANSWERS_USER_CREATED", columnList = "user_id, creationDate") })
+@org.hibernate.annotations.DynamicUpdate
 public class ForumAnswer {
 
     @Id
@@ -41,6 +42,7 @@ public class ForumAnswer {
 
     /** Content as plain text for the forum search; kept in step by {@link #setContent}. */
     @JsonIgnore
+    @jakarta.persistence.Basic(fetch = FetchType.LAZY)
     @Column(name = "search_text", columnDefinition = "LONGTEXT")
     private String searchText;
 

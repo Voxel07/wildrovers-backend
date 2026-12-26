@@ -233,22 +233,22 @@ public class User {
     @OneToMany(mappedBy = "user", cascade = { CascadeType.ALL }, fetch = FetchType.LAZY)
     private List<Phone> phones = new ArrayList<>();
 
-    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.REFRESH, CascadeType.DETACH }, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
     private List<ForumCategory> categories = new ArrayList<>();
 
-    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.REFRESH, CascadeType.DETACH }, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
     private List<ForumTopic> topics = new ArrayList<>();
 
-    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.REFRESH, CascadeType.DETACH }, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
     private List<ForumPost> posts = new ArrayList<>();
 
-    @OneToMany(mappedBy = "editor", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.REFRESH, CascadeType.DETACH }, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "editor", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
     private List<ForumPost> editedPosts = new ArrayList<>();
 
-    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.REFRESH, CascadeType.DETACH }, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
     private List<ForumAnswer> answers = new ArrayList<>();
 
-    @OneToMany(mappedBy = "editor", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.REFRESH, CascadeType.DETACH }, fetch = FetchType.LAZY)
+    @OneToMany(mappedBy = "editor", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
     private List<ForumPost> editedAnswers = new ArrayList<>();
 
     /** Jackson 3 would otherwise bind JSON through the convenience constructor. */

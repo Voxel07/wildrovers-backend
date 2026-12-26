@@ -95,15 +95,11 @@ public class ForumNotifier {
             List<Long> participants = forumAnswerOrm.participantIds(postId);
             // One transaction for all recipients: each commit waits for the disk.
             QuarkusTransaction.requiringNew().run(() -> {
-                for (Long userId : mentioned) {
-                    notificationService.recordForUser(userId, "answer:" + answerId, RESOURCE, "MENTIONED", postId,
-                            title(actor + " hat dich in „", info.title(), "“ erwähnt"), url, actorId, info.requiredRole());
-                }
-                for (Long userId : participants) {
-                    if (mentioned.contains(userId)) continue;
-                    notificationService.recordForUser(userId, "answer:" + answerId, RESOURCE, "ANSWERED", postId,
-                            title(actor + " hat auf „", info.title(), "“ geantwortet"), url, actorId, info.requiredRole());
-                }
+                notificationService.recordForUsers(mentioned, "answer:" + answerId, RESOURCE, "MENTIONED", postId,
+                        title(actor + " hat dich in „", info.title(), "“ erwähnt"), url, actorId, info.requiredRole());
+                notificationService.recordForUsers(participants.stream().filter(id -> !mentioned.contains(id)).toList(),
+                        "answer:" + answerId, RESOURCE, "ANSWERED", postId,
+                        title(actor + " hat auf „", info.title(), "“ geantwortet"), url, actorId, info.requiredRole());
             });
         } catch (RuntimeException e) {
             // The answer is saved; a failed notification must not turn the request into an error.

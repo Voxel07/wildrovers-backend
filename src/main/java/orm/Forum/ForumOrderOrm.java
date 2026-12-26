@@ -51,6 +51,9 @@ public class ForumOrderOrm {
     @Inject
     EntityManager em;
 
+    @Inject
+    ForumPostOrm forumPostOrm;
+
     /** One item of a create or update request; items with an id keep their entries. */
     @RegisterForReflection
     public static class ItemRequest {
@@ -169,8 +172,9 @@ public class ForumOrderOrm {
     @WithSpan
     public List<OrderView> forPost(Long postId, User viewer) {
         Telemetry.attrs("forum.post.id", postId, "user.id", viewer.getId());
-        ForumPost post = postId == null ? null : em.find(ForumPost.class, postId);
-        if (post == null || !canView(post, viewer.getRole())) {
+        // Only the audience is needed here, not the post with its text and author.
+        ForumPostOrm.NotificationInfo info = forumPostOrm.notificationInfo(postId);
+        if (info == null || !Roles.hasRequiredRole(viewer.getRole(), info.requiredRole())) {
             throw error(404, "Post nicht gefunden");
         }
         List<CollectiveOrder> orders = em.createQuery(

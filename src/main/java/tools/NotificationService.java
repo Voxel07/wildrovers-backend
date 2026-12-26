@@ -81,6 +81,40 @@ public class NotificationService {
                 targetUrl, null, false, actorUserId, requiredRole, targetUserId);
     }
 
+    /** {@link #recordForUser} for several accounts: one key check and one subscriber query for all of them. */
+    @Transactional
+    public void recordForUsers(java.util.Collection<Long> targetUserIds, String key, String resourceType, String action,
+            Long entityId, String title, String targetUrl, Long actorUserId, String requiredRole) {
+        java.util.Map<Long, String> keys = new java.util.LinkedHashMap<>();
+        for (Long id : targetUserIds) {
+            if (id != null && !id.equals(actorUserId))
+                keys.put(id, resourceType + ":" + action + ":" + key + ":" + id);
+        }
+        if (keys.isEmpty()) return;
+        keys.values().removeAll(new java.util.HashSet<>(em.createQuery(
+                "SELECT i.idempotencyKey FROM NotificationItem i WHERE i.idempotencyKey IN :keys", String.class)
+                .setParameter("keys", keys.values()).getResultList()));
+        if (keys.isEmpty()) return;
+        String audience = requiredRole == null || requiredRole.isBlank() ? Roles.VSISITOR : requiredRole;
+        java.util.Map<Long, User> webhookUsers = new java.util.HashMap<>();
+        for (NotificationPreference p : em.createQuery(
+                "SELECT p FROM NotificationPreference p JOIN FETCH p.user u WHERE p.resourceType = :type "
+                        + "AND p.webhookEnabled = true AND u.id IN :targets AND u.role IN :roles AND u.isActive = true "
+                        + "AND (u.isBlocked IS NULL OR u.isBlocked = false)", NotificationPreference.class)
+                .setParameter("type", resourceType).setParameter("targets", keys.keySet())
+                .setParameter("roles", rolesAtLeast(audience)).getResultList()) {
+            webhookUsers.put(p.getUser().getId(), p.getUser());
+        }
+        long now = System.currentTimeMillis();
+        for (java.util.Map.Entry<Long, String> target : keys.entrySet()) {
+            NotificationItem item = newItem(target.getValue(), resourceType, action, entityId, title, targetUrl, null,
+                    false, actorUserId, audience, target.getKey(), now);
+            em.persist(item);
+            User user = webhookUsers.get(target.getKey());
+            if (user != null) em.persist(webhookReceipt(user, item, now));
+        }
+    }
+
     /** Whether an item of this resource type and entity occurred at or after {@code since} (epoch ms). */
     public boolean recordedSince(String resourceType, Long entityId, long since) {
         return em.createQuery("SELECT COUNT(i) FROM NotificationItem i WHERE i.resourceType = :type "
@@ -100,6 +134,21 @@ public class NotificationService {
         if (existing > 0)
             return;
 
+        NotificationItem item = newItem(key, resourceType, action, entityId, title, targetUrl, eventStartAt,
+                requiresResponse, actorUserId, audience, targetUserId, now);
+        em.persist(item);
+
+        for (NotificationPreference preference : subscribers(resourceType, audience, "p.webhookEnabled = true",
+                targetUserId)) {
+            if (actorUserId != null && actorUserId.equals(preference.getUser().getId()))
+                continue;
+            em.persist(webhookReceipt(preference.getUser(), item, now));
+        }
+    }
+
+    private NotificationItem newItem(String key, String resourceType, String action, Long entityId, String title,
+            String targetUrl, Long eventStartAt, boolean requiresResponse, Long actorUserId, String audience,
+            Long targetUserId, long now) {
         NotificationItem item = new NotificationItem();
         item.setResourceType(resourceType);
         item.setActionType(action);
@@ -114,20 +163,17 @@ public class NotificationService {
         item.setActorUserId(actorUserId);
         item.setTargetUserId(targetUserId);
         item.setEmailFanoutAt(nextDigestAt(now));
-        em.persist(item);
+        return item;
+    }
 
-        for (NotificationPreference preference : subscribers(resourceType, audience, "p.webhookEnabled = true",
-                targetUserId)) {
-            if (actorUserId != null && actorUserId.equals(preference.getUser().getId()))
-                continue;
-            NotificationReceipt receipt = new NotificationReceipt();
-            receipt.setUser(preference.getUser());
-            receipt.setItem(item);
-            receipt.setEmailRequested(false);
-            receipt.setWebhookRequested(true);
-            receipt.setWebhookNextAttemptAt(now);
-            em.persist(receipt);
-        }
+    private static NotificationReceipt webhookReceipt(User user, NotificationItem item, long now) {
+        NotificationReceipt receipt = new NotificationReceipt();
+        receipt.setUser(user);
+        receipt.setItem(item);
+        receipt.setEmailRequested(false);
+        receipt.setWebhookRequested(true);
+        receipt.setWebhookNextAttemptAt(now);
+        return receipt;
     }
 
     /**
@@ -420,6 +466,12 @@ public class NotificationService {
         em.createStatement("UPDATE NotificationReceipt r SET " + field + " = :now, " + next + " = NULL, " + attempts
                 + " = 0 WHERE r.id IN :ids")
                 .setParameter("now", now).setParameter("ids", receiptIds).execute();
+        // News is sent once: take it out of the polled index range. Event messages stay, the weekly request
+        // to answer compares them with each other.
+        String requested = "EMAIL".equals(channel) ? "r.emailRequested" : "r.webhookRequested";
+        em.createStatement("UPDATE NotificationReceipt r SET " + requested + " = false WHERE r.id IN :ids "
+                + "AND r.item.id IN (SELECT i.id FROM NotificationItem i WHERE i.resourceType <> 'EVENT')")
+                .setParameter("ids", receiptIds).execute();
     }
 
     /** Tries the receipts again at {@code nextAttemptAt} without counting a failed attempt. */

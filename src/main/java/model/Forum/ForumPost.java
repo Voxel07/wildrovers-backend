@@ -21,12 +21,11 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 @Entity
 // Only changed columns are written, so edits never overwrite counters updated atomically in SQL.
 @org.hibernate.annotations.DynamicUpdate
-// Topic pages list posts newest first and the forum overview needs the newest post per topic;
+// Topic pages list posts by last activity and the forum overview needs the newest post per topic;
 // profile statistics count and date posts per author.
 @Table(name = "FORUM_POSTS", indexes = {
         @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_TITLE", columnList = "title"),
-        @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_TOPIC_ACTIVITY", columnList = "topic_id, pinned, last_activity_at, id"),
-        @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_TOPIC_CREATED", columnList = "topic_id, creationDate, id"),
+        @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_TOPIC_ACTIVITY", columnList = "topic_id, pinned, last_activity_at, id, content_changed_at"),
         @jakarta.persistence.Index(name = "IDX_FORUM_POSTS_USER_CREATED", columnList = "user_id, creationDate") })
 public class ForumPost {
     @Id
@@ -76,6 +75,7 @@ public class ForumPost {
 
     /** Title and content as plain text for the forum search; kept in step by the setters. */
     @JsonIgnore
+    @jakarta.persistence.Basic(fetch = FetchType.LAZY)
     @Column(name = "search_text", columnDefinition = "LONGTEXT")
     private String searchText;
 

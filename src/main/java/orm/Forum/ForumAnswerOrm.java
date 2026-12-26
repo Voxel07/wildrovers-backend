@@ -102,30 +102,26 @@ public class ForumAnswerOrm {
      */
     @WithSpan
     public ObjectNode locate(Long postId, Long answerId, Long since) {
-        ForumAnswer target;
-        if (answerId != null) {
-            target = em.find(ForumAnswer.class, answerId);
-            if (target == null || target.getPost() == null || !target.getPost().getId().equals(postId)) return null;
-        } else if (since != null) {
-            List<ForumAnswer> found = em.createQuery(
-                    "SELECT fa FROM ForumAnswer fa WHERE fa.post.id = :post AND fa.creationDate > :since "
-                            + "ORDER BY fa.creationDate ASC, fa.id ASC", ForumAnswer.class)
-                    .setParameter("post", postId).setParameter("since", since)
-                    .setMaxResults(1).getResultList();
-            if (found.isEmpty()) return null;
-            target = found.getFirst();
-        } else {
-            return null;
-        }
+        if (answerId == null && since == null) return null;
+        // Only id and date are needed, not the text and author of the answer.
+        List<Object[]> found = em.createQuery(
+                "SELECT fa.id, fa.creationDate FROM ForumAnswer fa WHERE fa.post.id = :post AND "
+                        + (answerId != null ? "fa.id = :value" : "fa.creationDate > :value")
+                        + " ORDER BY fa.creationDate ASC, fa.id ASC", Object[].class)
+                .setParameter("post", postId).setParameter("value", answerId != null ? answerId : since)
+                .setMaxResults(1).getResultList();
+        if (found.isEmpty()) return null;
+        Long targetId = (Long) found.getFirst()[0];
+        Long targetCreated = (Long) found.getFirst()[1];
         long index = em.createQuery(
                 "SELECT COUNT(fa) FROM ForumAnswer fa WHERE fa.post.id = :post AND (fa.creationDate < :created "
                         + "OR (fa.creationDate = :created AND fa.id < :id))", Long.class)
                 .setParameter("post", postId)
-                .setParameter("created", target.getCreationDate())
-                .setParameter("id", target.getId())
+                .setParameter("created", targetCreated)
+                .setParameter("id", targetId)
                 .getSingleResult();
         return JsonNodeFactory.instance.objectNode()
-                .put("answerId", target.getId())
+                .put("answerId", targetId)
                 .put("index", index);
     }
 
