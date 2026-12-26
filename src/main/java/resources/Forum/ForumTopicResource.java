@@ -44,15 +44,13 @@ public class ForumTopicResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response getTopics(  @QueryParam("topicId") Long topicId,
-                                        @QueryParam("topic") String topic,
-                                        @QueryParam("user")Long userId,
                                         @QueryParam("category")Long categoryId,
                                         @QueryParam("page") Integer page,
                                         @QueryParam("size") Integer size)
     {
          model.User user = userPrincipalResolver.resolveUser();
          String userRole = user != null ? user.getRole() : Roles.VSISITOR;
-         ForumPage<ForumTopic> result = forumTopicOrm.findTopics(topicId, topic, userId, categoryId,
+         ForumPage<ForumTopic> result = forumTopicOrm.findTopics(topicId, categoryId,
                  Roles.visibleTo(userRole), page, size);
          List<ForumTopic> topics = new java.util.ArrayList<>(result.items());
          forumTopicOrm.attachSummaries(topics, user != null ? user.getId() : null);
@@ -64,15 +62,12 @@ public class ForumTopicResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response addTopic(ForumTopic forumTopic, @QueryParam("category") Long categoryId){
-        model.User user = userPrincipalResolver.resolveUser();
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
 
-        if (user == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
         if (forumTopic == null || forumTopic.getTopic() == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
+        if (!ForumAccess.mayManageStructure(user)) {
             return Response.status(403).entity("Besucher dürfen keine Themen erstellen/verwalten.").build();
         }
         AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "Topic",
@@ -85,15 +80,12 @@ public class ForumTopicResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response updateTopic(ForumTopic ft){
-        model.User user = userPrincipalResolver.resolveUser();
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
 
-        if (user == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
         if (ft == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
+        if (!ForumAccess.mayManageStructure(user)) {
             return Response.status(403).entity("Besucher dürfen keine Themen erstellen/verwalten.").build();
         }
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "Topic", ft.getId());
@@ -105,15 +97,12 @@ public class ForumTopicResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response deleteTopic(ForumTopic ft){
-        model.User user = userPrincipalResolver.resolveUser();
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
 
-        if (user == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
         if (ft == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
+        if (!ForumAccess.mayManageStructure(user)) {
             return Response.status(403).entity("Besucher dürfen keine Themen erstellen/verwalten.").build();
         }
         AuditLogger.crud(user.getUserName(), user.getId(), "DELETE", "Topic", ft.getId());

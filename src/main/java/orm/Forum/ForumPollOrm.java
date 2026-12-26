@@ -14,8 +14,6 @@ import model.Forum.Polls.PollOptions;
 import model.User;
 import java.util.List;
 import java.util.Objects;
-import io.quarkus.cache.CacheResult;
-import io.quarkus.cache.CacheInvalidateAll;
 import tools.HtmlSanitizer;
 import tools.Telemetry;
 import io.opentelemetry.instrumentation.annotations.WithSpan;
@@ -30,6 +28,8 @@ public class ForumPollOrm {
     public static final int MAX_TEXT_LENGTH = 255;
     public static final String TEXT_TOO_LONG = "Ein Text darf höchstens " + MAX_TEXT_LENGTH + " Zeichen lang sein.";
     public static final String OPTION_WITHOUT_TEXT = "Jede Option braucht einen Text. Entferne Optionen, die du nicht mehr brauchst.";
+    private static final String NO_DATA = "Keine Daten übermittelt.";
+    private static final String OPTIONS_MISSING = "Die Optionen fehlen.";
     public static final String ANONYMITY_LOCKED = "Die Anonymität kann nach der ersten Stimme nicht mehr aufgehoben werden.";
 
     private static final java.util.regex.Pattern HTTP_LINK =
@@ -146,10 +146,12 @@ public class ForumPollOrm {
     }
 
     @Transactional
-    @CacheInvalidateAll(cacheName = "poll-voted-options")
     @WithSpan
     public Response createPoll(Long postId, Polls poll, Long userId) {
         Telemetry.attrs("forum.post.id", postId, "user.id", userId);
+        if (postId == null) return Response.status(400).entity("Es muss ein Post angegeben werden").build();
+        if (poll == null) return Response.status(400).entity(NO_DATA).build();
+        if (poll.getOptions() == null) return Response.status(400).entity(OPTIONS_MISSING).build();
         ForumPost post = em.find(ForumPost.class, postId);
         if (post == null) {
             return Response.status(Response.Status.NOT_FOUND).entity("Post nicht gefunden").build();
@@ -198,7 +200,6 @@ public class ForumPollOrm {
     }
 
     @Transactional
-    @CacheInvalidateAll(cacheName = "poll-voted-options")
     @WithSpan
     public Response vote(Long pollId, List<Long> optionIds, Long userId) {
         Telemetry.attrs("poll.id", pollId, "poll.option.ids", optionIds, "poll.option.count", optionIds != null ? optionIds.size() : 0, "user.id", userId);
@@ -281,7 +282,6 @@ public class ForumPollOrm {
         return Response.ok(updatedPoll).build();
     }
 
-    @CacheResult(cacheName = "poll-voted-options")
     @WithSpan
     public List<Long> getVotedOptionIds(Long pollId, Long userId) {
         return em.createQuery(
@@ -334,11 +334,7 @@ public class ForumPollOrm {
         if (post == null || post.getTopic() == null || post.getTopic().getCategory() == null) {
             return false;
         }
-        String visibility = post.getTopic().getCategory().getVisibility();
-        if (visibility == null || visibility.isBlank()) {
-            visibility = model.Users.Roles.VSISITOR;
-        }
-        return model.Users.Roles.hasRequiredRole(viewerRole, visibility);
+        return post.getTopic().getCategory().isVisibleTo(viewerRole);
     }
 
     private static boolean isCreator(Polls poll, Long userId) {
@@ -372,7 +368,6 @@ public class ForumPollOrm {
      * Existing options not present in the update are deleted along with their votes.
      */
     @Transactional
-    @CacheInvalidateAll(cacheName = "poll-voted-options")
     @WithSpan
     public Response updatePoll(Long pollId, Polls updatedPoll, Long userId) {
         Telemetry.attrs("poll.id", pollId, "user.id", userId);
@@ -400,6 +395,11 @@ public class ForumPollOrm {
         }
         if (poll.isClosed()) {
             return Response.status(409).entity("Diese Umfrage ist beendet.").build();
+        }
+        if (updatedPoll == null) return Response.status(400).entity(NO_DATA).build();
+        // Options left out must not count as "delete them all".
+        if (!updatedPoll.optionsProvided() || updatedPoll.getOptions() == null) {
+            return Response.status(400).entity(OPTIONS_MISSING).build();
         }
         if (updatedPoll.closingDateProvided() && !Objects.equals(updatedPoll.getClosingDate(), poll.getClosingDate())) {
             if (!isCreator(poll, userId)) {
@@ -439,27 +439,25 @@ public class ForumPollOrm {
         // New options join poll.getOptions() only after the removal loop below: they get their id on
         // persist, which is not in keptOptionIds.
         List<PollOptions> newOptions = new java.util.ArrayList<>();
-        if (updatedPoll.getOptions() != null) {
-            for (PollOptions incoming : updatedPoll.getOptions()) {
-                if (incoming.getId() != null) {
-                    // Existing option — update text, dates and link, preserve votes and the event link
-                    PollOptions existing = em.find(PollOptions.class, incoming.getId());
-                    if (existing != null && existing.getPoll().getId().equals(pollId)) {
-                        existing.setOptionText(incoming.getOptionText());
-                        existing.setOptionDate(incoming.getOptionDate());
-                        existing.setOptionEndDate(incoming.getOptionEndDate());
-                        existing.setLink(incoming.getLink());
-                        em.merge(existing);
-                        keptOptionIds.add(incoming.getId());
-                    }
-                } else {
-                    // New option
-                    incoming.setPoll(poll);
-                    incoming.setVotes(0L);
-                    incoming.setEventId(null);
-                    em.persist(incoming);
-                    newOptions.add(incoming);
+        for (PollOptions incoming : updatedPoll.getOptions()) {
+            if (incoming.getId() != null) {
+                // Existing option — update text, dates and link, preserve votes and the event link
+                PollOptions existing = em.find(PollOptions.class, incoming.getId());
+                if (existing != null && existing.getPoll().getId().equals(pollId)) {
+                    existing.setOptionText(incoming.getOptionText());
+                    existing.setOptionDate(incoming.getOptionDate());
+                    existing.setOptionEndDate(incoming.getOptionEndDate());
+                    existing.setLink(incoming.getLink());
+                    em.merge(existing);
+                    keptOptionIds.add(incoming.getId());
                 }
+            } else {
+                // New option
+                incoming.setPoll(poll);
+                incoming.setVotes(0L);
+                incoming.setEventId(null);
+                em.persist(incoming);
+                newOptions.add(incoming);
             }
         }
 
@@ -483,7 +481,6 @@ public class ForumPollOrm {
     }
 
     @Transactional
-    @CacheInvalidateAll(cacheName = "poll-voted-options")
     @WithSpan
     public Response deletePoll(Long pollId, Long userId) {
         Telemetry.attrs("poll.id", pollId, "user.id", userId);

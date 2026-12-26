@@ -14,15 +14,11 @@ import javax.imageio.stream.ImageInputStream;
 public final class SafeImageReader {
     private SafeImageReader() { }
 
-    public static BufferedImage read(File file, long maxPixels) throws IOException {
-        return read(file, maxPixels, Integer.MAX_VALUE);
-    }
-
     public static BufferedImage read(byte[] data, long maxPixels) throws IOException {
         return read(data, maxPixels, Integer.MAX_VALUE);
     }
 
-    /** Like {@link #read(File, long)}; images much larger than {@code targetEdge} are decoded subsampled. */
+    /** Images much larger than {@code targetEdge} are decoded subsampled. */
     public static BufferedImage read(File file, long maxPixels, int targetEdge) throws IOException {
         try (ImageInputStream input = ImageIO.createImageInputStream(file)) {
             return read(input, maxPixels, targetEdge);

@@ -24,7 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DeploymentConfigTest {
     /** Not meant to be set in production, each for the reason given. */
     private static final Set<String> NOT_PASSED = Set.of(
-            "SQL_PASSOWRD",        // old misspelling of SQL_PASSWORD, still accepted
             "MANAGEMENT_PORT",     // fixed inside the container
             "APP_RELEASE_VERSION", // part of the image
             "APP_OIDC_AUDIENCE");  // follows the client id

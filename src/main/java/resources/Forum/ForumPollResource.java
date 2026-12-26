@@ -34,39 +34,27 @@ public class ForumPollResource {
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     @Consumes(MediaType.APPLICATION_JSON)
     public Response createPoll(@QueryParam("post") Long postId, Polls poll) {
-        Long userId = userPrincipalResolver.resolveUserId();
-        if (userId == null) {
-            return Response.status(Response.Status.UNAUTHORIZED).entity("Nicht angemeldet").build();
-        }
-        model.User user = userPrincipalResolver.resolveUser();
-        AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
+        AuditLogger.crud(user.getUserName(), user.getId(),
                 "CREATE", "Poll", "post=" + postId);
-        return forumPollOrm.createPoll(postId, poll, userId);
+        return forumPollOrm.createPoll(postId, poll, user.getId());
     }
 
     @POST
     @Path("/vote")
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     public Response vote(@QueryParam("poll") Long pollId, @QueryParam("option") List<Long> optionIds) {
-        Long userId = userPrincipalResolver.resolveUserId();
-        if (userId == null) {
-            return Response.status(Response.Status.UNAUTHORIZED).entity("Nicht angemeldet").build();
-        }
-        model.User user = userPrincipalResolver.resolveUser();
-        AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
+        AuditLogger.crud(user.getUserName(), user.getId(),
                 "VOTE", "Poll", pollId);
-        return forumPollOrm.vote(pollId, optionIds, userId);
+        return forumPollOrm.vote(pollId, optionIds, user.getId());
     }
 
     @GET
     @Path("/myVotes")
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     public List<Long> getMyVotes(@QueryParam("poll") Long pollId) {
-        Long userId = userPrincipalResolver.resolveUserId();
-        if (userId == null) {
-            return java.util.Collections.emptyList();
-        }
-        return forumPollOrm.getVotedOptionIds(pollId, userId);
+        return forumPollOrm.getVotedOptionIds(pollId, ForumAccess.requireUser(userPrincipalResolver).getId());
     }
 
     @GET
@@ -91,25 +79,17 @@ public class ForumPollResource {
     @Path("/delete")
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     public Response deletePoll(@QueryParam("poll") Long pollId) {
-        Long userId = userPrincipalResolver.resolveUserId();
-        if (userId == null) {
-            return Response.status(Response.Status.UNAUTHORIZED).entity("Nicht angemeldet").build();
-        }
-        model.User user = userPrincipalResolver.resolveUser();
-        AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
+        AuditLogger.crud(user.getUserName(), user.getId(),
                 "DELETE", "Poll", pollId);
-        return forumPollOrm.deletePoll(pollId, userId);
+        return forumPollOrm.deletePoll(pollId, user.getId());
     }
 
     @POST
     @Path("/close")
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     public Response closePoll(@QueryParam("poll") Long pollId) {
-        model.User user = userPrincipalResolver.resolveUser();
-        if (user == null) {
-            return Response.status(Response.Status.UNAUTHORIZED).entity("Nicht angemeldet").build();
-        }
-        return forumPollOrm.closePoll(pollId, user);
+        return forumPollOrm.closePoll(pollId, ForumAccess.requireUser(userPrincipalResolver));
     }
 
     @POST
@@ -117,13 +97,9 @@ public class ForumPollResource {
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     @Consumes(MediaType.APPLICATION_JSON)
     public Response updatePoll(@QueryParam("poll") Long pollId, Polls poll) {
-        Long userId = userPrincipalResolver.resolveUserId();
-        if (userId == null) {
-            return Response.status(Response.Status.UNAUTHORIZED).entity("Nicht angemeldet").build();
-        }
-        model.User user = userPrincipalResolver.resolveUser();
-        AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
+        AuditLogger.crud(user.getUserName(), user.getId(),
                 "UPDATE", "Poll", pollId);
-        return forumPollOrm.updatePoll(pollId, poll, userId);
+        return forumPollOrm.updatePoll(pollId, poll, user.getId());
     }
 }

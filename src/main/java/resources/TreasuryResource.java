@@ -2,7 +2,6 @@ package resources;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -259,7 +258,7 @@ public class TreasuryResource {
                     before + " => " + summary(updated));
             changed(user, "UPDATED", updated, feeYearBefore);
             if (updated.getFeeYear() != null && !updated.getFeeYear().equals(feeYearBefore)) {
-                feeListChanged(updated.getFeeYear(), user);
+                specialTopics.feeListChanged(updated.getFeeYear(), user);
             }
             return Response.ok(updated).build();
         } catch (Exception e) {
@@ -273,22 +272,8 @@ public class TreasuryResource {
      * forum news. A member fee booking also changes the fee list of {@code feeYear}.
      */
     private void changed(User user, String action, TreasuryEntry entry, Integer feeYear) {
-        try {
-            specialTopics.treasuryChanged(user, action, entry);
-        } catch (Exception e) {
-            Telemetry.warn("Recording a Teamkasse change failed", e);
-        }
-        feeListChanged(feeYear, user);
-    }
-
-    /** The fee list of {@code feeYear} changed (nothing when it is null). */
-    private void feeListChanged(Integer feeYear, User user) {
-        if (feeYear == null) return;
-        try {
-            specialTopics.feeListChanged(feeYear, user);
-        } catch (Exception e) {
-            Telemetry.warn("Recording a fee list change failed", e);
-        }
+        specialTopics.treasuryChanged(user, action, entry);
+        specialTopics.feeListChanged(feeYear, user);
     }
 
     /** One line for the audit log. */
@@ -317,12 +302,7 @@ public class TreasuryResource {
         }
         // The details keep what was deleted, since the row itself is gone afterwards.
         AuditLogger.crud(user.getUserName(), user.getId(), "DELETE", "TreasuryEntry", id,
-                existing.getDirection() + " " + existing.getAmount() + " " + existing.getAccount()
-                        + (existing.getToAccount() != null ? " -> " + existing.getToAccount() : "") + " "
-                        + existing.getCategory() + " " + existing.getDate() + " "
-                        + (existing.getPartyName() != null ? existing.getPartyName() : "")
-                        + (existing.isFeeMarked() ? " Beitrag " + existing.getFeeYear() : "") + " (gebucht von "
-                        + existing.getRecordedByName() + ")");
+                summary(existing) + " (gebucht von " + existing.getRecordedByName() + ")");
         try {
             List<String> files = treasuryOrm.receiptFiles(id);
             treasuryOrm.delete(id);

@@ -34,6 +34,8 @@ class SpecialTopicReadStateTest {
     private static final long CATEGORY = 780;
 
     @Inject EntityManager em;
+    @Inject orm.Forum.SpecialTopicTracker tracker;
+    @Inject jakarta.transaction.TransactionSynchronizationRegistry transactions;
     @Inject ForumTopicOrm topics;
     @Inject ForumPostOrm posts;
 
@@ -68,8 +70,8 @@ class SpecialTopicReadStateTest {
     private void addUser(long id, String name, String role) {
         em.createNativeStatement("""
                 INSERT INTO "USER"
-                (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
-                VALUES (:id,:email,:name,'test1234','Read','Test',:role,true,0,false,false)
+                (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
+                VALUES (:id,:email,:name,'Read','Test',:role,true,0,false,false)
                 """).setParameter("id", id).setParameter("email", name + "@t.l")
                 .setParameter("name", name).setParameter("role", role).execute();
     }
@@ -179,5 +181,53 @@ class SpecialTopicReadStateTest {
         posts.recordPostView(postId, MEMBER);
         assertTrue(postRead(postId, MEMBER));
         assertEquals(views, postViews(postId), "the read marker is renewed without counting a view");
+    }
+
+    /** Lets the surrounding transaction fail at commit, after the method body has returned. */
+    private void failAtCommit() {
+        transactions.registerInterposedSynchronization(new jakarta.transaction.Synchronization() {
+            public void beforeCompletion() {
+                throw new IllegalStateException("commit fails");
+            }
+
+            public void afterCompletion(int status) { }
+        });
+    }
+
+    @Test
+    void aFailingTreasuryReadStateDoesNotReachTheCaller() {
+        ForumTopic treasury = topics.findSpecialTopic(ForumTopic.TREASURY);
+        io.quarkus.test.junit.QuarkusMock.installMockForType(new ForumTopicOrm() {
+            @Override
+            public ForumTopic findSpecialTopic(String specialType) {
+                return treasury;
+            }
+
+            @Override
+            public void recordTopicView(Long topicId, Long userId) {
+                failAtCommit();
+            }
+        }, ForumTopicOrm.class);
+
+        tracker.treasuryChanged(new model.User(), null, null);
+    }
+
+    @Test
+    @TestSecurity(user = "readBoard", roles = "Vorstand")
+    void aFailingFeeListReadStateDoesNotReachTheCaller() {
+        int year = LocalDate.now().getYear() + 2;
+        if (round(year) == null) {
+            given().contentType(ContentType.JSON).body(Map.of("year", year, "amount", 40))
+                    .post("/fees/rounds").then().statusCode(201);
+        }
+        io.quarkus.test.junit.QuarkusMock.installMockForType(new ForumPostOrm() {
+            @Override
+            public ViewResult recordPostView(Long postId, Long userId) {
+                failAtCommit();
+                return new ViewResult(true, null);
+            }
+        }, ForumPostOrm.class);
+
+        tracker.feeListChanged(year, new model.User());
     }
 }

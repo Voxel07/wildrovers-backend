@@ -78,11 +78,11 @@ class ForumImageQuotaTest {
 
     @Test void linksOldThumbnailsWithoutNestingExistingLinks() {
         String image = "<img src=\"/forum/img/42/thumb/a.jpg\">";
-        String linked = ForumImageStore.linkThumbnails(image);
+        String linked = ForumImageUrls.linkThumbnails(image);
         assertTrue(linked.contains("href=\"/forum/img/42/full/a.jpg\""));
-        assertEquals(linked, ForumImageStore.linkThumbnails(linked));
+        assertEquals(linked, ForumImageUrls.linkThumbnails(linked));
         String externalLink = "<a href=\"https://example.com\">" + image + "</a>";
-        assertEquals(externalLink, ForumImageStore.linkThumbnails(externalLink));
+        assertEquals(externalLink, ForumImageUrls.linkThumbnails(externalLink));
     }
     @Test void recountDiscardsSnapshotOverlappingReservationOrDeletion() throws Exception {
         Path root = directory.resolve("posts");

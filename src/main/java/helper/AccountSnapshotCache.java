@@ -70,11 +70,9 @@ public class AccountSnapshotCache {
 
     private void forget(Long userId) {
         cache.invalidate(userId);
-        UserOrm.forgetListed(userId);
     }
 
     public void invalidateAll() {
         cache.invalidateAll();
-        UserOrm.forgetAllListed();
     }
 }

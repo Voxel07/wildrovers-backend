@@ -11,8 +11,7 @@ import model.AppSettings;
  * Application-scoped service for reading and writing global app settings.
  * Persists settings to the APP_SETTINGS table (single row, id = 1).
  *
- * On first startup Hibernate creates the table (schema-management.strategy=update)
- * and the first call to getSettings() seeds the row with defaults.
+ * The first call to getSettings() seeds the row with defaults.
  */
 @ApplicationScoped
 public class SignupSettings {

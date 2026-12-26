@@ -27,11 +27,11 @@ class ReviewLowResourceTest {
         em.createNativeStatement("DELETE FROM FORUM_TOPIC WHERE id = 9100").execute();
         em.createNativeStatement("DELETE FROM FORUM_CATEGORY WHERE id BETWEEN 9100 AND 9102").execute();
         if (em.createQuery("SELECT COUNT(u) FROM User u WHERE u.id = 9100", Long.class).getSingleResult() == 0) {
-            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (9100,'review-low@t.l','reviewLow','test1234','Review','Low','Admin',true,0,true,false)").execute();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (9100,'review-low@t.l','reviewLow','Review','Low','Admin',true,0,true,false)").execute();
             em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (9100,'test1234',true,'review-low',9100)").execute();
         }
         if (em.createQuery("SELECT COUNT(u) FROM User u WHERE u.id = 9101", Long.class).getSingleResult() == 0) {
-            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (9101,'review-visitor@t.l','reviewVisitor','test1234','Review','Visitor','Besucher',true,0,false,false)").execute();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (9101,'review-visitor@t.l','reviewVisitor','Review','Visitor','Besucher',true,0,false,false)").execute();
             em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (9101,'test1234',true,'review-visitor',9101)").execute();
         }
         em.createNativeStatement("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (9100,'ReviewAlpha',0,1,4,'Besucher',9100),(9101,'ReviewBeta',0,0,4,'Besucher',9100),(9102,'ReviewGamma',0,0,100,'Besucher',9100)").execute();

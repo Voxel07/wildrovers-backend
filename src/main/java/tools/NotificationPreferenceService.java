@@ -97,7 +97,7 @@ public class NotificationPreferenceService {
     }
 
     public List<String> resourceTypesFor(User user) {
-        if (Roles.ADMIN.equals(user.getRole()) || Roles.ALDERMEN.equals(user.getRole())) {
+        if (Roles.isModerator(user.getRole())) {
             return RESOURCE_TYPES;
         }
         return RESOURCE_TYPES.stream().filter(type -> !"SIGNUP".equals(type)).toList();

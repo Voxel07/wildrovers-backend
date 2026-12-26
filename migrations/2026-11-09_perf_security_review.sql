@@ -25,10 +25,8 @@ DELETE FROM EMAIL_SEND_LOG WHERE created_at < (UNIX_TIMESTAMP() - 2 * 86400) * 1
 
 -- A-S6: accounts soft-deleted before this release still hold personal data. Clear it the same
 -- way the backend now does on deletion (blocked + inactive + names already set to "Gelöscht").
-DELETE p FROM PHONE p JOIN USER u ON u.id = p.user_id
-    WHERE u.isBlocked = 1 AND u.isActive = 0 AND u.firstName = 'Gelöscht' AND u.lastName = 'Gelöscht';
-DELETE a FROM Address a JOIN USER u ON u.id = a.userAddress_id
-    WHERE u.isBlocked = 1 AND u.isActive = 0 AND u.firstName = 'Gelöscht' AND u.lastName = 'Gelöscht';
+-- PHONE and Address are left out: 2026-12-26_unused_account_data.sql drops both, and this file must
+-- also run on a database without them.
 DELETE s FROM AUTH_SESSION s JOIN USER u ON u.id = s.user_id
     WHERE u.isBlocked = 1 AND u.isActive = 0 AND u.firstName = 'Gelöscht' AND u.lastName = 'Gelöscht';
 UPDATE USER SET

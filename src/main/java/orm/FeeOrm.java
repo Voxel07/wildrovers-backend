@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import io.opentelemetry.instrumentation.annotations.WithSpan;
+import tools.HtmlSanitizer;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -132,7 +133,7 @@ public class FeeOrm {
         StringBuilder html = new StringBuilder();
         if (text != null && !text.isBlank()) {
             for (String paragraph : text.strip().split("\\R\\s*\\R")) {
-                html.append("<p>").append(escape(paragraph.strip()).replaceAll("\\R", "<br>")).append("</p>");
+                html.append("<p>").append(HtmlSanitizer.escapeText(paragraph.strip()).replaceAll("\\R", "<br>")).append("</p>");
             }
         }
         html.append("<p>Der Mitgliedsbeitrag ").append(year).append(" beträgt <strong>")
@@ -145,10 +146,6 @@ public class FeeOrm {
     static String euro(BigDecimal amount) {
         java.text.NumberFormat format = java.text.NumberFormat.getCurrencyInstance(java.util.Locale.GERMANY);
         return format.format(amount);
-    }
-
-    private static String escape(String text) {
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
     @Transactional
@@ -322,7 +319,8 @@ public class FeeOrm {
         return claim;
     }
 
-    private FeeClaim claimOf(int year, Long userId) {
+    /** The member's report for {@code year}, or null. */
+    public FeeClaim claimOf(int year, Long userId) {
         return em.createQuery("SELECT c FROM FeeClaim c WHERE c.feeYear = :year AND c.user.id = :user", FeeClaim.class)
                 .setParameter("year", year).setParameter("user", userId)
                 .getResultStream().findFirst().orElse(null);

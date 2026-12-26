@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Test;
 import java.util.Map;
 
 import static io.restassured.RestAssured.given;
-import static org.hamcrest.CoreMatchers.*;
 
 /**
  * Tests for rate limiting on various endpoints.
@@ -36,19 +35,17 @@ public class RateLimitTest {
     @BeforeEach
     @Transactional
     void setup() {
-        try {
-            em.createNativeStatement("DELETE FROM \"SECRET\"").execute();
-            em.createNativeStatement("DELETE FROM \"FORUM_CATEGORY\"").execute();
-            em.createNativeStatement("DELETE FROM \"EVENT\"").execute();
-            em.createNativeStatement("DELETE FROM \"GALLERY\"").execute();
-            em.createNativeStatement("DELETE FROM \"USER\"").execute();
-            em.flush();
+        ForumTestData.clear(em);
+        em.createNativeStatement("DELETE FROM \"SECRET\"").execute();
+        em.createNativeStatement("DELETE FROM \"EVENT\"").execute();
+        em.createNativeStatement("DELETE FROM \"GALLERY\"").execute();
+        em.createNativeStatement("DELETE FROM \"USER\"").execute();
+        em.flush();
 
-            // Insert test users
-            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','test1234','Besucher','Test','Besucher',true,0,false,false),(104,'admin@test.local','testAdmin','test1234','Admin','Test','Admin',true,0,true,false)").execute();
-            em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (100,'test1234',true,'v-b',100),(104,'test1234',true,'v-a',104)").execute();
-            em.flush();
-        } catch (Exception ignored) {}
+        // Insert test users
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','Besucher','Test','Besucher',true,0,false,false),(104,'admin@test.local','testAdmin','Admin','Test','Admin',true,0,true,false)").execute();
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (100,'test1234',true,'v-b',100),(104,'test1234',true,'v-a',104)").execute();
+        em.flush();
     }
 
     // ── Signup rate limit (3 per minute) ──
@@ -63,7 +60,7 @@ public class RateLimitTest {
                 .body("{\"userName\":\"testUserRate" + i + "\",\"email\":\"testrate" + i + "@test.local\",\"password\":\"test1234\",\"firstName\":\"N\",\"lastName\":\"U\"}")
                 .put("/user")
                 .then()
-                .statusCode(anyOf(is(201), is(406)));
+                .statusCode(201);
         }
 
         // 4th call must be rate-limited with 429
@@ -86,7 +83,7 @@ public class RateLimitTest {
                 .body("{\"userName\":\"testBesucher\",\"password\":\"wrong\"}")
                 .header("X-Requested-With", "test").post("/auth/login")
                 .then()
-                .statusCode(anyOf(is(200), is(401)));
+                .statusCode(401);
         }
         given()
             .contentType(ContentType.JSON)
@@ -134,7 +131,7 @@ public class RateLimitTest {
     @Test
     void testEventsReadAvailable() {
         given()
-            .get("/event")
+            .get("/event/upcoming")
             .then()
             .statusCode(200);
     }

@@ -18,14 +18,15 @@ import helper.UserPrincipalResolver;
 import model.User;
 import model.Users.Roles;
 import orm.Forum.ForumOrderOrm;
-import orm.Forum.ForumOrderOrm.AddItemsRequest;
-import orm.Forum.ForumOrderOrm.DeliveredRequest;
-import orm.Forum.ForumOrderOrm.EntryRequest;
-import orm.Forum.ForumOrderOrm.HandoutRequest;
-import orm.Forum.ForumOrderOrm.OrderRequest;
-import orm.Forum.ForumOrderOrm.OrderedRequest;
-import orm.Forum.ForumOrderOrm.PaidRequest;
-import orm.Forum.ForumOrderOrm.ReceivedRequest;
+import orm.Forum.ForumOrderDtos;
+import orm.Forum.ForumOrderDtos.AddItemsRequest;
+import orm.Forum.ForumOrderDtos.DeliveredRequest;
+import orm.Forum.ForumOrderDtos.EntryRequest;
+import orm.Forum.ForumOrderDtos.HandoutRequest;
+import orm.Forum.ForumOrderDtos.OrderRequest;
+import orm.Forum.ForumOrderDtos.OrderedRequest;
+import orm.Forum.ForumOrderDtos.PaidRequest;
+import orm.Forum.ForumOrderDtos.ReceivedRequest;
 import tools.AuditLogger;
 import tools.Telemetry;
 
@@ -60,7 +61,7 @@ public class ForumOrderResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response create(@QueryParam("post") Long postId, OrderRequest req) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.create(postId, req, user);
+        ForumOrderDtos.OrderView order = orderOrm.create(postId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", ENTITY, order.id(), "post=" + postId);
         return Response.status(Response.Status.CREATED).entity(order).build();
     }
@@ -70,7 +71,7 @@ public class ForumOrderResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response update(@QueryParam("order") Long orderId, OrderRequest req) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.update(orderId, req, user);
+        ForumOrderDtos.OrderView order = orderOrm.update(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", ENTITY, orderId);
         return Response.ok(order).build();
     }
@@ -88,7 +89,7 @@ public class ForumOrderResource {
     @Path("/close")
     public Response close(@QueryParam("order") Long orderId) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.close(orderId, user);
+        ForumOrderDtos.OrderView order = orderOrm.close(orderId, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", ENTITY, orderId, "close");
         return Response.ok(order).build();
     }
@@ -97,7 +98,7 @@ public class ForumOrderResource {
     @Path("/reopen")
     public Response reopen(@QueryParam("order") Long orderId) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.reopen(orderId, user);
+        ForumOrderDtos.OrderView order = orderOrm.reopen(orderId, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", ENTITY, orderId, "reopen");
         return Response.ok(order).build();
     }
@@ -108,7 +109,7 @@ public class ForumOrderResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response addItems(@QueryParam("order") Long orderId, AddItemsRequest req) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.addItems(orderId, req, user);
+        ForumOrderDtos.OrderView order = orderOrm.addItems(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", ENTITY, orderId,
                 "addItems=" + (req == null || req.items == null ? 0 : req.items.size()));
         return Response.ok(order).build();
@@ -119,7 +120,7 @@ public class ForumOrderResource {
     @Path("/item")
     public Response removeItem(@QueryParam("order") Long orderId, @QueryParam("item") Long itemId) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.removeItem(orderId, itemId, user);
+        ForumOrderDtos.OrderView order = orderOrm.removeItem(orderId, itemId, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", ENTITY, orderId, "removeItem=" + itemId);
         return Response.ok(order).build();
     }
@@ -130,7 +131,7 @@ public class ForumOrderResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response setEntry(@QueryParam("order") Long orderId, EntryRequest req) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.setEntry(orderId, req, user);
+        ForumOrderDtos.OrderView order = orderOrm.setEntry(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", ENTITY, orderId,
                 req == null ? null : "item=" + req.itemId + " quantity=" + req.quantity
                         + (req.userId != null ? " for=" + req.userId : ""));
@@ -143,7 +144,7 @@ public class ForumOrderResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response setPaid(@QueryParam("order") Long orderId, PaidRequest req) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.setPaid(orderId, req, user);
+        ForumOrderDtos.OrderView order = orderOrm.setPaid(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
                 req == null ? null : "member=" + req.userId + " paid=" + req.paid);
         return Response.ok(order).build();
@@ -155,7 +156,7 @@ public class ForumOrderResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response setOrdered(@QueryParam("order") Long orderId, OrderedRequest req) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.setOrdered(orderId, req, user);
+        ForumOrderDtos.OrderView order = orderOrm.setOrdered(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
                 req == null ? null : "items=" + req.itemIds + " ordered=" + req.ordered + " on=" + req.orderedOn);
         return Response.ok(order).build();
@@ -167,7 +168,7 @@ public class ForumOrderResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response setDelivered(@QueryParam("order") Long orderId, DeliveredRequest req) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.setDelivered(orderId, req, user);
+        ForumOrderDtos.OrderView order = orderOrm.setDelivered(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
                 req == null ? null : "items=" + req.itemIds + " delivered=" + req.delivered + " on=" + req.deliveredOn);
         return Response.ok(order).build();
@@ -179,7 +180,7 @@ public class ForumOrderResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response setHandout(@QueryParam("order") Long orderId, HandoutRequest req) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.setHandedOut(orderId, req, user);
+        ForumOrderDtos.OrderView order = orderOrm.setHandedOut(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
                 req == null ? null : "member=" + req.userId + " handedOut=" + req.handedOut);
         return Response.ok(order).build();
@@ -191,7 +192,7 @@ public class ForumOrderResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response setReceived(@QueryParam("order") Long orderId, ReceivedRequest req) {
         User user = currentUser();
-        ForumOrderOrm.OrderView order = orderOrm.setReceived(orderId, req, user);
+        ForumOrderDtos.OrderView order = orderOrm.setReceived(orderId, req, user);
         AuditLogger.crud(user.getUserName(), user.getId(), "TOGGLE", ENTITY, orderId,
                 req == null ? null : "received=" + req.received);
         return Response.ok(order).build();

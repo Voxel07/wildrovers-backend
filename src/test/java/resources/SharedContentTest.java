@@ -93,8 +93,8 @@ class SharedContentTest {
     }
 
     private void user(long id, String name, String role) {
-        sql("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
-                + id + ",'" + name + "@t.l','" + name + "','test1234','Shared','Test','" + role + "',true,0,false,false)");
+        sql("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
+                + id + ",'" + name + "@t.l','" + name + "','Shared','Test','" + role + "',true,0,false,false)");
     }
 
     @Transactional

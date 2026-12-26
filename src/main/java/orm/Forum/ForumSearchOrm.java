@@ -9,6 +9,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 
 import io.opentelemetry.instrumentation.annotations.WithSpan;
+import model.Users.Roles;
 import tools.Telemetry;
 
 /**
@@ -29,6 +30,30 @@ public class ForumSearchOrm {
      * are missing and {@code total} is a lower bound.
      */
     public record SearchPage(List<SearchHit> items, long total, boolean capped) { }
+
+    /** A name suggestion for an {@code @mention}. */
+    @io.quarkus.runtime.annotations.RegisterForReflection
+    public record MentionCandidate(Long id, String userName) { }
+
+    /**
+     * Up to 8 team members (Frischling and up, active, not blocked) whose user name starts with
+     * {@code query}.
+     */
+    @WithSpan
+    public List<MentionCandidate> mentionCandidates(String query) {
+        String prefix = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
+        if (prefix.length() > 60) prefix = prefix.substring(0, 60);
+        return em.createQuery(
+                "SELECT u.id, u.userName FROM User u WHERE LOWER(u.userName) LIKE :pattern ESCAPE '!' "
+                        + "AND u.role IN :roles AND u.isActive = true AND (u.isBlocked IS NULL OR u.isBlocked = false) "
+                        + "ORDER BY u.userName", Object[].class)
+                .setParameter("pattern", escapeLike(prefix) + "%")
+                .setParameter("roles", List.of(Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN))
+                .setMaxResults(8)
+                .getResultList().stream()
+                .map(row -> new MentionCandidate((Long) row[0], (String) row[1]))
+                .toList();
+    }
 
     // ── Search ──────────────────────────────────────────────────────────────────────────────
 
@@ -62,8 +87,12 @@ public class ForumSearchOrm {
     }
 
     private static String likePattern(String term) {
+        return "%" + escapeLike(term) + "%";
+    }
+
+    private static String escapeLike(String text) {
         // '!' as escape character: a backslash would itself be an escape in MariaDB string literals.
-        return "%" + term.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        return text.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     private static void bindTerms(jakarta.persistence.Query query, List<String> terms) {

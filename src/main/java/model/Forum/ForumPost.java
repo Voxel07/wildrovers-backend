@@ -102,11 +102,6 @@ public class ForumPost {
     @JoinColumn(name = "editor_id",referencedColumnName = "id")
     private User editor;
 
-    @JsonIgnore
-    @OneToMany(mappedBy="post",cascade = {CascadeType.ALL},fetch = FetchType.LAZY )
-    private List<ForumAnswer> answers = new ArrayList<>();
-
-
     @OneToMany(mappedBy = "post", cascade = {CascadeType.ALL}, fetch = FetchType.LAZY, orphanRemoval = true)
     private List<model.Forum.Polls.Polls> polls = new ArrayList<>();
 
@@ -168,7 +163,6 @@ public class ForumPost {
     }
 
     private void refreshSearchText() {
-        // Titles written before 2026-12-14 may still hold entities; searchText decodes them.
         String head = tools.HtmlSanitizer.searchText(title);
         String body = tools.HtmlSanitizer.searchText(content);
         this.searchText = (head + " " + body).trim();
@@ -262,16 +256,6 @@ public class ForumPost {
     @JsonIgnore
     public void setEditor(User editor) {
         this.editor = editor;
-    }
-    @JsonIgnore
-    public List<ForumAnswer> getAnswers() {
-        return answers;
-    }
-
-
-    @JsonIgnore
-    public void setAnswers(List<ForumAnswer> answers) {
-        this.answers = answers;
     }
     @JsonIgnore
     public ForumTopic getTopic() {

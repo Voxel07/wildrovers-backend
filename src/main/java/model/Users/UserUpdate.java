@@ -17,8 +17,6 @@ public class UserUpdate {
     /** New password in plain text. */
     public String password;
     public Boolean isActive;
-    /** Older name of {@link #isActive}, still accepted. */
-    public Boolean active;
     public Boolean isBlocked;
     /** Fee mark of the current year. */
     public Boolean hasPaidCurrentYear;

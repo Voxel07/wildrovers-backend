@@ -24,7 +24,9 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import model.User;
 import model.Users.AuthSession;
+import model.Users.Credentials;
 import orm.AuthSessionOrm;
+import orm.OidcAccounts;
 import orm.UserOrm;
 import tools.AuditLogger;
 import tools.OidcClient;
@@ -42,6 +44,7 @@ import tools.Telemetry;
 public class AuthResource {
 
     @Inject UserOrm userOrm;
+    @Inject OidcAccounts oidcAccounts;
     @Inject AuthSessionOrm sessions;
     @Inject AuthCookies cookies;
     @Inject OidcClient oidcClient;
@@ -61,11 +64,11 @@ public class AuthResource {
     @PermitAll
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
-    public Response login(User credentials, @HeaderParam("User-Agent") String userAgent) {
+    public Response login(Credentials credentials, @HeaderParam("User-Agent") String userAgent) {
         // Only failed attempts count towards the limit: a successful login never consumes it.
         String identifier = null;
         if (credentials != null) {
-            identifier = credentials.getUserName() != null ? credentials.getUserName() : credentials.getEmail();
+            identifier = credentials.identifier();
             long retryAfter = rateLimiter.loginRetryAfter(identifier, ipCapture.getClientIp());
             if (retryAfter > 0) {
                 return helper.RateLimitFilter.tooManyRequests(retryAfter);
@@ -106,7 +109,7 @@ public class AuthResource {
                     .entity("Der Anmeldedienst ist gerade nicht erreichbar.").build();
         }
 
-        UserOrm.OidcResolution resolution = userOrm.resolveOidcUser(profile(tokens), roleMapper.mapToRole(tokens.groups()));
+        OidcAccounts.OidcResolution resolution = oidcAccounts.resolveOidcUser(profile(tokens), roleMapper.mapToRole(tokens.groups()));
         User user = resolution.user();
         if (user == null) {
             return Response.status(resolution.problemStatus()).entity(resolution.problem()).build();
@@ -215,7 +218,7 @@ public class AuthResource {
         try {
             OidcClient.Tokens tokens = oidcClient.refresh(idpRefreshToken);
             sessions.updateIdpTokens(session.getId(), tokens.refreshToken(), tokens.accessExpiresAt());
-            UserOrm.OidcResolution resolution = userOrm.resolveOidcUser(profile(tokens), roleMapper.mapToRole(tokens.groups()));
+            OidcAccounts.OidcResolution resolution = oidcAccounts.resolveOidcUser(profile(tokens), roleMapper.mapToRole(tokens.groups()));
             if (resolution.user() == null) {
                 io.quarkus.logging.Log.warnf("Authentik re-check ended session %s of userId=%s: %s",
                         session.getId(), session.getUserId(), resolution.problem());
@@ -294,8 +297,8 @@ public class AuthResource {
         return JsonNodeFactory.instance.objectNode().put("authenticated", false);
     }
 
-    private static UserOrm.OidcProfile profile(OidcClient.Tokens tokens) {
-        return new UserOrm.OidcProfile(tokens.issuer(), tokens.subject(), tokens.preferredUsername(),
+    private static OidcAccounts.OidcProfile profile(OidcClient.Tokens tokens) {
+        return new OidcAccounts.OidcProfile(tokens.issuer(), tokens.subject(), tokens.preferredUsername(),
                 tokens.email(), tokens.emailVerified(), tokens.givenName(), tokens.familyName());
     }
 

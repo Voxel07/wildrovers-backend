@@ -41,17 +41,15 @@ public class ForumTopicOrm {
 
 
     /**
-     * Paged topic list for one reader. Only one filter is applied, in the order id, name, user,
+     * Paged topic list for one reader. Only one filter is applied, the topic id before the
      * category. Topics are listed in creation order.
      */
     @WithSpan
-    public ForumPage<ForumTopic> findTopics(Long topicId, String topicName, Long userId, Long categoryId,
-            List<String> visibleRoles, Integer page, Integer size) {
+    public ForumPage<ForumTopic> findTopics(Long topicId, Long categoryId, List<String> visibleRoles, Integer page,
+            Integer size) {
         String filter = "";
         Object value = null;
         if (topicId != null) { filter = " AND ft.id = :val"; value = topicId; }
-        else if (topicName != null) { filter = " AND ft.topic = :val"; value = topicName; }
-        else if (userId != null) { filter = " AND ft.creator.id = :val"; value = userId; }
         else if (categoryId != null) { filter = " AND c.id = :val"; value = categoryId; }
         String where = " WHERE " + ForumPage.visibilityClause("c", visibleRoles) + filter;
 
@@ -207,22 +205,23 @@ public class ForumTopicOrm {
         ForumCounters.adjust(em, "ForumTopic", "views", topicId, 1);
     }
 
-    //CRUD operations for Forum Categories
-    /*
-        Brief addTopic
-        - Checks if the Topic already exists
-        - Check if passed Category exists
-        - Create a formatted Time string from the local Server time
-        - returns success or the error that accrued as a string
-    */
+    private static final String NAME_LENGTH_MESSAGE = "Der Name des Themas muss 3 bis 35 Zeichen lang sein.";
+
+    private static boolean validLength(String name) {
+        return name.length() >= 3 && name.length() <= 35;
+    }
+
+    /** Creates a topic in a category the user may post in; 201 with the topic. */
     @Transactional
     @WithSpan
     public Response addTopic(ForumTopic topic, Long categoryId, Long userId){
         // Sanitize topic name (plain text — no HTML allowed in topic titles)
         topic.setTopic(htmlSanitizer.sanitizeTitle(topic.getTopic()));
-        // Check if Category exists. Loaded uncached: the cached instances are detached and shared.
         ForumCategory forumCategory = categoryId != null ? em.find(ForumCategory.class, categoryId) : null;
         if(forumCategory == null) return Response.status(404).entity("Kategorie nicht gefunden").build();
+        if (topic.getTopic() == null || !validLength(topic.getTopic())) {
+            return Response.status(400).entity(NAME_LENGTH_MESSAGE).build();
+        }
         //Check if Topic exists in this category
         if(topicNameTaken(topic.getTopic(), categoryId, null)){
             Telemetry.event("forum.topic.duplicate", "forum.category.id", categoryId);
@@ -270,12 +269,7 @@ public class ForumTopicOrm {
         topic.setPostCount(0L);
         topic.setViews(0L);
 
-        try {
-            em.persist(topic);
-        } catch (Exception e) {
-             Telemetry.error("Adding topic failed", e, "forum.category.id", categoryId, "user.id", userId);
-            return Response.status(500).entity("Fehler beim erstellen des neuen Tehmas").build();
-        }
+        em.persist(topic);
         ForumCounters.adjust(em, "ForumCategory", "topicCount", categoryId, 1);
         return Response.status(201).entity(topic).build();
     }
@@ -299,29 +293,23 @@ public class ForumTopicOrm {
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
 
+        if (forumTopic.getId() == null) return Response.status(400).entity("Es muss ein Thema angegeben werden").build();
         ForumTopic forumTopicAusDB = em.find(ForumTopic.class, forumTopic.getId());
         if(forumTopicAusDB == null || (forumTopicAusDB.getCategory() != null && !forumTopicAusDB.getCategory().isVisibleTo(user.getRole()))) return Response.status(404).entity("Thema nicht in der DB gefunden").build();
 
-        User creator = forumTopicAusDB.getCreatorObj();
-        if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
-
-        if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
+        Response denied = ForumPostOrm.requireOwnerOrModerator(forumTopicAusDB.getCreatorObj(), user);
+        if (denied != null) return denied;
 
         // Sanitize topic name before merging
         String newName = htmlSanitizer.sanitizeTitle(forumTopic.getTopic());
         if (newName == null || newName.isBlank()) return Response.status(400).entity("Der Name des Themas darf nicht leer sein").build();
+        if (!validLength(newName)) return Response.status(400).entity(NAME_LENGTH_MESSAGE).build();
         if (forumTopicAusDB.getCategory() != null
                 && topicNameTaken(newName, forumTopicAusDB.getCategory().getId(), forumTopicAusDB.getId())) {
             return Response.status(409).entity("Thema exestiert bereits in dieser Kategorie").build();
         }
         forumTopicAusDB.setTopic(newName);
 
-        try{
-            em.merge(forumTopicAusDB);
-        }catch(Exception e){
-            Telemetry.error("Updating topic failed", e, "forum.topic.id", forumTopic.getId(), "user.id", userId);
-            return Response.status(500).entity("Fehler beim updaten der Antwort").build();
-        }
         return Response.status(200).entity("Thema erfolgreich aktualisert").build();
     }
     /**
@@ -332,14 +320,13 @@ public class ForumTopicOrm {
     public Response deleteTopic(ForumTopic forumTopic, Long userId){
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
+        if (forumTopic.getId() == null) return Response.status(400).entity("Es muss ein Thema angegeben werden").build();
         Long topicId = forumTopic.getId();
         ForumTopic forumTopicAusDB = em.find(ForumTopic.class, topicId);
         if(forumTopicAusDB == null || (forumTopicAusDB.getCategory() != null && !forumTopicAusDB.getCategory().isVisibleTo(user.getRole()))) return Response.status(404).entity("Thema nicht in der DB gefunden").build();
 
-        User creator = forumTopicAusDB.getCreatorObj();
-        if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
-
-        if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
+        Response denied = ForumPostOrm.requireOwnerOrModerator(forumTopicAusDB.getCreatorObj(), user);
+        if (denied != null) return denied;
 
         // Creators who are not moderators may only remove their own topic while it holds no posts.
         if (!model.Users.Roles.isModerator(user.getRole())
@@ -348,17 +335,12 @@ public class ForumTopicOrm {
             return Response.status(409).entity(ForumCategoryOrm.ONLY_EMPTY_CAN_BE_DELETED).build();
         }
 
-        try {
-            Long categoryId = forumTopicAusDB.getCategory() != null ? forumTopicAusDB.getCategory().getId() : null;
-            // Clears the persistence context: the topic is deleted by id, not through the entity.
-            forumPostOrm.deleteAllPostsFromTopic(topicId);
-            em.createStatement("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topicId).execute();
-            em.createStatement("DELETE FROM ForumTopic t WHERE t.id = :id").setParameter("id", topicId).execute();
-            ForumCounters.adjust(em, "ForumCategory", "topicCount", categoryId, -1);
-        } catch (Exception e) {
-            Telemetry.error("Deleting topic failed", e, "forum.topic.id", forumTopic.getId(), "user.id", userId);
-            return Response.status(500).entity("Fehler beim Löschen des Topics").build();
-        }
+        Long categoryId = forumTopicAusDB.getCategory() != null ? forumTopicAusDB.getCategory().getId() : null;
+        // Clears the persistence context: the topic is deleted by id, not through the entity.
+        forumPostOrm.deleteAllPostsFromTopic(topicId);
+        em.createStatement("DELETE FROM ForumTopicView v WHERE v.topicId = :id").setParameter("id", topicId).execute();
+        em.createStatement("DELETE FROM ForumTopic t WHERE t.id = :id").setParameter("id", topicId).execute();
+        ForumCounters.adjust(em, "ForumCategory", "topicCount", categoryId, -1);
 
         return Response.status(200).entity("Thema erfolgreich gelöscht").build();
     }

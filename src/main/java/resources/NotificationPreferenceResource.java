@@ -20,6 +20,7 @@ import tools.NotificationPreferenceService;
 import tools.NotificationService;
 import tools.WebhookCrypto;
 import tools.WebhookSender;
+import tools.jackson.databind.node.JsonNodeFactory;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -68,7 +69,11 @@ public class NotificationPreferenceResource {
         NotificationPreferenceService.WebhookTarget target = service.testTarget(user.getId());
         if (target == null) return Response.status(400).entity(Map.of("message", "Kein aktiver Webhook konfiguriert")).build();
         String delivery = UUID.randomUUID().toString();
-        String body = "{\"id\":\"" + delivery + "\",\"type\":\"webhook.test\",\"message\":\"Wild Rovers Webhook funktioniert\"}";
+        String body = JsonNodeFactory.instance.objectNode()
+                .put("id", delivery)
+                .put("type", "webhook.test")
+                .put("message", "Wild Rovers Webhook funktioniert")
+                .toString();
         try {
             int status = sender.send(target.url(), target.secret(), "webhook.test", body, delivery);
             boolean success = status >= 200 && status < 300;

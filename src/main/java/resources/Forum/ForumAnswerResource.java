@@ -53,17 +53,13 @@ public class ForumAnswerResource{
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
-    public Response getAnswers(@QueryParam("answer") Long answerId,
-                                        @QueryParam("user")Long userId,
-                                        @QueryParam("post")Long postId,
-                                        @QueryParam("editor")Long editorId,
+    public Response getAnswers(@QueryParam("post")Long postId,
                                         @QueryParam("page") Integer page,
                                         @QueryParam("size") Integer size)
     {
         model.User user = userPrincipalResolver.resolveUser();
         String userRole = user != null ? user.getRole() : Roles.VSISITOR;
-        ForumPage<ForumAnswer> result = forumAnswerOrm.findAnswers(answerId, postId, userId, editorId,
-                Roles.visibleTo(userRole), page, size);
+        ForumPage<ForumAnswer> result = forumAnswerOrm.findAnswers(postId, Roles.visibleTo(userRole), page, size);
         List<ForumAnswer> answers = result.items();
         if (user != null) forumAnswerOrm.attachMyVotes(answers, user.getId());
         return Response.ok(answers).header(ForumPage.TOTAL_HEADER, result.total()).build();
@@ -102,8 +98,7 @@ public class ForumAnswerResource{
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     @Produces(MediaType.APPLICATION_JSON)
     public Response voteAnswer(@QueryParam("answer") Long answerId, @QueryParam("type") String type) {
-        model.User user = userPrincipalResolver.resolveUser();
-        if (user == null) return Response.status(401).entity("Nicht angemeldet").build();
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
         if (answerId == null || type == null) return Response.status(400).entity("answer und type müssen angegeben werden").build();
         // Votes need the same visibility as reading the answer; a hidden answer looks like a missing one.
         if (!forumAnswerOrm.isVisible(answerId, Roles.visibleTo(user.getRole()))) {
@@ -117,25 +112,16 @@ public class ForumAnswerResource{
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response addAnswer(ForumAnswer forumAnswer, @QueryParam("post") Long postId){
-        Long userId = userPrincipalResolver.resolveUserId();
-
-        if (userId == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
         if (forumAnswer == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        else
-        {
-            model.User user = userPrincipalResolver.resolveUser();
-            AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
-                    "CREATE", "Answer", postId);
-            Response response = forumAnswerOrm.addAnswer(forumAnswer, postId, userId);
-            if (response.getStatus() == 201 && response.getEntity() instanceof Long answerId) {
-                forumNotifier.answerCreated(answerId, userId);
-            }
-            return response;
+        AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "Answer", postId);
+        Response response = forumAnswerOrm.addAnswer(forumAnswer, postId, user.getId());
+        if (response.getStatus() == 201 && response.getEntity() instanceof Long answerId) {
+            forumNotifier.answerCreated(answerId, user.getId());
         }
+        return response;
     }
 
     @POST
@@ -143,19 +129,14 @@ public class ForumAnswerResource{
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response updateAnswer(ForumAnswer forumAnswer){
-        Long userId = userPrincipalResolver.resolveUserId();
-        if (userId == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
         if (forumAnswer == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        model.User user = userPrincipalResolver.resolveUser();
-        AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
-                "UPDATE", "Answer", forumAnswer.getId());
-        Response response = forumAnswerOrm.updateAnswer(forumAnswer, userId);
+        AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "Answer", forumAnswer.getId());
+        Response response = forumAnswerOrm.updateAnswer(forumAnswer, user.getId());
         if (response.getStatus() == 200) {
-            forumNotifier.answerUpdated(forumAnswer.getId(), userId);
+            forumNotifier.answerUpdated(forumAnswer.getId(), user.getId());
         }
         return response;
     }
@@ -165,16 +146,11 @@ public class ForumAnswerResource{
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response deleteAnswer(ForumAnswer forumAnswer){
-        Long userId = userPrincipalResolver.resolveUserId();
-        if (userId == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
         if (forumAnswer == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        model.User user = userPrincipalResolver.resolveUser();
-        AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
-                "DELETE", "Answer", forumAnswer.getId());
-        return forumAnswerOrm.deleteAnswer(forumAnswer, userId);
+        AuditLogger.crud(user.getUserName(), user.getId(), "DELETE", "Answer", forumAnswer.getId());
+        return forumAnswerOrm.deleteAnswer(forumAnswer, user.getId());
     }
 }

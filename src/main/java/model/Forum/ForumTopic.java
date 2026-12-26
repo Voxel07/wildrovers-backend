@@ -1,18 +1,14 @@
 package model.Forum;
 
-import java.util.ArrayList;
-import java.util.List;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.CascadeType;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
-import jakarta.persistence.OneToMany;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
 import jakarta.persistence.JoinColumn;
@@ -85,10 +81,6 @@ public class ForumTopic {
     @JoinColumn(name ="category_id", referencedColumnName="id")
     private ForumCategory category;
 
-    @JsonIgnore
-    @OneToMany(mappedBy = "topic",cascade = {CascadeType.ALL},fetch = FetchType.LAZY)
-    private List<ForumPost> posts = new ArrayList<>();
-
     /**
      * Summary of the most recently active post (newest post or newest answer), filled for topic
      * lists so the UI needs no extra request per topic.
@@ -102,10 +94,6 @@ public class ForumTopic {
     /** True when the current reader has viewed every post of the topic (null when not computed). */
     @jakarta.persistence.Transient
     private Boolean allViewed;
-
-    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
-    @com.fasterxml.jackson.annotation.JsonCreator
-    public ForumTopic(){}
 
     public LatestPost getLatestPost() {
         return latestPost;
@@ -121,13 +109,6 @@ public class ForumTopic {
 
     public void setAllViewed(Boolean allViewed) {
         this.allViewed = allViewed;
-    }
-
-    public ForumTopic(String topic, Long creationDate, User creator, ForumCategory category) {
-        this.topic = topic;
-        this.creationDate = creationDate;
-        this.creator = creator;
-        this.category = category;
     }
 
     public Long getPostCount() {
@@ -195,16 +176,6 @@ public class ForumTopic {
     public String getPostRole() {
         return category != null && org.hibernate.Hibernate.isInitialized(category) ? category.effectivePostRole() : null;
     }
-    @JsonIgnore
-    public List<ForumPost> getPosts() {
-        return posts;
-    }
-
-    @JsonIgnore
-    public void setPosts(List<ForumPost> posts) {
-        this.posts = posts;
-    }
-
     public void setPostCount(Long postCount){
         this.postCount = postCount;
     }

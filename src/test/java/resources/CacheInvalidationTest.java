@@ -15,9 +15,9 @@ import orm.GalleryOrm;
 import orm.Forum.ForumCategoryOrm;
 import model.Event;
 import model.Gallery;
+import model.User;
 import model.Forum.ForumCategory;
 
-import java.util.List;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.CoreMatchers.*;
@@ -70,7 +70,7 @@ public class CacheInvalidationTest {
         em.flush();
 
         // Insert test users
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','test1234','Besucher','Test','Besucher',true,0,false,false),(104,'admin@test.local','testAdmin','test1234','Admin','Test','Admin',true,0,true,false)").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (100,'besucher@test.local','testBesucher','Besucher','Test','Besucher',true,0,false,false),(104,'admin@test.local','testAdmin','Admin','Test','Admin',true,0,true,false)").execute();
         em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (100,'test1234',true,'v-b',100),(104,'test1234',true,'v-a',104)").execute();
 
         // Insert Category
@@ -92,7 +92,8 @@ public class CacheInvalidationTest {
     void testRoleReadBeforeCommitIsForgotten() {
         accountSnapshots.invalidateAll();
         QuarkusTransaction.requiringNew().run(() -> {
-            userOrm.updateUserRole(104L, "Besucher");
+            em.find(User.class, 104L).setRole("Besucher");
+            accountSnapshots.invalidate(104L);
             em.flush();
             assertEquals("Admin", cachedRole(104L));
         });
@@ -116,7 +117,7 @@ public class CacheInvalidationTest {
             .body("userName", hasItem("testAdmin"));
 
         // 2. Perform direct DB update bypassing JPA lifecycle and cache invalidations
-        dbHelper.updateUserFirstNameDirectly(104L, "AdminModifiedDirectly");
+        dbHelper.updateUserNameDirectly(104L, "renamedAdmin");
 
         // 3. Fetch again. The cache TTL is 5m, so it should still return the cached data
         given()
@@ -128,21 +129,27 @@ public class CacheInvalidationTest {
         // 4. Trigger cache invalidation
         dbHelper.invalidateTeamMembersCache(userOrm, 104L);
 
-        // 5. Fetch again. Cache invalidated, userName still present
+        // 5. Fetch again. Cache invalidated, so the new name shows
         given()
             .get("/user/members")
             .then()
             .statusCode(200)
-            .body("userName", hasItem("testAdmin"));
+            .body("userName", hasItem("renamedAdmin"));
     }
 
     // ── Events cache ──
+
+    /** The year of the seeded event, two days from now. */
+    private static int eventYear() {
+        return java.time.LocalDate.now().plusDays(2).getYear();
+    }
+
 
     @Test
     void testEventsCacheAndInvalidation() {
         // 1. Initial fetch to populate cache
         given()
-            .get("/event")
+            .queryParam("year", eventYear()).get("/event")
             .then()
             .statusCode(200)
             .body("title", hasItem("TestEvent"))
@@ -153,7 +160,7 @@ public class CacheInvalidationTest {
 
         // 3. Entity reads bypass shared caches and observe the committed update.
         given()
-            .get("/event")
+            .queryParam("year", eventYear()).get("/event")
             .then()
             .statusCode(200)
             .body("title", hasItem("EventModifiedDirectly"))
@@ -164,7 +171,7 @@ public class CacheInvalidationTest {
 
         // 5. Fetch again (should be updated)
         given()
-            .get("/event")
+            .queryParam("year", eventYear()).get("/event")
             .then()
             .statusCode(200)
             .body("title", hasItem("EventModifiedDirectly"))
@@ -284,8 +291,8 @@ class TestDbHelper {
     EntityManager em;
 
     @Transactional
-    public void updateUserFirstNameDirectly(Long id, String newName) {
-        em.createNativeStatement("UPDATE \"USER\" SET firstName = :name WHERE id = :id")
+    public void updateUserNameDirectly(Long id, String newName) {
+        em.createNativeStatement("UPDATE \"USER\" SET userName = :name WHERE id = :id")
           .setParameter("name", newName)
           .setParameter("id", id)
           .execute();
@@ -293,7 +300,7 @@ class TestDbHelper {
 
     @Transactional
     public void invalidateTeamMembersCache(UserOrm userOrm, Long userId) {
-        userOrm.updateUserRole(userId, "Admin");
+        userOrm.updateUserPhotoUrl(userId, null);
     }
 
     @Transactional
@@ -338,9 +345,6 @@ class TestDbHelper {
 
     @Transactional
     public void invalidateForumCategoriesCache(ForumCategoryOrm categoryOrm, Long categoryId) {
-        List<ForumCategory> cats = categoryOrm.getCategoriesById(categoryId);
-        if (!cats.isEmpty()) {
-            categoryOrm.updateCategory(cats.get(0), 104L);
-        }
+        categoryOrm.updateCategory(em.find(ForumCategory.class, categoryId), 104L);
     }
 }

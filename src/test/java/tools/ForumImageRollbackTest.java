@@ -13,6 +13,32 @@ import static org.junit.jupiter.api.Assertions.*;
 class ForumImageRollbackTest {
     @TempDir Path directory;
 
+    @Test void aFailedMoveFailsTheSaveAndRestoresTheUploads() throws Exception {
+        ForumImageStore store = new ForumImageStore();
+        store.uploadDir = directory.toString(); store.imageQuota = new ForumImageQuota();
+        store.transactions = (TransactionSynchronizationRegistry) java.lang.reflect.Proxy.newProxyInstance(
+            getClass().getClassLoader(), new Class<?>[] { TransactionSynchronizationRegistry.class },
+            (proxy, method, args) -> null);
+        for (String variant : List.of("full", "thumb")) {
+            Path file = store.postsRoot().resolve("tmp_1_100").resolve(variant).resolve("a.png");
+            Files.createDirectories(file.getParent()); Files.writeString(file, variant);
+        }
+        // A file where the post's thumbnail directory belongs: the second move fails.
+        Files.createDirectories(store.postsRoot().resolve("42"));
+        Files.writeString(store.postsRoot().resolve("42/thumb"), "in the way");
+        ForumImageStore.PreparedContent content = new ForumImageStore.PreparedContent(
+            "<img src=\"/forum/img/tmp_1_100/thumb/a.png\">", null, List.of());
+
+        var failure = assertThrows(jakarta.ws.rs.WebApplicationException.class,
+            () -> store.attachPrepared(content, 42L, 1L));
+        assertEquals(500, failure.getResponse().getStatus());
+        store.discard(content);
+        for (String variant : List.of("full", "thumb")) {
+            assertEquals(variant, Files.readString(store.postsRoot().resolve("tmp_1_100").resolve(variant).resolve("a.png")));
+        }
+        assertFalse(Files.exists(store.postsRoot().resolve("42/full/100-a.png")));
+    }
+
     @Test void rollbackRestoresEditorUploadsAndDeletesOnlyNewlyExtractedFiles() throws Exception {
         ForumImageStore store = new ForumImageStore();
         store.uploadDir = directory.toString(); store.imageQuota = new ForumImageQuota();

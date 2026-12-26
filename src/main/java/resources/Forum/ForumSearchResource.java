@@ -1,12 +1,10 @@
 package resources.Forum;
 
-import java.util.List;
 
 import jakarta.annotation.security.PermitAll;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.persistence.EntityManager;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -29,9 +27,6 @@ public class ForumSearchResource {
 
     /** Response header: "true" when the search hit its match limit and older results are missing. */
     public static final String CAPPED_HEADER = "X-Search-Capped";
-
-    @Inject
-    EntityManager em;
 
     @Inject
     helper.UserPrincipalResolver userPrincipalResolver;
@@ -63,32 +58,15 @@ public class ForumSearchResource {
                 .build();
     }
 
-    /** A name suggestion for an {@code @mention}. */
-    @io.quarkus.runtime.annotations.RegisterForReflection
-    public record MentionCandidate(Long id, String userName) { }
-
     /**
-     * Up to 8 team members (Frischling and up, active, not blocked) whose user name starts with
-     * {@code q}, for the {@code @} suggestions of the editor. Signed-in users only.
+     * Name suggestions for the {@code @} mentions of the editor (see
+     * {@link ForumSearchOrm#mentionCandidates}). Signed-in users only.
      */
     @GET
     @Path("/mentions")
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     @Produces(MediaType.APPLICATION_JSON)
     public Response mentionCandidates(@QueryParam("q") String query) {
-        String prefix = query == null ? "" : query.trim().toLowerCase(java.util.Locale.ROOT);
-        if (prefix.length() > 60) prefix = prefix.substring(0, 60);
-        String pattern = prefix.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
-        List<MentionCandidate> candidates = em.createQuery(
-                "SELECT u.id, u.userName FROM User u WHERE LOWER(u.userName) LIKE :pattern ESCAPE '!' "
-                        + "AND u.role IN :roles AND u.isActive = true AND (u.isBlocked IS NULL OR u.isBlocked = false) "
-                        + "ORDER BY u.userName", Object[].class)
-                .setParameter("pattern", pattern)
-                .setParameter("roles", List.of(Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN))
-                .setMaxResults(8)
-                .getResultList().stream()
-                .map(row -> new MentionCandidate((Long) row[0], (String) row[1]))
-                .toList();
-        return Response.ok(candidates).build();
+        return Response.ok(forumSearchOrm.mentionCandidates(query)).build();
     }
 }

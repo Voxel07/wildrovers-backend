@@ -114,8 +114,8 @@ public class Event {
     }
 
     /**
-     * Detached copy for one response with its own non-respondent list. Cached events are shared
-     * between requests, so per-reader data must never be written into them.
+     * Detached copy for one response with its own non-respondent list: per-reader data must never be
+     * written into a managed event.
      */
     public Event copyWithNonRespondents(List<String> nonRespondents) {
         Event copy = new Event();

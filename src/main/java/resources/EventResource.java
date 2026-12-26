@@ -11,6 +11,7 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.annotation.security.PermitAll;
@@ -21,6 +22,7 @@ import model.Event;
 import model.User;
 import model.Users.Roles;
 import orm.EventOrm;
+import orm.EventOrm.EventRow;
 import orm.PackingOrm;
 import orm.UserOrm;
 import tools.HtmlSanitizer;
@@ -76,34 +78,15 @@ public class EventResource {
     @ConfigProperty(name = "app.events.forum-topic-id", defaultValue = "1")
     Long eventTopicId;
 
-    /**
-     * Without parameters all events are returned. {@code year} or an ISO date range
-     * ({@code from} inclusive, {@code to} exclusive) limit the list.
-     */
+    /** The events of one year. */
     @GET
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
-    public Response getAllEvents(@QueryParam("year") Integer year,
-                                 @QueryParam("from") String from,
-                                 @QueryParam("to") String to,
-                                 @QueryParam("summary") boolean summary) {
-        List<Event> list;
-        try {
-            if (year != null) {
-                if (year < 1900 || year > 9999) return Response.status(400).entity("Ungültiges Jahr").build();
-                LocalDateTime start = LocalDate.of(year, 1, 1).atStartOfDay();
-                list = eventOrm.getEventsBetween(start, start.plusYears(1), !summary);
-            } else if (from != null || to != null) {
-                LocalDateTime start = from != null ? LocalDate.parse(from).atStartOfDay() : LocalDateTime.of(1900, 1, 1, 0, 0);
-                LocalDateTime end = to != null ? LocalDate.parse(to).atStartOfDay() : LocalDateTime.of(9999, 1, 1, 0, 0);
-                list = eventOrm.getEventsBetween(start, end, !summary);
-            } else {
-                list = eventOrm.getAllEvents(!summary);
-            }
-        } catch (java.time.format.DateTimeParseException _) {
-            return Response.status(400).entity("Datum muss im Format JJJJ-MM-TT angegeben werden").build();
-        }
-        return privateResponse(summary ? summariesForReader(list) : forReader(list));
+    public Response getAllEvents(@QueryParam("year") Integer year) {
+        if (year == null) return Response.status(400).entity("Bitte das Jahr angeben.").build();
+        if (year < 1900 || year > 9999) return Response.status(400).entity("Ungültiges Jahr").build();
+        LocalDateTime start = LocalDate.of(year, 1, 1).atStartOfDay();
+        return privateResponse(summariesForReader(eventOrm.getEventsBetween(start, start.plusYears(1))));
     }
 
     @GET
@@ -118,9 +101,8 @@ public class EventResource {
     @Path("/upcoming")
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
-    public Response getUpcomingEvents(@QueryParam("summary") boolean summary) {
-        List<Event> list = eventOrm.getUpcomingEvents(3, !summary);
-        return privateResponse(summary ? summariesForReader(list) : forReader(list));
+    public Response getUpcomingEvents() {
+        return privateResponse(summariesForReader(eventOrm.upcomingEvents(3)));
     }
 
     @GET
@@ -166,15 +148,8 @@ public class EventResource {
         Event created;
         try {
             created = eventOrm.addEvent(event, user.getId(), post, eventTopicId, frontendUrl, pollOptionId);
-        } catch (EventOrm.PollOptionLinkException e) {
-            return Response.status(e.status).entity(e.getMessage()).build();
-        } catch (EventOrm.ForumPostFailedException e) {
-            Telemetry.warn("Event not created", e, "event.title", event.getTitle(), "forum.topic.id", eventTopicId, "http.response.status_code", e.status);
-            boolean topicMissing = e.status == 404;
-            String message = topicMissing
-                    ? "Das Forum-Thema für Events (app.events.forum-topic-id=" + eventTopicId + ") existiert nicht."
-                    : e.getMessage();
-            return Response.status(topicMissing ? 500 : e.status).entity(message).build();
+        } catch (WebApplicationException e) {
+            return e.getResponse();
         } catch (Exception e) {
             Telemetry.error("Creating event failed", e);
             return Response.status(500).entity("Fehler beim Erstellen des Events").build();
@@ -182,8 +157,17 @@ public class EventResource {
 
         calendarSync.enqueueSync(created.getId());
         Event stored = eventOrm.getEventById(created.getId());
-        notificationService.recordEvent(stored, "CREATED", user.getId(), frontendUrl);
+        notifyEvent(stored, "CREATED", user.getId());
         return Response.status(201).entity(forReader(stored)).build();
+    }
+
+    /** The change is committed: a failed notification must not report it as failed. */
+    private void notifyEvent(Event event, String action, Long actorId) {
+        try {
+            notificationService.recordEvent(event, action, actorId, frontendUrl);
+        } catch (Exception e) {
+            Telemetry.warn("Recording an event notification failed", e, "event.id", event.getId());
+        }
     }
 
     /**
@@ -287,7 +271,7 @@ public class EventResource {
         }
 
         calendarSync.enqueueSync(updated.getId());
-        notificationService.recordEvent(updated, "UPDATED", user.getId(), frontendUrl);
+        notifyEvent(updated, "UPDATED", user.getId());
         eventOrm.detach(existing);
         return Response.ok(forReader(eventOrm.getEventById(updated.getId()))).build();
     }
@@ -324,7 +308,7 @@ public class EventResource {
             return Response.status(500).entity("Fehler beim Löschen des Events").build();
         }
         calendarSync.enqueueDelete(id);
-        notificationService.recordEvent(existing, "DELETED", user.getId(), frontendUrl);
+        notifyEvent(existing, "DELETED", user.getId());
         return Response.ok().entity("Event gelöscht").build();
     }
 
@@ -411,24 +395,13 @@ public class EventResource {
     }
 
     @GET
-    @Path("/by-post/{postId}")
-    @PermitAll
-    @Produces(MediaType.APPLICATION_JSON)
-    public Response getEventByPost(@PathParam("postId") Long postId) {
-        List<Event> events = eventsForPost(postId);
-        if (events.isEmpty()) {
-            // Most forum posts are not event announcements, so this is optional.
-            return Response.noContent().build();
-        }
-        return privateResponse(forReader(events.getFirst()));
-    }
-
-    @GET
     @Path("/for-post/{postId}")
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
     public Response getEventsByPost(@PathParam("postId") Long postId) {
-        return privateResponse(forReader(eventsForPost(postId)));
+        User viewer = userPrincipalResolver.resolveUser();
+        return privateResponse(forReader(
+                eventOrm.getEventsByForumPostId(postId, viewer == null ? Roles.VSISITOR : viewer.getRole())));
     }
 
     private static Response privateResponse(Object body) {
@@ -446,39 +419,39 @@ public class EventResource {
             String forumPostUrl, boolean reusesForumPost, Map<String, Long> attendanceCounts,
             String myAttendanceStatus, PackingProgress packingProgress) {}
 
-    private List<EventSummary> summariesForReader(List<Event> events) {
+    private List<EventSummary> summariesForReader(List<EventRow> events) {
         if (events.isEmpty()) return List.of();
         User viewer = userPrincipalResolver.resolveUser();
         String role = viewer == null ? Roles.VSISITOR : viewer.getRole();
-        List<Long> ids = events.stream().map(Event::getId).toList();
+        List<Long> ids = events.stream().map(EventRow::id).toList();
         var counts = eventOrm.attendanceCounts(ids);
         Map<Long, String> statuses = viewer == null ? Map.of() : eventOrm.attendanceForViewer(ids, viewer.getId());
         Map<Long, PackingProgress> progress = Roles.hasRequiredRole(role, Roles.FRESHMAN)
                 ? packingOrm.progress(ids) : Map.of();
-        var visiblePosts = visibleReusedPosts(events, role);
+        var visiblePosts = visibleReusedPosts(events.stream()
+                .filter(EventRow::reusesForumPost).map(EventRow::forumPostId), role);
         return events.stream().map(event -> {
-            boolean showPost = showForumPost(event, visiblePosts);
-            return new EventSummary(event.getId(), event.getTitle(), event.getDescription(), event.getEventDate(),
-                    event.getEventEndDate(), event.getLocation(), event.getCreatorName(),
-                    showPost ? event.getForumPostId() : null, showPost ? event.getForumPostUrl() : null,
-                    event.isReusesForumPost(), counts.getOrDefault(event.getId(), Map.of()),
-                    statuses.get(event.getId()), progress.get(event.getId()));
+            boolean showPost = showForumPost(event.reusesForumPost(), event.forumPostId(), visiblePosts);
+            return new EventSummary(event.id(), event.title(), event.description(), event.eventDate(),
+                    event.eventEndDate(), event.location(), event.creatorName(),
+                    showPost ? event.forumPostId() : null, showPost ? event.forumPostUrl() : null,
+                    event.reusesForumPost(), counts.getOrDefault(event.id(), Map.of()),
+                    statuses.get(event.id()), progress.get(event.id()));
         }).toList();
     }
 
-    private Set<Long> visibleReusedPosts(List<Event> events, String viewerRole) {
-        return eventOrm.visibleForumPosts(events.stream().filter(Event::isReusesForumPost)
-                .map(Event::getForumPostId).filter(java.util.Objects::nonNull).distinct().toList(), viewerRole);
+    private Set<Long> visibleReusedPosts(java.util.stream.Stream<Long> reusedPostIds, String viewerRole) {
+        return eventOrm.visibleForumPosts(reusedPostIds.filter(java.util.Objects::nonNull).distinct().toList(),
+                viewerRole);
     }
 
-    private static boolean showForumPost(Event event, Set<Long> visibleReusedPosts) {
-        return !event.isReusesForumPost()
-                || (event.getForumPostId() != null && visibleReusedPosts.contains(event.getForumPostId()));
+    private static boolean showForumPost(boolean reused, Long postId, Set<Long> visibleReusedPosts) {
+        return !reused || (postId != null && visibleReusedPosts.contains(postId));
     }
 
     /**
-     * Returns per-request copies of the given events with the non-respondent list for the current
-     * reader. Events come from shared caches, so they must never be modified here.
+     * Returns copies of the given events with the non-respondent list and the fields hidden from the
+     * current reader removed. The events are entities, so they must not be modified here.
      */
     private List<Event> forReader(List<Event> events) {
         if (events == null || events.isEmpty()) {
@@ -490,7 +463,8 @@ public class EventResource {
         List<User> team = isTeam ? userOrm.getTeamMembers() : null;
         var progress = isTeam ? packingOrm.progress(events.stream().map(Event::getId).toList())
                 : java.util.Map.<Long, model.Packing.PackingProgress>of();
-        var visiblePosts = visibleReusedPosts(events, viewerRole);
+        var visiblePosts = visibleReusedPosts(events.stream()
+                .filter(Event::isReusesForumPost).map(Event::getForumPostId), viewerRole);
 
         List<Event> result = new java.util.ArrayList<>(events.size());
         for (Event e : events) {
@@ -513,7 +487,7 @@ public class EventResource {
             Event copy = e.copyWithNonRespondents(nonResps);
             copy.setPackingProgress(progress.get(e.getId()));
             copy.setMyAttendanceStatus(statusOf(e, currentUser));
-            if (!showForumPost(e, visiblePosts)) {
+            if (!showForumPost(e.isReusesForumPost(), e.getForumPostId(), visiblePosts)) {
                 copy.setForumPostId(null);
                 copy.setForumPostUrl(null);
             }

@@ -78,8 +78,8 @@ class FeeResourceTest {
     private void addUser(long id, String name, String role, boolean active) {
         em.createNativeStatement("""
                 INSERT INTO "USER"
-                (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
-                VALUES (:id,:email,:name,'test1234','Fee','Test',:role,:active,0,false,false)
+                (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
+                VALUES (:id,:email,:name,'Fee','Test',:role,:active,0,false,false)
                 """).setParameter("id", id).setParameter("email", name + "@t.l").setParameter("name", name)
                 .setParameter("role", role).setParameter("active", active).execute();
     }

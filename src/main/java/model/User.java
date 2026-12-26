@@ -12,8 +12,6 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Id;
-import jakarta.persistence.ManyToOne;
-import jakarta.persistence.JoinColumn;
 
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
@@ -23,24 +21,14 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import jakarta.persistence.GeneratedValue;
 
-import io.quarkus.security.jpa.Password;
-import io.quarkus.security.jpa.Roles;
-import io.quarkus.security.jpa.UserDefinition;
-import io.quarkus.security.jpa.Username;
-import model.Forum.ForumAnswer;
-import model.Forum.ForumCategory;
-import model.Forum.ForumPost;
-import model.Forum.ForumTopic;
 import model.Users.Secret;
 
 //Validator
 import jakarta.validation.constraints.NotBlank;
-import org.hibernate.validator.constraints.Length;
 
 @Entity
 @Table(name = "USER", uniqueConstraints = @UniqueConstraint(
         name = "uq_user_oidc_identity", columnNames = { "oidcIssuer", "oidcSubject" }))
-@UserDefinition
 public class User {
     @Id
     @SequenceGenerator(name = "userSeq", sequenceName = "ZSEQ_USER_ID", allocationSize = 1, initialValue = 1)
@@ -54,15 +42,8 @@ public class User {
     private String email;
 
     @NotBlank(message = "Der Benutzername muss gesetzt sein.")
-    @Username
     @Column(name = "userName", unique = true)
     private String userName;
-
-    @NotBlank(message = "Das Passwort muss gesetzt sein.")
-    @Length(min = 8, max = 256)
-    @Password
-    @Column(name = "password")
-    private String password;
 
     @NotBlank(message = "Der Vorname muss gesetzt sein.")
     @Column(name = "firstName")
@@ -72,7 +53,6 @@ public class User {
     @Column(name = "lastName")
     private String lastName;
 
-    @Roles
     @Column(name = "role")
     private String role;
 
@@ -113,15 +93,9 @@ public class User {
     @Column(name = "joinedOn")
     private LocalDate joinedOn;
 
-    // LAZY: an eager inverse one-to-one costs extra SELECTs for every User that is loaded
-    // (forum authors, event attendees, poll voters). Quarkus' bytecode enhancement makes it truly lazy.
-    @OneToOne(cascade = CascadeType.ALL, mappedBy = "userAddress", fetch = FetchType.LAZY)
-    private Address address;
-
-
     @JsonIgnore
-    // LAZY: only login, verification and password changes need the secret; loading it eagerly
-    // read every author's password hash on each forum page.
+    // LAZY: only login, verification and password changes need the secret; loading it eagerly read every
+    // author's password hash on each forum page. Quarkus' bytecode enhancement makes it truly lazy.
     @OneToOne(cascade = { CascadeType.ALL }, mappedBy = "user", fetch = FetchType.LAZY)
     private Secret secret;
 
@@ -136,9 +110,6 @@ public class User {
 
     @Column(name = "birthday")
     private LocalDate birthday;
-
-    @Column(name = "visitedOps")
-    private Integer visitedOps;
 
     /** Banner on the team card, set by the user: plain text, at most {@code RIBBON_MAX} characters. */
     @Column(name = "ribbon")
@@ -221,57 +192,6 @@ public class User {
     @jakarta.persistence.Transient
     private Long lastForumActivity = null;
 
-    @JsonIgnore
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "mentor_id")
-    private User mentor;
-
-    @JsonIgnore
-    @OneToMany(mappedBy = "mentor", fetch = FetchType.LAZY)
-    private List<User> mentees = new ArrayList<>();
-
-    @OneToMany(mappedBy = "user", cascade = { CascadeType.ALL }, fetch = FetchType.LAZY)
-    private List<Phone> phones = new ArrayList<>();
-
-    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
-    private List<ForumCategory> categories = new ArrayList<>();
-
-    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
-    private List<ForumTopic> topics = new ArrayList<>();
-
-    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
-    private List<ForumPost> posts = new ArrayList<>();
-
-    @OneToMany(mappedBy = "editor", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
-    private List<ForumPost> editedPosts = new ArrayList<>();
-
-    @OneToMany(mappedBy = "creator", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
-    private List<ForumAnswer> answers = new ArrayList<>();
-
-    @OneToMany(mappedBy = "editor", cascade = { CascadeType.PERSIST, CascadeType.MERGE, CascadeType.DETACH }, fetch = FetchType.LAZY)
-    private List<ForumPost> editedAnswers = new ArrayList<>();
-
-    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
-    @com.fasterxml.jackson.annotation.JsonCreator
-    public User() {
-
-    }
-
-    public void setAnswers(List<ForumAnswer> answers) {
-        this.answers = answers;
-    }
-
-    public User(String email, String userName, String password, String firstName, String lastName, String role,
-            Boolean isActive) {
-        this.email = email;
-        this.userName = userName;
-        this.password = tools.PasswordHasher.hash(password);
-        this.firstName = firstName;
-        this.lastName = lastName;
-        this.role = role;
-        this.isActive = isActive;
-    }
-
     public Long getId() {
         return id;
     }
@@ -297,15 +217,6 @@ public class User {
     }
 
     /** Accepted from requests (login, profile update), never written to a response. */
-    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
-    public String getPassword() {
-        return password;
-    }
-
-    public void setPassword(String password) {
-        this.password = password;
-    }
-
     public String getFirstName() {
         return firstName;
     }
@@ -383,29 +294,6 @@ public class User {
         this.joinedOn = joinedOn;
     }
 
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    public Address getAddress() {
-        return address;
-    }
-
-    public void setAddress(Address address) {
-        this.address = address;
-    }
-
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    public List<Phone> getPhones() {
-        return this.phones;
-    }
-
-    public void setPhones(List<Phone> phones) {
-        this.phones = phones;
-
-    }
-
-    public void removePhone(Phone phone) {
-        getPhones().remove(phone);
-    }
-
     public void setActive(boolean isActive) {
         this.isActive = isActive;
     }
@@ -454,48 +342,14 @@ public class User {
         this.regDate = regDate;
     }
 
+    /** Serialized as {@code isActive} only. */
+    @JsonIgnore
     public boolean isActive() {
         return isActive;
     }
 
     public boolean getIsActive() {
         return isActive;
-    }
-
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    public List<ForumCategory> getCategories() {
-        return categories;
-    }
-
-    public void setCategories(List<ForumCategory> categories) {
-        this.categories = categories;
-    }
-
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    public List<ForumTopic> getTopics() {
-        return topics;
-    }
-
-    public void setTopics(List<ForumTopic> topics) {
-        this.topics = topics;
-    }
-
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    public List<ForumPost> getEditedPosts() {
-        return editedPosts;
-    }
-
-    public void setEditedPosts(List<ForumPost> editedPosts) {
-        this.editedPosts = editedPosts;
-    }
-
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    public List<ForumPost> getEditedAnswers() {
-        return editedAnswers;
-    }
-
-    public void setEditedAnswers(List<ForumPost> editedAnswers) {
-        this.editedAnswers = editedAnswers;
     }
 
     public Long getForumPostCount() {
@@ -536,20 +390,6 @@ public class User {
 
     public void setLastForumActivity(Long lastForumActivity) {
         this.lastForumActivity = lastForumActivity;
-    }
-
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    public List<ForumPost> getPosts() {
-        return posts;
-    }
-
-    public void setPosts(List<ForumPost> posts) {
-        this.posts = posts;
-    }
-
-    @com.fasterxml.jackson.annotation.JsonIgnore
-    public List<ForumAnswer> getAnswers() {
-        return answers;
     }
 
     @JsonIgnore
@@ -594,14 +434,6 @@ public class User {
         this.birthday = birthday;
     }
 
-    public Integer getVisitedOps() {
-        return visitedOps;
-    }
-
-    public void setVisitedOps(Integer visitedOps) {
-        this.visitedOps = visitedOps;
-    }
-
     public String getRibbon() {
         return ribbon;
     }
@@ -616,14 +448,6 @@ public class User {
 
     public void setRibbonColor(String ribbonColor) {
         this.ribbonColor = ribbonColor;
-    }
-
-    public Boolean getYearlyFeePaid() {
-        return hasPaidCurrentYear != null ? hasPaidCurrentYear : false;
-    }
-
-    public void setYearlyFeePaid(Boolean yearlyFeePaid) {
-        this.hasPaidCurrentYear = yearlyFeePaid;
     }
 
     public List<YearlyFee> getYearlyFees() {
@@ -741,51 +565,5 @@ public class User {
 
     public void setEventsAttended(Long eventsAttended) {
         this.eventsAttended = eventsAttended;
-    }
-
-    @JsonIgnore
-    public User getMentor() {
-        return mentor;
-    }
-
-    @JsonIgnore
-    public void setMentor(User mentor) {
-        this.mentor = mentor;
-    }
-
-    @JsonIgnore
-    public List<User> getMentees() {
-        return mentees;
-    }
-
-    @JsonIgnore
-    public void setMentees(List<User> mentees) {
-        this.mentees = mentees;
-    }
-
-    @JsonIgnore
-    public String getMentorName() {
-        return mentor != null ? mentor.getUserName() : null;
-    }
-
-    @JsonIgnore
-    public List<String> getMentorOf() {
-        List<String> list = new ArrayList<>();
-        if (mentees != null) {
-            for (User m : mentees) {
-                list.add(m.getUserName());
-            }
-        }
-        return list;
-    }
-
-    @Override
-    public String toString() {
-        return "User [address=" + address + ", forumPostCount=" + forumPostCount + ", forumAnswerCount=" + forumAnswerCount + ", answers=" + answers
-                + ", categories=" + categories + ", editedAnswers=" + editedAnswers + ", editedPosts=" + editedPosts
-                + ", email=" + email + ", firstName=" + firstName + ", id=" + id + ", isActive=" + isActive
-                + ", lastLogin=" + lastLogin + ", lastName=" + lastName + ", password=[REDACTED], phones="
-                + phones + ", posts=" + posts + ", regDate=" + regDate + ", role=" + role + ", topics=" + topics
-                + ", userName=" + userName + "]";
     }
 }

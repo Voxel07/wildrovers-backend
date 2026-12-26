@@ -71,6 +71,40 @@ class NotificationDeliveryTest {
         assertTrue(saved.isEnabled());
     }
 
+    /** Titles are user text: whatever they hold, the payload stays valid JSON with the same fields. */
+    @Test
+    void aWebhookPayloadWithATabInTheTitleIsValidJson() {
+        List<String> bodies = new java.util.ArrayList<>();
+        QuarkusMock.installMockForType(new WebhookSender() {
+            @Override
+            public void validateUrl(String url) { }
+
+            @Override
+            public int send(String url, String secret, String eventType, String body, String deliveryId) {
+                bodies.add(body);
+                return 204;
+            }
+        }, WebhookSender.class);
+        preferences.save(ANNA, Map.of("FORUM", new NotificationPreferenceService.ChannelSelection(false, true)),
+                "https://hooks.example/anna");
+        String title = "a\tb \"c\" \\ d\ne";
+        notifications.record("FORUM", "CREATED", 1L, title, null, null, false, BEN);
+
+        scheduler.deliverWebhooks();
+
+        assertEquals(1, bodies.size());
+        try (var json = jakarta.json.Json.createReader(new java.io.StringReader(bodies.getFirst()))) {
+            var payload = json.readObject();
+            assertEquals("notification.immediate", payload.getString("type"));
+            var item = payload.getJsonArray("notifications").getJsonObject(0);
+            assertEquals(title, item.getString("title"));
+            assertEquals("FORUM", item.getString("resource"));
+            assertEquals("CREATED", item.getString("action"));
+            assertEquals(1, item.getInt("entityId"));
+            assertTrue(item.isNull("url"));
+        }
+    }
+
     @AfterEach
     void clear() {
         tx(() -> {
@@ -91,8 +125,8 @@ class NotificationDeliveryTest {
     }
 
     private void user(long id, String name) {
-        tx(() -> em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
-                + id + ",'" + name + "@t.l','" + name + "','test1234','Nd','Test','Mitglied',true,0,false,false)").execute());
+        tx(() -> em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
+                + id + ",'" + name + "@t.l','" + name + "','Nd','Test','Mitglied',true,0,false,false)").execute());
     }
 
     private void subscribe(long userId, String type, boolean email, boolean webhook) {
@@ -181,7 +215,7 @@ class NotificationDeliveryTest {
         announce(event, "CREATED");
         LocalDateTime later = LocalDateTime.now().plusDays(22);
         tx(() -> em.find(Event.class, event).setEventDate(later));
-        Long start = notifications.dueEventBatches("WEBHOOK").getFirst().items().getFirst().eventStartAt();
+        Long start = notifications.dueEventBatches(NotificationService.Channel.WEBHOOK).getFirst().items().getFirst().eventStartAt();
         assertEquals(later.toLocalDate(), java.time.Instant.ofEpochMilli(start)
                 .atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate());
     }
@@ -310,7 +344,7 @@ class NotificationDeliveryTest {
         subscribe(BEN, "EVENT", false, true);
         announce(event(LocalDateTime.now().plusDays(30)), "CREATED");
         tx(() -> em.createStatement("UPDATE NotificationPreference p SET p.webhookEnabled = false WHERE p.user.id = " + BEN).execute());
-        assertTrue(notifications.dueEventBatches("WEBHOOK").isEmpty());
+        assertTrue(notifications.dueEventBatches(NotificationService.Channel.WEBHOOK).isEmpty());
         assertFalse(receipts(BEN).getFirst().isWebhookRequested());
     }
 
@@ -337,7 +371,7 @@ class NotificationDeliveryTest {
         scheduler.deliverWebhooks();
         em.clear(); // the webhook read above
         assertNull(preferences.target(BEN));
-        assertTrue(notifications.dueEventBatches("WEBHOOK").isEmpty(), "waits outside the queue");
+        assertTrue(notifications.dueEventBatches(NotificationService.Channel.WEBHOOK).isEmpty(), "waits outside the queue");
         assertTrue(receipts(BEN).getFirst().isWebhookRequested());
         assertEquals(0, receipts(BEN).getFirst().getWebhookAttempts());
     }
@@ -348,7 +382,7 @@ class NotificationDeliveryTest {
         preferences.save(BEN, Map.of(), "https://neu.example/x");
         em.clear();
         assertEquals("https://neu.example/x", preferences.target(BEN).url());
-        assertEquals(1, notifications.dueEventBatches("WEBHOOK").size(), "the waiting event is due at once");
+        assertEquals(1, notifications.dueEventBatches(NotificationService.Channel.WEBHOOK).size(), "the waiting event is due at once");
         assertTrue(preferences.getPreferences(BEN).stream().anyMatch(p -> "EVENT".equals(p.getResourceType()) && p.isWebhookEnabled()),
                 "types left out of a request keep their setting");
     }
@@ -360,7 +394,7 @@ class NotificationDeliveryTest {
         given().post("/user/me/notifications/webhook/test").then().statusCode(200);
         em.clear();
         assertNotNull(preferences.target(BEN));
-        assertEquals(1, notifications.dueEventBatches("WEBHOOK").size());
+        assertEquals(1, notifications.dueEventBatches(NotificationService.Channel.WEBHOOK).size());
     }
 
     // ── Mark as read ──

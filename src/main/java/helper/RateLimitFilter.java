@@ -4,7 +4,6 @@ import io.vertx.core.http.HttpServerRequest;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.container.ContainerRequestContext;
-import jakarta.ws.rs.container.ContainerResponseContext;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.ext.Provider;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -72,7 +71,7 @@ public class RateLimitFilter implements ContainerRequestFilter {
         return Response.status(429)
                 .header("Retry-After", String.valueOf(retryAfterSeconds))
                 .type(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
-                .entity("{\"status\":\"error\",\"message\":\"Zu viele Anfragen. Bitte warte einen Moment.\"}")
+                .entity("{\"status\":\"error\",\"code\":\"TOO_MANY_REQUESTS\",\"message\":\"Zu viele Anfragen. Bitte warte einen Moment.\"}")
                 .build();
     }
 

@@ -10,8 +10,6 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.core.Response;
-import jakarta.persistence.Query;
-import io.quarkus.cache.CacheResult;
 
 
 //Logging
@@ -41,10 +39,19 @@ public class ForumCategoryOrm {
     static final String NAME_LENGTH_MESSAGE = "Der Name der Kategorie muss 4 bis 35 Zeichen lang sein.";
 
     // Entity reads are intentionally uncached: JPA objects must not be shared between requests.
-    //Basic GET methods
+    /**
+     * Categories the reader may see, in their order; {@code id} or else {@code name} narrows the list.
+     */
     @WithSpan
-    public List<ForumCategory>getAllCategories(){
-        TypedQuery<ForumCategory> query = em.createQuery("SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator ORDER BY c.position ASC, c.id ASC", ForumCategory.class);
+    public List<ForumCategory> findVisibleCategories(Long id, String name, List<String> visibleRoles) {
+        if (visibleRoles.isEmpty()) return List.of();
+        String filter = id != null ? " AND c.id = :val" : name != null ? " AND c.category = :val" : "";
+        TypedQuery<ForumCategory> query = em.createQuery(
+                "SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator WHERE c.visibility IN :roles" + filter
+                        + " ORDER BY c.position ASC, c.id ASC", ForumCategory.class)
+                .setParameter("roles", visibleRoles);
+        if (id != null) query.setParameter("val", id);
+        else if (name != null) query.setParameter("val", name);
         return query.getResultList();
     }
     @WithSpan
@@ -53,19 +60,7 @@ public class ForumCategoryOrm {
         query.setParameter("val", category);
         return query.getResultList();
     }
-    @WithSpan
-    public List<ForumCategory>getCategoriesById(Long id){
-        TypedQuery<ForumCategory> query = em.createQuery("SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator WHERE c.id = :val", ForumCategory.class);
-        query.setParameter("val", id);
-        return query.getResultList();
-    }
-    //CRUD operations for Froum Categorys
-    /*
-        NOTE: addCategory
-        - Checks if the category name allready exists
-        - Creates a formated Time stinrg from the local Server time
-        - returns success or the error that accured as a string
-    */
+    /** Creates a category; its visibility and post role may not exceed the creator's own role. */
     @Transactional
     @WithSpan
     public Response addCategory(ForumCategory category, Long userId){
@@ -102,15 +97,8 @@ public class ForumCategoryOrm {
 
         positionCategory(category, category.getPosition());
 
-        //add Categroy to db
-        try {
-            em.persist(category);
-        } catch (Exception e) {
-            Telemetry.error("Adding category failed", e, "user.id", userId);
-            return Response.status(500).entity("Error while creating the new Category").build();
-        }
+        em.persist(category);
 
-        //Update User
         category.setCreator(user);
         category.setTopicCount(0L);
         return Response.status(201).entity("Kategorie erfolgreich erstellt").build();
@@ -139,13 +127,12 @@ public class ForumCategoryOrm {
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
 
+        if (forumCategory.getId() == null) return Response.status(400).entity("Es muss eine Kategorie angegeben werden").build();
         ForumCategory forumCategoryAusDB = em.find(ForumCategory.class, forumCategory.getId());
         if(forumCategoryAusDB == null || !forumCategoryAusDB.isVisibleTo(user.getRole())) return Response.status(404).entity("Kategorie nicht in der DB gefunden").build();
 
-        User creator = forumCategoryAusDB.getCreatorObj();
-        if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
-
-        if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
+        Response denied = ForumPostOrm.requireOwnerOrModerator(forumCategoryAusDB.getCreatorObj(), user);
+        if (denied != null) return denied;
 
 
         // Check everything before changing anything: returning an error does not roll back earlier changes.
@@ -180,12 +167,6 @@ public class ForumCategoryOrm {
         if (newName != null) forumCategoryAusDB.setCategory(newName);
         positionCategory(forumCategoryAusDB, forumCategory.getPosition());
 
-        try{
-            em.merge(forumCategoryAusDB);
-        }catch(Exception e){
-            Telemetry.error("Updating category failed", e, "forum.category.id", forumCategory.getId(), "user.id", userId);
-            return Response.status(500).entity("Fehler beim updaten der Kategorie").build();
-        }
         return Response.status(200).entity("Kategorie erfolgreich aktualisert").build();
     }
     /**
@@ -197,14 +178,13 @@ public class ForumCategoryOrm {
     public Response deleteCategory(ForumCategory forumCategory, Long userId){
         User user = em.find(User.class, userId);
         if(user == null) return Response.status(401).entity("User nicht gefunden").build();
+        if (forumCategory.getId() == null) return Response.status(400).entity("Es muss eine Kategorie angegeben werden").build();
         Long categoryId = forumCategory.getId();
         ForumCategory forumCategoryAusDB = em.find(ForumCategory.class, categoryId);
         if(forumCategoryAusDB == null || !forumCategoryAusDB.isVisibleTo(user.getRole())) return Response.status(404).entity("Kategorie nicht in der DB gefunden").build();
 
-        User creator = forumCategoryAusDB.getCreatorObj();
-        if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
-
-        if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
+        Response denied = ForumPostOrm.requireOwnerOrModerator(forumCategoryAusDB.getCreatorObj(), user);
+        if (denied != null) return denied;
 
         // Creators who are not moderators may only remove their own category while it is still empty.
         if (!model.Users.Roles.isModerator(user.getRole())
@@ -213,19 +193,14 @@ public class ForumCategoryOrm {
             return Response.status(409).entity(ONLY_EMPTY_CAN_BE_DELETED).build();
         }
 
-        try {
-            // Clears the persistence context: the category is deleted by id, not through the entity.
-            forumTopicOrm.deleteAllTopicsFromCategory(categoryId);
-            em.createStatement("DELETE FROM ForumCategory c WHERE c.id = :id").setParameter("id", categoryId).execute();
-            em.flush();
-            List<ForumCategory> remaining = em.createQuery(
-                    "SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator ORDER BY c.position ASC, c.id ASC", ForumCategory.class)
-                    .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList();
-            for (int i = 0; i < remaining.size(); i++) remaining.get(i).setPosition((long) i);
-        } catch (Exception e) {
-            Telemetry.error("Deleting category failed", e, "forum.category.id", forumCategory.getId(), "user.id", userId);
-            return Response.status(500).entity("Fehler beim Löschen der Kategorie").build();
-        }
+        // Clears the persistence context: the category is deleted by id, not through the entity.
+        forumTopicOrm.deleteAllTopicsFromCategory(categoryId);
+        em.createStatement("DELETE FROM ForumCategory c WHERE c.id = :id").setParameter("id", categoryId).execute();
+        em.flush();
+        List<ForumCategory> remaining = em.createQuery(
+                "SELECT c FROM ForumCategory c LEFT JOIN FETCH c.creator ORDER BY c.position ASC, c.id ASC", ForumCategory.class)
+                .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList();
+        for (int i = 0; i < remaining.size(); i++) remaining.get(i).setPosition((long) i);
 
         return Response.status(200).entity("Kategorie erfolgreich gelöscht").build();
     }
@@ -244,9 +219,7 @@ public class ForumCategoryOrm {
         }
         String error = postRoleError(postRole, user);
         if (error != null) return error;
-        String visibility = category.getVisibility() == null || category.getVisibility().isBlank()
-                ? Roles.VSISITOR : category.getVisibility();
-        category.setPostRole(Roles.hasRequiredRole(visibility, postRole) ? null : postRole);
+        category.setPostRole(Roles.hasRequiredRole(category.getVisibility(), postRole) ? null : postRole);
         return null;
     }
 

@@ -29,16 +29,16 @@ class NotificationPreferenceResourceTest {
         em.createStatement("DELETE FROM NotificationPreference p WHERE p.user.id IN (950, 951, 952, 953)").execute();
         em.createStatement("DELETE FROM UserWebhook w WHERE w.user.id IN (950, 951, 952, 953)").execute();
         if (em.find(model.User.class, 950L) == null) {
-            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (950,'notify@test.local','notifyTest','test1234','Notify','Test','Mitglied',true,0,false,false)").execute();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (950,'notify@test.local','notifyTest','Notify','Test','Mitglied',true,0,false,false)").execute();
         }
         if (em.find(model.User.class, 951L) == null) {
-            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (951,'notify-admin@test.local','notifyAdmin','test1234','Notify','Admin','Admin',true,0,true,false)").execute();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (951,'notify-admin@test.local','notifyAdmin','Notify','Admin','Admin',true,0,true,false)").execute();
         }
         if (em.find(model.User.class, 952L) == null) {
-            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (952,'notify-vorstand@test.local','notifyVorstand','test1234','Notify','Vorstand','Vorstand',true,0,true,false)").execute();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (952,'notify-vorstand@test.local','notifyVorstand','Notify','Vorstand','Vorstand',true,0,true,false)").execute();
         }
         if (em.find(model.User.class, 953L) == null) {
-            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (953,'new-user@test.local','newNotifyUser','test1234','New','User','Besucher',true,0,false,false)").execute();
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (953,'new-user@test.local','newNotifyUser','New','User','Besucher',true,0,false,false)").execute();
         }
     }
 
@@ -107,9 +107,9 @@ class NotificationPreferenceResourceTest {
 
     @Test
     void deliveryQueriesAreValidWhenQueueIsEmpty() {
-        org.junit.jupiter.api.Assertions.assertTrue(notificationService.dueEventBatches("EMAIL").isEmpty());
-        org.junit.jupiter.api.Assertions.assertTrue(notificationService.dueEventBatches("WEBHOOK").isEmpty());
-        org.junit.jupiter.api.Assertions.assertTrue(notificationService.dueDigestBatches("EMAIL").isEmpty());
+        org.junit.jupiter.api.Assertions.assertTrue(notificationService.dueEventBatches(tools.NotificationService.Channel.EMAIL).isEmpty());
+        org.junit.jupiter.api.Assertions.assertTrue(notificationService.dueEventBatches(tools.NotificationService.Channel.WEBHOOK).isEmpty());
+        org.junit.jupiter.api.Assertions.assertTrue(notificationService.dueDigestBatches(tools.NotificationService.Channel.EMAIL).isEmpty());
     }
 
     @Test
@@ -145,8 +145,8 @@ class NotificationPreferenceResourceTest {
                 null, false, 951L);
         em.flush();
 
-        assertEquals(1, notificationService.dueDigestBatches("WEBHOOK").size());
-        assertEquals(0, notificationService.dueDigestBatches("EMAIL").size());
+        assertEquals(1, notificationService.dueDigestBatches(tools.NotificationService.Channel.WEBHOOK).size());
+        assertEquals(0, notificationService.dueDigestBatches(tools.NotificationService.Channel.EMAIL).size());
     }
 
     @Test
@@ -161,14 +161,14 @@ class NotificationPreferenceResourceTest {
 
         // Webhook receipts exist at once; e-mail recipients are only chosen at the morning run.
         assertEquals(List.of(952L), signupRecipients());
-        assertEquals(1, notificationService.dueDigestBatches("WEBHOOK").size());
-        assertEquals(0, notificationService.dueDigestBatches("EMAIL").size());
+        assertEquals(1, notificationService.dueDigestBatches(tools.NotificationService.Channel.WEBHOOK).size());
+        assertEquals(0, notificationService.dueDigestBatches(tools.NotificationService.Channel.EMAIL).size());
 
         makeMorningRunDue();
         assertEquals(1, notificationService.prepareDueEmails());
         em.flush();
         assertEquals(List.of(951L, 952L), signupRecipients());
-        assertEquals(1, notificationService.dueDigestBatches("EMAIL").size());
+        assertEquals(1, notificationService.dueDigestBatches(tools.NotificationService.Channel.EMAIL).size());
     }
 
     @Test

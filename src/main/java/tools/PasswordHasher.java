@@ -21,6 +21,10 @@ public final class PasswordHasher {
         return BcryptUtil.bcryptHash(password, COST);
     }
 
+    public static boolean matches(String password, String storedHash) {
+        return BcryptUtil.matches(password, storedHash);
+    }
+
     /** True for a bcrypt hash whose cost is below {@link #COST}. Other values are left alone. */
     public static boolean needsRehash(String storedHash) {
         if (storedHash == null) return false;

@@ -1,5 +1,8 @@
 # Benchmark: Quarkus native vs JVM
 
+> Note (2026-12-26): a snapshot from before two fixes. Forum search now uses a full-text index (2.1),
+> and the application's sessions switch `innodb_snapshot_isolation` off (2.2).
+
 This compares the native build with the JVM build of the backend under the production constraint of
 **one long-running instance with a 1 GiB memory limit**. Startup time is recorded but plays no part
 in the conclusions.
@@ -307,8 +310,8 @@ engine:
 ```sql
 SET @now = UNIX_TIMESTAMP()*1000;
 SET @pw = '$2a$10$mawR0dOlgV3KKCYgD5Ve4O3ozzy3ifB.nh4qdUKMhK3HXbTjltw2u';
-INSERT INTO USER (id,email,firstName,lastName,password,userName,role,isActive,isBlocked,tokenVersion,regestrationDate,lastSeen,memberSince)
- SELECT seq, CONCAT('u',seq,'@example.invalid'), CONCAT('First',seq), CONCAT('Last',seq), @pw, CONCAT('user',seq),
+INSERT INTO USER (id,email,firstName,lastName,userName,role,isActive,isBlocked,tokenVersion,regestrationDate,lastSeen,memberSince)
+ SELECT seq, CONCAT('u',seq,'@example.invalid'), CONCAT('First',seq), CONCAT('Last',seq), CONCAT('user',seq),
    CASE WHEN seq<=3 THEN 'Admin' WHEN seq<=10 THEN 'Vorstand' WHEN seq<=80 THEN 'Mitglied' ELSE 'Frischling' END,
    1,0,0,@now-86400000*365,@now,'2020-01-01' FROM seq_1_to_100;
 INSERT INTO SECRET (id,isVerifyed,password,user_id,pendingEmailAttempts,verificationAttempts)

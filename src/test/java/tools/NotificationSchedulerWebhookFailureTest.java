@@ -34,12 +34,12 @@ class NotificationSchedulerWebhookFailureTest {
         };
         scheduler.notifications = new NotificationService() {
             @Override
-            public void markRetry(List<Long> receiptIds, String channel, int attempts) {
+            public void markRetry(List<Long> receiptIds, NotificationService.Channel channel, int attempts) {
                 retried.add(receiptIds + " " + channel);
             }
 
             @Override
-            public void markDelivered(List<Long> receiptIds, String channel) {
+            public void markDelivered(List<Long> receiptIds, NotificationService.Channel channel) {
                 delivered.add(receiptIds + " " + channel);
             }
         };
@@ -73,7 +73,7 @@ class NotificationSchedulerWebhookFailureTest {
     @Test
     void aRejectedAddressCountsAsAFailedAttemptAndIsRetried() {
         scheduler(throwing(new WebhookSender.UrlRejectedException("host x resolves to non-public address 127.0.0.1", null)))
-                .deliverOne(batch(), "WEBHOOK", "event.notification");
+                .deliverOne(batch(), NotificationService.Channel.WEBHOOK, "event.notification");
         assertEquals(List.of(WEBHOOK_ID + " false " + WebhookSender.CONNECTION_FAILED), recorded);
         assertEquals(List.of("[1, 2] WEBHOOK"), retried);
         assertTrue(delivered.isEmpty());
@@ -82,21 +82,21 @@ class NotificationSchedulerWebhookFailureTest {
     @Test
     void aTimeoutCountsAsAFailedAttemptAndIsRetried() {
         scheduler(throwing(new java.net.SocketTimeoutException("Read timed out")))
-                .deliverOne(batch(), "WEBHOOK", "event.notification");
+                .deliverOne(batch(), NotificationService.Channel.WEBHOOK, "event.notification");
         assertEquals(List.of(WEBHOOK_ID + " false " + WebhookSender.CONNECTION_FAILED), recorded);
         assertEquals(List.of("[1, 2] WEBHOOK"), retried);
     }
 
     @Test
     void aNon2xxAnswerIsStillRecordedWithItsStatus() {
-        scheduler(answering(500)).deliverOne(batch(), "WEBHOOK", "event.notification");
+        scheduler(answering(500)).deliverOne(batch(), NotificationService.Channel.WEBHOOK, "event.notification");
         assertEquals(List.of(WEBHOOK_ID + " false HTTP 500"), recorded);
         assertEquals(List.of("[1, 2] WEBHOOK"), retried);
     }
 
     @Test
     void aSuccessfulSendIsRecordedOnceAndNeverAsAFailure() {
-        scheduler(answering(204)).deliverOne(batch(), "WEBHOOK", "event.notification");
+        scheduler(answering(204)).deliverOne(batch(), NotificationService.Channel.WEBHOOK, "event.notification");
         assertEquals(List.of(WEBHOOK_ID + " true HTTP 204"), recorded);
         assertEquals(List.of("[1, 2] WEBHOOK"), delivered);
         assertTrue(retried.isEmpty());

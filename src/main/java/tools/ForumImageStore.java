@@ -1,78 +1,48 @@
 package tools;
 
-import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Storage, ownership and URL handling for forum images.
+ * Storage and upload lifecycle of forum images; {@link ForumImageUrls} handles their URLs.
  *
- * <ul>
- *   <li>Editor uploads land in {@code posts/tmp_{userId}_{ts}/} and are only readable by the
- *       uploader. When a post or answer is saved, the uploader's referenced uploads are moved
- *       into {@code posts/{postId}/} so that reads are authorised by that post's category.</li>
- *   <li>Content is stored with canonical, origin-less URLs ({@code /forum/img/{id}/{variant}/{file}}).</li>
- *   <li>When content is returned to an authorised reader, image URLs are rewritten to the public
- *       API origin and carry a short-lived HMAC signature, because {@code <img>} requests cannot
- *       send the bearer token.</li>
- * </ul>
+ * <p>
+ * Editor uploads land in {@code posts/tmp_{userId}_{ts}/} and are only readable by the uploader.
+ * When a post or answer is saved, the uploader's referenced uploads are moved into
+ * {@code posts/{postId}/} so that reads are authorised by that post's category.
  */
 @ApplicationScoped
-// Created at startup so that a missing signing key in prod fails the boot, not the first image request.
-@io.quarkus.runtime.Startup
 public class ForumImageStore {
 
     public static final String ID_PATTERN = "[0-9]{1,18}|tmp_[0-9]{1,18}_[0-9]{1,18}";
     public static final String FILE_PATTERN = "[A-Za-z0-9][A-Za-z0-9._-]{0,120}";
     private static final Pattern TMP_ID = Pattern.compile("tmp_([0-9]{1,18})_([0-9]{1,18})");
 
-    /** src/href attribute that points at a forum image (any origin, optional query). */
-    private static final Pattern IMAGE_URL_ATTRIBUTE = Pattern.compile(
-            "(src|href)=([\"'])(?:https?://[^/\"'\\s>]+)?/forum/img/(" + ID_PATTERN + ")/(full|thumb)/("
-                    + FILE_PATTERN + ")(?:\\?[^\"'\\s>]*)?\\2",
-            Pattern.CASE_INSENSITIVE);
-
     /** Any mention of a forum image path, used to decide which files are still in use. */
     private static final Pattern IMAGE_REFERENCE = Pattern.compile(
             "/forum/img/(" + ID_PATTERN + ")/(?:full|thumb)/(" + FILE_PATTERN + ")", Pattern.CASE_INSENSITIVE);
-    /**
-     * Signed URLs stay valid for 24–48 hours and are stable within a 24 hour window, so browsers
-     * keep post images cached for a day instead of refetching them every few hours.
-     */
-    static final long SIGNATURE_WINDOW_SECONDS = 24L * 60L * 60L;
     /** Longest stored post or answer (HTML after image extraction and sanitising), in characters. */
     public static final int MAX_CONTENT_CHARS = 200_000;
     public static final String CONTENT_TOO_LONG = "Der Beitrag ist zu lang.";
+    public static final String ATTACH_FAILED = "Ein Bild konnte nicht gespeichert werden. Bitte versuche es erneut.";
     /** Longest side of stored full-size images; larger uploads are scaled down. */
     public static final int FULL_MAX_EDGE = 2560;
 
     @ConfigProperty(name = "forum.images.upload-dir", defaultValue = "${user.home}/wildrovers-uploads/forum")
     String uploadDir;
-
-    @ConfigProperty(name = "app.base-url", defaultValue = "http://localhost:8080")
-    String publicApiUrl;
-
-    @ConfigProperty(name = "forum.images.signing-key")
-    Optional<String> configuredSigningKey;
 
     @Inject
     jakarta.transaction.TransactionSynchronizationRegistry transactions;
@@ -84,36 +54,10 @@ public class ForumImageStore {
     HtmlSanitizer htmlSanitizer;
 
     @Inject
-    ForumImageQuota imageQuota;
+    ForumImageUrls imageUrls;
 
     @Inject
-    ForumImageAccess imageAccess;
-
-    /** True in prod: a random key would invalidate all signed URLs on every restart and differ per instance. */
-    @ConfigProperty(name = "forum.images.require-signing-key", defaultValue = "false")
-    boolean requireSigningKey;
-
-    static final int MIN_SIGNING_KEY_LENGTH = 32;
-
-    private byte[] signingKey;
-
-    @PostConstruct
-    void init() {
-        String key = configuredSigningKey.map(String::trim).orElse("");
-        if (requireSigningKey && key.length() < MIN_SIGNING_KEY_LENGTH) {
-            throw new IllegalStateException("forum.images.signing-key (FORUM_IMAGE_SIGNING_KEY) must be set to a stable"
-                    + " value of at least " + MIN_SIGNING_KEY_LENGTH + " characters");
-        }
-        if (!key.isEmpty()) {
-            signingKey = sha256(key.getBytes(StandardCharsets.UTF_8));
-        } else {
-            signingKey = new byte[32];
-            new SecureRandom().nextBytes(signingKey);
-        }
-        while (publicApiUrl.endsWith("/")) {
-            publicApiUrl = publicApiUrl.substring(0, publicApiUrl.length() - 1);
-        }
-    }
+    ForumImageQuota imageQuota;
 
     // ── Content preparation (write path) ────────────────────────────────────────
 
@@ -167,7 +111,7 @@ public class ForumImageStore {
         try {
             String html = imageExtractor.extractAndSaveImages(rawHtml, tmpId, authorId, saved);
             html = htmlSanitizer.sanitize(html);
-            html = canonicalize(html);
+            html = imageUrls.canonicalize(html);
             checkLength(html);
             return new PreparedContent(html, tmpId, saved);
         } catch (RuntimeException e) {
@@ -269,32 +213,14 @@ public class ForumImageStore {
         }
     }
 
-    /** Removes origin and signature from every forum image URL. */
-    public String canonicalize(String html) {
-        if (html == null || !html.contains("/forum/img/")) return html;
-        Matcher m = IMAGE_URL_ATTRIBUTE.matcher(html);
-        StringBuilder sb = new StringBuilder();
-        while (m.find()) {
-            String replacement = m.group(1) + "=" + m.group(2) + canonicalPath(m.group(3), m.group(4), m.group(5))
-                    + m.group(2);
-            m.appendReplacement(sb, Matcher.quoteReplacement(replacement));
-        }
-        m.appendTail(sb);
-        return sb.toString();
-    }
-
     /**
      * Moves the author's referenced temporary uploads into the post's directory and rewrites the
      * URLs. Uploads of other users are never moved.
      */
-    String attachUploads(String html, Long postId, Long authorId) {
-        return attachUploads(html, postId, authorId, new java.util.ArrayList<>());
-    }
-
     private String attachUploads(String html, Long postId, Long authorId, java.util.List<UploadMove> moves) {
         if (html == null || postId == null || authorId == null || !html.contains("/forum/img/tmp_")) return html;
         Map<String, String> moved = new HashMap<>();
-        Matcher m = IMAGE_URL_ATTRIBUTE.matcher(html);
+        Matcher m = ForumImageUrls.IMAGE_URL_ATTRIBUTE.matcher(html);
         StringBuilder sb = new StringBuilder();
         while (m.find()) {
             String id = m.group(3);
@@ -306,7 +232,7 @@ public class ForumImageStore {
                 String newName = moved.computeIfAbsent(key, _ -> moveUpload(id, tmp.group(2), file, postId, moves));
                 if (newName != null) {
                     replacement = m.group(1) + "=" + m.group(2)
-                            + canonicalPath(String.valueOf(postId), m.group(4), newName) + m.group(2);
+                            + ForumImageUrls.canonicalPath(String.valueOf(postId), m.group(4), newName) + m.group(2);
                 }
             }
             m.appendReplacement(sb, Matcher.quoteReplacement(replacement));
@@ -323,9 +249,12 @@ public class ForumImageStore {
             for (String variant : new String[] { "full", "thumb" }) {
                 Path source = tmpDir.resolve(variant).resolve(file);
                 if (!Files.isRegularFile(source)) continue;
-                Path targetDir = createDir(String.valueOf(postId), variant);
-                Path target = targetDir.resolve(newName);
-                Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+                Path target = createDir(String.valueOf(postId), variant).resolve(newName);
+                try {
+                    Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+                } catch (NoSuchFileException _) {
+                    continue; // gone since the check above: nothing to attach
+                }
                 moves.add(new UploadMove(source, target));
                 any = true;
             }
@@ -334,8 +263,10 @@ public class ForumImageStore {
             deleteIfEmpty(tmpDir);
             return any ? newName : null;
         } catch (IOException e) {
+            // Saving anyway would leave a temporary URL that no reader is allowed to load.
             Telemetry.warn("Could not attach upload to post", e, "forum.post.id", postId, "forum.upload.id", tmpId);
-            return null;
+            throw new jakarta.ws.rs.WebApplicationException(
+                    jakarta.ws.rs.core.Response.status(500).entity(ATTACH_FAILED).build());
         }
     }
 
@@ -347,77 +278,9 @@ public class ForumImageStore {
         Files.deleteIfExists(dir);
     }
 
-    // ── Output (read path) ──────────────────────────────────────────────────────
-
-    /**
-     * Rewrites stored post image URLs to absolute, signed URLs for a reader who is allowed to
-     * see the content. Temporary uploads are never signed here.
-     */
-    public String signForOutput(String html) {
-        if (html == null || !html.contains("/forum/img/")) return html;
-        html = linkThumbnails(html);
-        Matcher m = IMAGE_URL_ATTRIBUTE.matcher(html);
-        java.util.Set<Long> referencedPosts = new java.util.HashSet<>();
-        while (m.find()) {
-            if (!m.group(3).startsWith("tmp_")) referencedPosts.add(Long.valueOf(m.group(3)));
-        }
-        java.util.Set<Long> readablePosts = imageAccess.readablePostIds(referencedPosts);
-        m.reset();
-        StringBuilder sb = new StringBuilder();
-        while (m.find()) {
-            String replacement = m.group(0);
-            if (!m.group(3).startsWith("tmp_") && readablePosts.contains(Long.valueOf(m.group(3)))) {
-                replacement = m.group(1) + "=" + m.group(2)
-                        + signedUrl(m.group(3), m.group(4), m.group(5)).replace("&", "&amp;") + m.group(2);
-            } else {
-                // Strip any supplied signature as well: a public post must never redistribute it.
-                replacement = m.group(1) + "=" + m.group(2)
-                        + canonicalPath(m.group(3), m.group(4), m.group(5)) + m.group(2);
-            }
-            m.appendReplacement(sb, Matcher.quoteReplacement(replacement));
-        }
-        m.appendTail(sb);
-        return sb.toString();
-    }
-
-    /** Adds full-size links to uploaded thumbnails, including older stored posts. */
-    static String linkThumbnails(String html) {
-        Matcher tags = Pattern.compile("<a\\b[^>]*>|</a\\s*>|<img\\b[^>]*>", Pattern.CASE_INSENSITIVE).matcher(html);
-        StringBuilder result = new StringBuilder();
-        int anchorDepth = 0;
-        while (tags.find()) {
-            String tag = tags.group();
-            String lower = tag.toLowerCase(java.util.Locale.ROOT);
-            if (lower.startsWith("</a")) anchorDepth = Math.max(0, anchorDepth - 1);
-            else if (lower.startsWith("<a")) anchorDepth++;
-            else if (anchorDepth == 0) {
-                Matcher url = IMAGE_URL_ATTRIBUTE.matcher(tag);
-                if (url.find() && "src".equalsIgnoreCase(url.group(1)) && "thumb".equalsIgnoreCase(url.group(4))) {
-                    tag = "<a href=\"" + canonicalPath(url.group(3), "full", url.group(5))
-                            + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + tag + "</a>";
-                }
-            }
-            tags.appendReplacement(result, Matcher.quoteReplacement(tag));
-        }
-        tags.appendTail(result);
-        return result.toString();
-    }
-
     public void saveImage(java.awt.image.BufferedImage image, String format, String id, String filename, Long userId)
             throws IOException {
         imageQuota.store(image, format, postsRoot(), id, filename, userId);
-    }
-
-    public String signedUrl(String id, String variant, String file) {
-        long exp = (System.currentTimeMillis() / 1000L / SIGNATURE_WINDOW_SECONDS + 2) * SIGNATURE_WINDOW_SECONDS;
-        String path = canonicalPath(id, variant, file);
-        return publicApiUrl + path + "?exp=" + exp + "&sig=" + signature(path, exp);
-    }
-
-    public boolean verify(String id, String variant, String file, Long exp, String sig) {
-        if (exp == null || sig == null || exp < System.currentTimeMillis() / 1000L) return false;
-        byte[] expected = signature(canonicalPath(id, variant, file), exp).getBytes(StandardCharsets.US_ASCII);
-        return MessageDigest.isEqual(expected, sig.getBytes(StandardCharsets.US_ASCII));
     }
 
     /**
@@ -465,28 +328,5 @@ public class ForumImageStore {
             Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
         } catch (UnsupportedOperationException _) { /* Windows */ }
         return dir;
-    }
-
-    public static String canonicalPath(String id, String variant, String file) {
-        return "/forum/img/" + id + "/" + variant + "/" + file;
-    }
-
-    private String signature(String path, long exp) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(signingKey, "HmacSHA256"));
-            byte[] digest = mac.doFinal((path + "\n" + exp).getBytes(StandardCharsets.UTF_8));
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
-        } catch (Exception e) {
-            throw new IllegalStateException("HMAC-SHA256 unavailable", e);
-        }
-    }
-
-    private static byte[] sha256(byte[] value) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(value);
-        } catch (Exception e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
     }
 }

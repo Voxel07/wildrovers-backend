@@ -9,7 +9,7 @@ import jakarta.enterprise.context.control.ActivateRequestContext;
 import jakarta.inject.Inject;
 import model.User;
 import org.eclipse.microprofile.jwt.JsonWebToken;
-import orm.UserOrm;
+import orm.OidcAccounts;
 import tools.Telemetry;
 
 
@@ -23,7 +23,7 @@ import tools.Telemetry;
 public class OidcIdentityService {
 
     @Inject
-    UserOrm userOrm;
+    OidcAccounts oidcAccounts;
 
     @Inject
     OidcRoleMapper roleMapper;
@@ -61,7 +61,7 @@ public class OidcIdentityService {
             throw new AuthenticationFailedException();
         }
 
-        UserOrm.OidcProfile profile = new UserOrm.OidcProfile(
+        OidcAccounts.OidcProfile profile = new OidcAccounts.OidcProfile(
                 issuer,
                 subject,
                 stringClaim(jwt, "preferred_username"),
@@ -89,9 +89,9 @@ public class OidcIdentityService {
             return builder.build();
         }
 
-        UserOrm.OidcResolution resolution;
+        OidcAccounts.OidcResolution resolution;
         try {
-            resolution = userOrm.resolveOidcUser(profile, mappedRole);
+            resolution = oidcAccounts.resolveOidcUser(profile, mappedRole);
         } catch (RuntimeException e) {
             Telemetry.warn("OIDC account resolution failed", e, "auth.method", "oidc", "oidc.issuer", issuer);
             throw new AuthenticationFailedException(e);

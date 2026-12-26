@@ -25,10 +25,10 @@ class TeamRulesResourceTest {
     void reset() {
         em.createNativeStatement("DELETE FROM TEAM_RULES_VERSION").execute();
         em.createNativeStatement("DELETE FROM \"USER\" WHERE id IN (7800,7801,7802)").execute();
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES "
-                + "(7800,'rules-board@t.l','rulesBoard','x','R','B','Vorstand',true,0,false,false),"
-                + "(7801,'rules-member@t.l','rulesMember','x','R','M','Mitglied',true,0,false,false),"
-                + "(7802,'rules-guest@t.l','rulesGuest','x','R','G','Besucher',true,0,false,false)").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES "
+                + "(7800,'rules-board@t.l','rulesBoard','R','B','Vorstand',true,0,false,false),"
+                + "(7801,'rules-member@t.l','rulesMember','R','M','Mitglied',true,0,false,false),"
+                + "(7802,'rules-guest@t.l','rulesGuest','R','G','Besucher',true,0,false,false)").execute();
     }
 
     @Test @TestSecurity(user = "rulesBoard", roles = "Vorstand")

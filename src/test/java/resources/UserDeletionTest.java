@@ -1,5 +1,6 @@
 package resources;
 
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
 import jakarta.inject.Inject;
@@ -35,7 +36,7 @@ class UserDeletionTest {
         em.flush();
 
         // Admin user + full forum data
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (500,'del@t.l','delTest','test1234','Del','Test','Admin',true,0,true,false)").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (500,'del@t.l','delTest','Del','Test','Admin',true,0,true,false)").execute();
         em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (500,'test1234',true,'v-del',500)").execute();
         em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (500,'DelCat',0,0,0,'Besucher',500)").execute();
         em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (500,'DelTopic',0,0,0,500,500)").execute();
@@ -47,7 +48,7 @@ class UserDeletionTest {
     @Transactional
     Long createUser(String username, String role) {
         Long id = ((Number) em.createNativeQuery("SELECT NEXT VALUE FOR ZSEQ_USER_ID").getSingleResult()).longValue();
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (:id,:em,:un,'test1234','T','T',:role,true,0,:cc,false)")
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES (:id,:em,:un,'T','T',:role,true,0,:cc,false)")
             .setParameter("id",id).setParameter("em",username+"@t.l").setParameter("un",username).setParameter("role",role).setParameter("cc",!"Besucher".equals(role)).execute();
         Long sid = ((Number) em.createNativeQuery("SELECT NEXT VALUE FOR ZSEQ_KEYS_ID").getSingleResult()).longValue();
         em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (:id,'test1234',true,:vid,:uid)").setParameter("id",sid).setParameter("vid","v-"+username).setParameter("uid",id).execute();
@@ -310,5 +311,58 @@ class UserDeletionTest {
         // Topic must survive because it still has posts
         ForumTopic survivingTopic = em.find(ForumTopic.class, topic.getId());
         assertNotNull(survivingTopic, "Topic with remaining posts must survive");
+    }
+
+    /** Attendance, votes, likes and view marks go with the account, whichever parts were chosen. */
+    @Test
+    @TestSecurity(user="delTest", roles={"Admin"})
+    void nothingOfTheMemberStaysInEventsVotesAndLikes() {
+        for (boolean everything : new boolean[] { true, false }) {
+            Long uid = createUser("traces" + everything, "Mitglied");
+            QuarkusTransaction.requiringNew().run(() -> {
+                Event event = new Event();
+                event.setTitle("Traces");
+                event.setDescription("d");
+                event.setLocation("l");
+                event.setEventDate(java.time.LocalDateTime.now().plusDays(2));
+                em.persist(event);
+                EventAttendance attendance = new EventAttendance();
+                attendance.setEvent(event);
+                attendance.setUser(em.find(User.class, uid));
+                attendance.setStatus("YES");
+                em.persist(attendance);
+                ForumPost post = em.find(ForumPost.class, 500L);
+                post.setLikes(1L);
+                var vote = new model.Forum.ForumPostVote();
+                vote.setPost(post);
+                vote.setUser(em.find(User.class, uid));
+                vote.setVoteType("LIKE");
+                em.persist(vote);
+                var view = new model.Forum.ForumPostView();
+                view.setPost(post);
+                view.setUser(em.find(User.class, uid));
+                view.setViewedAt(1L);
+                em.persist(view);
+                var topicView = new model.Forum.ForumTopicView();
+                topicView.setTopicId(500L);
+                topicView.setUserId(uid);
+                topicView.setViewedAt(1L);
+                em.persist(topicView);
+            });
+
+            given().queryParam("deleteEvents", everything).queryParam("deletePosts", everything)
+                    .delete("/user/" + uid).then().statusCode(200);
+
+            em.clear();
+            assertEquals(0L, count("SELECT COUNT(a) FROM EventAttendance a WHERE a.user.id = " + uid));
+            assertEquals(0L, count("SELECT COUNT(v) FROM ForumPostVote v WHERE v.user.id = " + uid));
+            assertEquals(0L, count("SELECT COUNT(v) FROM ForumPostView v WHERE v.user.id = " + uid));
+            assertEquals(0L, count("SELECT COUNT(v) FROM ForumTopicView v WHERE v.userId = " + uid));
+            assertEquals(0L, em.find(ForumPost.class, 500L).getLikes());
+        }
+    }
+
+    private long count(String query) {
+        return em.createQuery(query, Long.class).getSingleResult();
     }
 }

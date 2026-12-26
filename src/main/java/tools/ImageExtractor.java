@@ -106,19 +106,11 @@ public class ImageExtractor {
     ImageDecodeGate decodeGate;
 
     /**
-     * Scans HTML for base64 images, saves them to disk, and returns the content with
-     * data: URIs replaced by canonical /forum/img/... URLs. Answers 400 when an image exceeds
-     * the limits or cannot be read.
-     */
-    @WithSpan
-    public String extractAndSaveImages(String html, Long postId, Long authorId) {
-        return extractAndSaveImages(html, postId == null ? null : String.valueOf(postId), authorId, null);
-    }
-
-    /**
-     * Like {@link #extractAndSaveImages(String, Long, Long)} for any image directory id (a post id
-     * or a {@code tmp_{user}_{ts}} id). The file name of every saved image is added to
-     * {@code savedFiles} when it is not null, so a caller can delete them again if the request fails.
+     * Scans HTML for base64 images, saves them into the image directory {@code dirId} (a post id or
+     * a {@code tmp_{user}_{ts}} id), and returns the content with data: URIs replaced by canonical
+     * /forum/img/... URLs. The file name of every saved image is added to {@code savedFiles} when it
+     * is not null, so a caller can delete them again if the request fails. Answers 400 when an image
+     * exceeds the limits or cannot be read.
      */
     @WithSpan
     public String extractAndSaveImages(String html, String dirId, Long authorId, java.util.List<String> savedFiles) {
@@ -167,8 +159,8 @@ public class ImageExtractor {
                     } else {
                         String filename = savedNames.get(imgIndex);
 
-                        String fullUrl = ForumImageStore.canonicalPath(dirId, "full", filename);
-                        String thumbUrl = ForumImageStore.canonicalPath(dirId, "thumb", filename);
+                        String fullUrl = ForumImageUrls.canonicalPath(dirId, "full", filename);
+                        String thumbUrl = ForumImageUrls.canonicalPath(dirId, "thumb", filename);
                         replacement = "<a href=\"" + fullUrl + "\" target=\"_blank\">"
                             + "<img src=\"" + thumbUrl + "\" alt=\"Beitragsbild\">"
                             + "</a>";

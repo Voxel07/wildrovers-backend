@@ -11,7 +11,6 @@ import model.notifications.NotificationItem;
 import model.notifications.NotificationPreference;
 import model.notifications.NotificationReceipt;
 
-import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -21,7 +20,6 @@ import java.util.Map;
 @ApplicationScoped
 public class NotificationService {
     private static final long WEEK = 7L * 24 * 60 * 60 * 1000;
-    private static final ZoneId ZONE = ZoneId.of("Europe/Berlin");
     /** News of the daily digest; events are mailed one by one. */
     private static final String DIGEST_TYPES = "('FORUM','FORUM_REPLY','GALLERY','SIGNUP')";
     /** A mail that failed this often in a row (about three days) is given up. */
@@ -32,6 +30,26 @@ public class NotificationService {
     EntityManager em;
     @Inject
     orm.EventOrm eventOrm;
+
+    /** A way of delivery, with the names of its receipt and preference fields. */
+    public enum Channel {
+        EMAIL("emailRequested", "emailLastSentAt", "emailNextAttemptAt", "emailAttempts", "emailEnabled"),
+        WEBHOOK("webhookRequested", "webhookLastSentAt", "webhookNextAttemptAt", "webhookAttempts", "webhookEnabled");
+
+        private final String requested;
+        private final String lastSent;
+        private final String nextAttempt;
+        private final String attempts;
+        private final String enabled;
+
+        Channel(String requested, String lastSent, String nextAttempt, String attempts, String enabled) {
+            this.requested = requested;
+            this.lastSent = lastSent;
+            this.nextAttempt = nextAttempt;
+            this.attempts = attempts;
+            this.enabled = enabled;
+        }
+    }
 
     /** Minimum role per resource type when the caller has no finer-grained visibility. */
     public static String defaultRequiredRole(String resourceType) {
@@ -63,25 +81,16 @@ public class NotificationService {
         String key = resourceType + ":" + action + ":" + entityId
                 + (action.endsWith("UPDATED") ? ":" + System.currentTimeMillis() : "");
         store(key, resourceType, action, entityId, title, targetUrl, eventStartAt, requiresResponse, actorUserId,
-                requiredRole, null);
+                requiredRole);
     }
 
     /**
-     * Records an item for one account only ({@code FORUM_REPLY}: an answer to its post, a mention).
-     * It is delivered like other news, on the channels that account chose for the resource type,
-     * and only while its role may see {@code requiredRole}. {@code key} must identify the cause
-     * (e.g. the answer) so that the same cause never notifies the same account twice.
+     * Records an item for each of the given accounts only ({@code FORUM_REPLY}: an answer to their
+     * post, a mention); the actor is skipped. It is delivered like other news, on the channels the
+     * account chose for the resource type, and only while its role may see {@code requiredRole}.
+     * {@code key} must identify the cause (e.g. the answer) so that the same cause never notifies
+     * the same account twice.
      */
-    @Transactional
-    public void recordForUser(Long targetUserId, String key, String resourceType, String action, Long entityId,
-            String title, String targetUrl, Long actorUserId, String requiredRole) {
-        if (targetUserId == null || targetUserId.equals(actorUserId))
-            return;
-        store(resourceType + ":" + action + ":" + key + ":" + targetUserId, resourceType, action, entityId, title,
-                targetUrl, null, false, actorUserId, requiredRole, targetUserId);
-    }
-
-    /** {@link #recordForUser} for several accounts: one key check and one subscriber query for all of them. */
     @Transactional
     public void recordForUsers(java.util.Collection<Long> targetUserIds, String key, String resourceType, String action,
             Long entityId, String title, String targetUrl, Long actorUserId, String requiredRole) {
@@ -124,8 +133,7 @@ public class NotificationService {
     }
 
     private void store(String key, String resourceType, String action, Long entityId, String title,
-            String targetUrl, Long eventStartAt, boolean requiresResponse, Long actorUserId, String requiredRole,
-            Long targetUserId) {
+            String targetUrl, Long eventStartAt, boolean requiresResponse, Long actorUserId, String requiredRole) {
         String audience = requiredRole == null || requiredRole.isBlank() ? Roles.VSISITOR : requiredRole;
         long now = System.currentTimeMillis();
         Long existing = em
@@ -135,11 +143,11 @@ public class NotificationService {
             return;
 
         NotificationItem item = newItem(key, resourceType, action, entityId, title, targetUrl, eventStartAt,
-                requiresResponse, actorUserId, audience, targetUserId, now);
+                requiresResponse, actorUserId, audience, null, now);
         em.persist(item);
 
         for (NotificationPreference preference : subscribers(resourceType, audience, "p.webhookEnabled = true",
-                targetUserId)) {
+                null)) {
             if (actorUserId != null && actorUserId.equals(preference.getUser().getId()))
                 continue;
             em.persist(webhookReceipt(preference.getUser(), item, now));
@@ -293,7 +301,7 @@ public class NotificationService {
     }
 
     private static Long startOf(Event event) {
-        return event.getEventDate() == null ? null : event.getEventDate().atZone(ZONE).toInstant().toEpochMilli();
+        return event.getEventDate() == null ? null : event.getEventDate().atZone(Time.ZONE).toInstant().toEpochMilli();
     }
 
     private boolean hasResponded(Long userId, Long eventId) {
@@ -393,11 +401,11 @@ public class NotificationService {
      * the event's messages, so an edited event does not start a second series.
      */
     @Transactional
-    public List<DeliveryBatch> dueEventBatches(String channel) {
+    public List<DeliveryBatch> dueEventBatches(Channel channel) {
         long now = System.currentTimeMillis();
-        String lastField = "EMAIL".equals(channel) ? "r.emailLastSentAt" : "r.webhookLastSentAt";
-        String nextField = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
-        String requested = "EMAIL".equals(channel) ? "r.emailRequested" : "r.webhookRequested";
+        String lastField = "r." + channel.lastSent;
+        String nextField = "r." + channel.nextAttempt;
+        String requested = "r." + channel.requested;
         String jpql = "SELECT r FROM NotificationReceipt r JOIN FETCH r.user JOIN FETCH r.item i WHERE i.resourceType = 'EVENT' "
                 + "AND r.acknowledgedAt IS NULL AND " + requested + " = true AND (" + nextField + " IS NULL OR "
                 + nextField + " <= :now) "
@@ -409,7 +417,7 @@ public class NotificationService {
                 + "AND NOT EXISTS (SELECT a.id FROM EventAttendance a WHERE a.event.id = i.entityId AND a.user.id = r.user.id))) ORDER BY i.occurredAt, i.id, r.user.id";
         List<NotificationReceipt> receipts = em.createQuery(jpql, NotificationReceipt.class)
                 .setParameter("now", now).setParameter("weekly", now - WEEK)
-                .setParameter("nowLocal", java.time.LocalDateTime.now(ZONE)).setMaxResults(20).getResultList();
+                .setParameter("nowLocal", java.time.LocalDateTime.now(Time.ZONE)).setMaxResults(20).getResultList();
         List<DeliveryBatch> result = new ArrayList<>();
         for (NotificationReceipt receipt : receipts) {
             if (!mayReceive(receipt) || !currentlyEnabled(receipt.getUser().getId(), "EVENT", channel)
@@ -427,11 +435,11 @@ public class NotificationService {
      * already sent never appears in a later digest, whether or not the user acknowledged it.
      */
     @Transactional
-    public List<DeliveryBatch> dueDigestBatches(String channel) {
+    public List<DeliveryBatch> dueDigestBatches(Channel channel) {
         long now = System.currentTimeMillis();
-        String lastField = "EMAIL".equals(channel) ? "r.emailLastSentAt" : "r.webhookLastSentAt";
-        String nextField = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
-        String requested = "EMAIL".equals(channel) ? "r.emailRequested" : "r.webhookRequested";
+        String lastField = "r." + channel.lastSent;
+        String nextField = "r." + channel.nextAttempt;
+        String requested = "r." + channel.requested;
         String unsent = "r.item.resourceType IN " + DIGEST_TYPES + " AND r.acknowledgedAt IS NULL AND "
                 + requested + " = true AND " + lastField + " IS NULL AND (" + nextField + " IS NULL OR "
                 + nextField + " <= :now)";
@@ -456,19 +464,19 @@ public class NotificationService {
     }
 
     @Transactional
-    public void markDelivered(List<Long> receiptIds, String channel) {
+    public void markDelivered(List<Long> receiptIds, Channel channel) {
         if (receiptIds.isEmpty())
             return;
         long now = System.currentTimeMillis();
-        String field = "EMAIL".equals(channel) ? "r.emailLastSentAt" : "r.webhookLastSentAt";
-        String next = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
-        String attempts = "EMAIL".equals(channel) ? "r.emailAttempts" : "r.webhookAttempts";
+        String field = "r." + channel.lastSent;
+        String next = "r." + channel.nextAttempt;
+        String attempts = "r." + channel.attempts;
         em.createStatement("UPDATE NotificationReceipt r SET " + field + " = :now, " + next + " = NULL, " + attempts
                 + " = 0 WHERE r.id IN :ids")
                 .setParameter("now", now).setParameter("ids", receiptIds).execute();
         // News is sent once: take it out of the polled index range. Event messages stay, the weekly request
         // to answer compares them with each other.
-        String requested = "EMAIL".equals(channel) ? "r.emailRequested" : "r.webhookRequested";
+        String requested = "r." + channel.requested;
         em.createStatement("UPDATE NotificationReceipt r SET " + requested + " = false WHERE r.id IN :ids "
                 + "AND r.item.id IN (SELECT i.id FROM NotificationItem i WHERE i.resourceType <> 'EVENT')")
                 .setParameter("ids", receiptIds).execute();
@@ -476,20 +484,20 @@ public class NotificationService {
 
     /** Tries the receipts again at {@code nextAttemptAt} without counting a failed attempt. */
     @Transactional
-    public void postpone(List<Long> receiptIds, String channel, long nextAttemptAt) {
+    public void postpone(List<Long> receiptIds, Channel channel, long nextAttemptAt) {
         if (receiptIds.isEmpty())
             return;
-        String next = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
+        String next = "r." + channel.nextAttempt;
         em.createStatement("UPDATE NotificationReceipt r SET " + next + " = :next WHERE r.id IN :ids")
                 .setParameter("next", nextAttemptAt).setParameter("ids", receiptIds).execute();
     }
 
     /** Stops delivering the receipts on a channel. */
     @Transactional
-    public void giveUp(List<Long> receiptIds, String channel) {
+    public void giveUp(List<Long> receiptIds, Channel channel) {
         if (receiptIds.isEmpty())
             return;
-        String requested = "EMAIL".equals(channel) ? "r.emailRequested" : "r.webhookRequested";
+        String requested = "r." + channel.requested;
         em.createStatement("UPDATE NotificationReceipt r SET " + requested + " = false WHERE r.id IN :ids")
                 .setParameter("ids", receiptIds).execute();
     }
@@ -499,7 +507,7 @@ public class NotificationService {
      * {@link #MAX_EMAIL_ATTEMPTS} failures; a failing webhook pauses as a whole instead.
      */
     @Transactional
-    public void markRetry(List<Long> receiptIds, String channel, int attempts) {
+    public void markRetry(List<Long> receiptIds, Channel channel, int attempts) {
         if (receiptIds.isEmpty())
             return;
         long delay = switch (Math.min(attempts, 5)) {
@@ -509,11 +517,11 @@ public class NotificationService {
             case 3 -> 7_200_000L;
             default -> 43_200_000L;
         };
-        String next = "EMAIL".equals(channel) ? "r.emailNextAttemptAt" : "r.webhookNextAttemptAt";
+        String next = "r." + channel.nextAttempt;
         em.createStatement("UPDATE NotificationReceipt r SET " + next + " = :next WHERE r.id IN :ids")
                 .setParameter("next", System.currentTimeMillis() + delay).setParameter("ids", receiptIds)
                 .execute();
-        if ("WEBHOOK".equals(channel)) {
+        if (channel == Channel.WEBHOOK) {
             em.createStatement(
                     "UPDATE NotificationReceipt r SET r.webhookAttempts = r.webhookAttempts + 1 WHERE r.id IN :ids")
                     .setParameter("ids", receiptIds).execute();
@@ -536,8 +544,8 @@ public class NotificationService {
     }
 
     /** Stops delivering a receipt on a channel so it no longer occupies the delivery queue. */
-    private static void retire(NotificationReceipt receipt, String channel) {
-        if ("EMAIL".equals(channel)) {
+    private static void retire(NotificationReceipt receipt, Channel channel) {
+        if (channel == Channel.EMAIL) {
             receipt.setEmailRequested(false);
         } else {
             receipt.setWebhookRequested(false);
@@ -548,8 +556,8 @@ public class NotificationService {
         return Roles.getRoles().stream().filter(role -> Roles.hasRequiredRole(role, requiredRole)).toList();
     }
 
-    private boolean currentlyEnabled(Long userId, String resource, String channel) {
-        String field = "EMAIL".equals(channel) ? "p.emailEnabled" : "p.webhookEnabled";
+    private boolean currentlyEnabled(Long userId, String resource, Channel channel) {
+        String field = "p." + channel.enabled;
         Long count = em.createQuery(
                 "SELECT COUNT(p) FROM NotificationPreference p WHERE p.user.id = :userId AND p.resourceType = :resource AND "
                         + field + " = true",
@@ -558,7 +566,7 @@ public class NotificationService {
         return count > 0;
     }
 
-    private DeliveryBatch batch(User user, List<NotificationReceipt> receipts, String channel) {
+    private DeliveryBatch batch(User user, List<NotificationReceipt> receipts, Channel channel) {
         List<DeliveryItem> items = receipts.stream()
                 .map(r -> new DeliveryItem(r.getItem().getId(), r.getItem().getResourceType(),
                         r.getItem().getActionType(), r.getItem().getEntityId(), r.getItem().getTitle(),
@@ -569,12 +577,12 @@ public class NotificationService {
                 .toList();
         return new DeliveryBatch(user.getId(), user.getEmail(), user.getUserName(),
                 receipts.stream().map(NotificationReceipt::getId).toList(), items,
-                receipts.stream().mapToInt("EMAIL".equals(channel) ? NotificationReceipt::getEmailAttempts
+                receipts.stream().mapToInt(channel == Channel.EMAIL ? NotificationReceipt::getEmailAttempts
                         : NotificationReceipt::getWebhookAttempts).max().orElse(0));
     }
 
     private long nextDigestAt(long now) {
-        ZonedDateTime current = java.time.Instant.ofEpochMilli(now).atZone(ZONE);
+        ZonedDateTime current = java.time.Instant.ofEpochMilli(now).atZone(Time.ZONE);
         ZonedDateTime next = current.withHour(6).withMinute(0).withSecond(0).withNano(0);
         if (!next.isAfter(current))
             next = next.plusDays(1);

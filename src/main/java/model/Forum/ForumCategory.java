@@ -1,7 +1,5 @@
 package model.Forum;
 // Datentypen
-import java.util.List;
-import java.util.ArrayList;
 //Datenbank Gedöns
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
@@ -16,10 +14,8 @@ import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Column;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.CascadeType;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.ManyToOne;
-import jakarta.persistence.OneToMany;
 
 // helper
 import helper.Deserialization;
@@ -76,25 +72,6 @@ public class ForumCategory {
     @JoinColumn(name ="user_id", referencedColumnName="id")
     private User creator;
 
-    @JsonIgnore
-    @OneToMany(mappedBy="category",cascade = {CascadeType.ALL},fetch=FetchType.LAZY)
-    private List<ForumTopic> topics = new ArrayList<>();
-
-    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
-    @com.fasterxml.jackson.annotation.JsonCreator
-    public ForumCategory(){}
-
-    public ForumCategory(String category, Long creationDate, Long topicCount, Long position, String visibility, User creator,
-            List<ForumTopic> topics) {
-        this.category = category;
-        this.creationDate = creationDate;
-        this.topicCount = topicCount;
-        this.position = position;
-        this.visibility = visibility;
-        this.creator = creator;
-        this.topics = topics;
-    }
-
     public Long getId() {
         return id;
     }
@@ -144,16 +121,6 @@ public class ForumCategory {
         this.creator = creator;
     }
 
-    @JsonIgnore
-    public List<ForumTopic> getTopics() {
-        return topics;
-    }
-
-    @JsonIgnore
-    public void setTopics(List<ForumTopic> topics) {
-        this.topics = topics;
-    }
-
     public void setTopicCount(Long topicCount){
         this.topicCount = topicCount;
     }
@@ -182,14 +149,12 @@ public class ForumCategory {
 
     /** Whether a user with this role may read the category; hidden ones look missing. */
     public boolean isVisibleTo(String role) {
-        return model.Users.Roles.hasRequiredRole(role,
-                visibility == null || visibility.isBlank() ? model.Users.Roles.VSISITOR : visibility);
+        return model.Users.Roles.hasRequiredRole(role, visibility);
     }
 
     /** The role needed to create topics and posts: the post role, but never below the visibility. */
     public String effectivePostRole() {
-        String read = visibility == null || visibility.isBlank() ? model.Users.Roles.VSISITOR : visibility;
-        if (postRole == null || postRole.isBlank()) return read;
-        return model.Users.Roles.hasRequiredRole(postRole, read) ? postRole : read;
+        if (postRole == null || postRole.isBlank()) return visibility;
+        return model.Users.Roles.hasRequiredRole(postRole, visibility) ? postRole : visibility;
     }
 }

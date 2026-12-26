@@ -48,33 +48,14 @@ public class ForumCategoryResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public List<ForumCategory> getCategorys(@QueryParam("categoryId") Long categoryId,
             @QueryParam("category") String category) {
-        List<ForumCategory> categories;
         if (categoryId != null) {
             Telemetry.attrs("forum.query", "id", "forum.category.id", categoryId);
-            categories = forumCategoryOrm.getCategoriesById(categoryId);
-        } else if (category != null) {
-            Telemetry.attr("forum.query", "name");
-            categories = forumCategoryOrm.getCategoriesByName(category);
         } else {
-            Telemetry.attr("forum.query", "all");
-            categories = forumCategoryOrm.getAllCategories();
+            Telemetry.attr("forum.query", category != null ? "name" : "all");
         }
-
-        String userRole = Roles.VSISITOR;
         model.User user = userPrincipalResolver.resolveUser();
-        if (user != null) {
-            userRole = user.getRole();
-        }
-        final String finalRole = userRole;
-        List<ForumCategory> mutableCategories = new java.util.ArrayList<>(categories);
-        mutableCategories.removeIf(cat -> {
-            String vis = cat.getVisibility();
-            if (vis == null || vis.isBlank()) {
-                vis = Roles.VSISITOR;
-            }
-            return !Roles.hasRequiredRole(finalRole, vis);
-        });
-        return mutableCategories;
+        String userRole = user != null ? user.getRole() : Roles.VSISITOR;
+        return forumCategoryOrm.findVisibleCategories(categoryId, category, Roles.visibleTo(userRole));
     }
 
     @PUT
@@ -82,15 +63,12 @@ public class ForumCategoryResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response addCategory(@Valid ForumCategory forumCategory) {
-        model.User user = userPrincipalResolver.resolveUser();
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
 
-        if (user == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
         if (forumCategory == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
+        if (!ForumAccess.mayManageStructure(user)) {
             return Response.status(403).entity("Du hast keine Berechtigung, Kategorien zu verwalten.").build();
         }
         AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "Category",
@@ -103,15 +81,12 @@ public class ForumCategoryResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response updateCategory(ForumCategory forumCategory) {
-        model.User user = userPrincipalResolver.resolveUser();
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
 
-        if (user == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
         if (forumCategory == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
+        if (!ForumAccess.mayManageStructure(user)) {
             return Response.status(403).entity("Du hast keine Berechtigung, Kategorien zu verwalten.").build();
         }
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "Category",
@@ -124,15 +99,12 @@ public class ForumCategoryResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response deleteCategory(ForumCategory forumCategory) {
-        model.User user = userPrincipalResolver.resolveUser();
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
 
-        if (user == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
         if (forumCategory == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        if (Roles.VSISITOR.equals(user.getRole()) && !user.getCanCreateCategory()) {
+        if (!ForumAccess.mayManageStructure(user)) {
             return Response.status(403).entity("Du hast keine Berechtigung, Kategorien zu verwalten.").build();
         }
         AuditLogger.crud(user.getUserName(), user.getId(), "DELETE", "Category",

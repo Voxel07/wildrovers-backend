@@ -275,7 +275,7 @@ def use_backend(base, root, dump):
                expect=(200, 201))
     member.upload("/user/me/photo", "ich.jpg", JPEG, "image/jpeg")
     for path in ("/treasury", "/rules/current", "/rules/versions", "/gallery", "/user/me/notifications", "/user/members",
-                 "/event?summary=true", "/event/upcoming", "/event/years", "/packing/inventory", "/packing/assemblies"):
+                 f"/event?year={start.year}", "/event/upcoming", "/event/years", "/packing/inventory", "/packing/assemblies"):
         member.call("GET", path)
     for path in ("/user/page", "/user/forum-activity", "/user/signup-status"):
         admin.call("GET", path)

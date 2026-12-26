@@ -140,12 +140,9 @@ public class ForumNotifier {
         ForumPostOrm.NotificationInfo info = forumPostOrm.notificationInfo(postId);
         if (info == null) return;
         String actor = userName(actorId);
-        QuarkusTransaction.requiringNew().run(() -> {
-            for (Long userId : mentioned) {
-                notificationService.recordForUser(userId, key, RESOURCE, "MENTIONED", postId,
-                        title(actor + " hat dich in „", info.title(), "“ erwähnt"), url, actorId, info.requiredRole());
-            }
-        });
+        QuarkusTransaction.requiringNew().run(() ->
+                notificationService.recordForUsers(mentioned, key, RESOURCE, "MENTIONED", postId,
+                        title(actor + " hat dich in „", info.title(), "“ erwähnt"), url, actorId, info.requiredRole()));
     }
 
     /** Ids of active, unblocked accounts mentioned in the text, at most {@link #MAX_MENTIONS}. */

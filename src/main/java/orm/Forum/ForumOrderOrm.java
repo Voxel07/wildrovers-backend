@@ -1,7 +1,6 @@
 package orm.Forum;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -13,7 +12,6 @@ import java.util.Objects;
 import java.util.Set;
 
 import io.opentelemetry.instrumentation.annotations.WithSpan;
-import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -27,6 +25,19 @@ import model.Forum.Orders.CollectiveOrder;
 import model.Forum.Orders.OrderEntry;
 import model.Forum.Orders.OrderItem;
 import model.Users.Roles;
+import orm.Forum.ForumOrderDtos.AddItemsRequest;
+import orm.Forum.ForumOrderDtos.DeliveredRequest;
+import orm.Forum.ForumOrderDtos.EntryRequest;
+import orm.Forum.ForumOrderDtos.EntryView;
+import orm.Forum.ForumOrderDtos.HandoutRequest;
+import orm.Forum.ForumOrderDtos.ItemRequest;
+import orm.Forum.ForumOrderDtos.ItemView;
+import orm.Forum.ForumOrderDtos.OrderRequest;
+import orm.Forum.ForumOrderDtos.OrderView;
+import orm.Forum.ForumOrderDtos.OrderedRequest;
+import orm.Forum.ForumOrderDtos.PaidRequest;
+import orm.Forum.ForumOrderDtos.ReceivedRequest;
+import orm.Forum.ForumOrderDtos.SeenEntry;
 import tools.Telemetry;
 
 /**
@@ -41,130 +52,13 @@ import tools.Telemetry;
 @ApplicationScoped
 public class ForumOrderOrm {
 
-    public static final int MAX_ITEMS = 50;
     public static final int MAX_QUANTITY = 99;
-    static final int TITLE_MAX = 200;
-    static final int DESCRIPTION_MAX = 1000;
-    static final int ITEM_NAME_MAX = 200;
-    static final BigDecimal PRICE_MAX = new BigDecimal("100000");
 
     @Inject
     EntityManager em;
 
     @Inject
     ForumPostOrm forumPostOrm;
-
-    /** One item of a create or update request; items with an id keep their entries. */
-    @RegisterForReflection
-    public static class ItemRequest {
-        public Long id;
-        public String name;
-        public BigDecimal price;
-        /** Optional http(s) link to the item. */
-        public String link;
-    }
-
-    /** Body of POST /forum/order/create and /forum/order/update. */
-    @RegisterForReflection
-    public static class OrderRequest {
-        public String title;
-        public String description;
-        public String link;
-        public LocalDate closingDate;
-        /** Members from Frischling up may add items; null keeps the current setting (false on create). */
-        public Boolean allowMemberItems;
-        public List<ItemRequest> items;
-        /** Update only: items to delete with their entries. Items neither here nor in {@code items} stay. */
-        public List<Long> removedItemIds;
-    }
-
-    /** Body of POST /forum/order/items: items appended to an existing order. */
-    @RegisterForReflection
-    public static class AddItemsRequest {
-        public List<ItemRequest> items;
-    }
-
-    /** Body of PUT /forum/order/entry. Without userId the entry is the caller's own. */
-    @RegisterForReflection
-    public static class EntryRequest {
-        public Long itemId;
-        public Integer quantity;
-        public Long userId;
-    }
-
-    /**
-     * Body of PUT /forum/order/paid: marks all entries of one member. {@code seen} lists the entries
-     * the organizer had on screen; marking them as paid is refused (409) when they changed since.
-     */
-    @RegisterForReflection
-    public static class PaidRequest {
-        public Long userId;
-        public Boolean paid;
-        public List<SeenEntry> seen;
-    }
-
-    /** One entry as the organizer saw it: quantity and price per piece (null without a price). */
-    @RegisterForReflection
-    public static class SeenEntry {
-        public Long itemId;
-        public Integer quantity;
-        public BigDecimal price;
-    }
-
-    /**
-     * Body of PUT /forum/order/ordered: marks items as ordered at the shop (ordered true) or not.
-     * orderedOn defaults to today; trackingLink is an optional http(s) link to the shipment.
-     */
-    @RegisterForReflection
-    public static class OrderedRequest {
-        public List<Long> itemIds;
-        public Boolean ordered;
-        public LocalDate orderedOn;
-        public String trackingLink;
-    }
-
-    /** Body of PUT /forum/order/delivered: marks ordered items as delivered (deliveredOn defaults to today) or not. */
-    @RegisterForReflection
-    public static class DeliveredRequest {
-        public List<Long> itemIds;
-        public Boolean delivered;
-        public LocalDate deliveredOn;
-    }
-
-    /** Body of PUT /forum/order/handout: hands out (or takes back) the delivered entries of one member. */
-    @RegisterForReflection
-    public static class HandoutRequest {
-        public Long userId;
-        public Boolean handedOut;
-    }
-
-    /** Body of PUT /forum/order/received: the caller confirms (or takes back) receipt of their delivered entries. */
-    @RegisterForReflection
-    public static class ReceivedRequest {
-        public Boolean received;
-    }
-
-    /** handedOut: the organizer handed the item out to the member; received: the member confirmed it. */
-    @RegisterForReflection
-    public record EntryView(Long id, Long userId, String userName, int quantity, boolean paid, boolean handedOut,
-            boolean received) { }
-
-    /**
-     * addedById/addedByName: the member who added the item to the open order; null for the organizer's items.
-     * orderedOn: day the organizer ordered it at the shop, null while not ordered; trackingLink: shipment link;
-     * deliveredOn: day it arrived with the organizer, null while not delivered.
-     */
-    @RegisterForReflection
-    public record ItemView(Long id, String name, BigDecimal price, String link, int quantity, Long addedById,
-            String addedByName, LocalDate orderedOn, String trackingLink, LocalDate deliveredOn,
-            List<EntryView> entries) { }
-
-    /** An order as the viewer sees it; the overview (totals per item and member) is built from the items. */
-    @RegisterForReflection
-    public record OrderView(Long id, Long postId, String title, String description, String link,
-            LocalDate closingDate, boolean closed, Long closedAt, Long creatorId, String creatorName,
-            boolean canManage, boolean canJoin, boolean allowMemberItems, boolean canAddItems,
-            List<ItemView> items) { }
 
     // ── Reads ──────────────────────────────────────────────────────────────
 
@@ -258,7 +152,7 @@ public class ForumOrderOrm {
         if (!isPostCreator(post, user.getId()) && !Roles.isModerator(user.getRole())) {
             throw error(403, "Nur der Ersteller des Beitrags kann eine Sammelbestellung anlegen.");
         }
-        String validationError = validate(req);
+        String validationError = ForumOrderValidation.validate(req);
         if (validationError != null) throw error(400, validationError);
         if (req.closingDate != null && req.closingDate.isBefore(CollectiveOrder.today())) {
             throw error(400, "Der Bestellschluss liegt in der Vergangenheit.");
@@ -288,7 +182,7 @@ public class ForumOrderOrm {
     @WithSpan
     public OrderView update(Long orderId, OrderRequest req, User user) {
         CollectiveOrder order = lockManaged(orderId, user);
-        String validationError = validate(req);
+        String validationError = ForumOrderValidation.validate(req);
         if (validationError != null) throw error(400, validationError);
         if (!Objects.equals(req.closingDate, order.getClosingDate()) && req.closingDate != null
                 && req.closingDate.isBefore(CollectiveOrder.today())) {
@@ -310,8 +204,8 @@ public class ForumOrderOrm {
         if (removed.stream().anyMatch(sent::contains)) throw error(400, "Ungültiger Artikel");
         List<OrderItem> unmentioned = existing.values().stream()
                 .filter(item -> !sent.contains(item.getId()) && !removed.contains(item.getId())).toList();
-        if (req.items.size() + unmentioned.size() > MAX_ITEMS) {
-            throw error(400, "Eine Sammelbestellung darf höchstens " + MAX_ITEMS + " Artikel haben.");
+        if (req.items.size() + unmentioned.size() > ForumOrderValidation.MAX_ITEMS) {
+            throw error(400, "Eine Sammelbestellung darf höchstens " + ForumOrderValidation.MAX_ITEMS + " Artikel haben.");
         }
 
         applyFields(order, req);
@@ -526,11 +420,7 @@ public class ForumOrderOrm {
     @WithSpan
     public OrderView setEntry(Long orderId, EntryRequest req, User user) {
         Telemetry.attrs("forum.order.id", orderId, "user.id", user.getId());
-        // Row lock: changes to one order run one after the other (unique item + member entry).
-        CollectiveOrder order = orderId == null ? null : em.find(CollectiveOrder.class, orderId, LockModeType.PESSIMISTIC_WRITE);
-        if (order == null || !canView(order.getPost(), user.getRole())) {
-            throw error(404, "Sammelbestellung nicht gefunden");
-        }
+        CollectiveOrder order = lockVisible(orderId, user);
         if (req == null || req.itemId == null || req.quantity == null) {
             throw error(400, "Artikel und Menge angeben.");
         }
@@ -598,10 +488,7 @@ public class ForumOrderOrm {
     @WithSpan
     public OrderView setReceived(Long orderId, ReceivedRequest req, User user) {
         Telemetry.attrs("forum.order.id", orderId, "user.id", user.getId());
-        CollectiveOrder order = orderId == null ? null : em.find(CollectiveOrder.class, orderId, LockModeType.PESSIMISTIC_WRITE);
-        if (order == null || !canView(order.getPost(), user.getRole())) {
-            throw error(404, "Sammelbestellung nicht gefunden");
-        }
+        CollectiveOrder order = lockVisible(orderId, user);
         if (req == null || req.received == null) {
             throw error(400, "Empfangsstatus angeben.");
         }
@@ -628,20 +515,17 @@ public class ForumOrderOrm {
     @WithSpan
     public OrderView addItems(Long orderId, AddItemsRequest req, User user) {
         Telemetry.attrs("forum.order.id", orderId, "user.id", user.getId());
-        CollectiveOrder order = orderId == null ? null : em.find(CollectiveOrder.class, orderId, LockModeType.PESSIMISTIC_WRITE);
-        if (order == null || !canView(order.getPost(), user.getRole())) {
-            throw error(404, "Sammelbestellung nicht gefunden");
-        }
+        CollectiveOrder order = lockVisible(orderId, user);
         if (!canAddItems(order, user)) {
             if (!canManage(order, user) && order.isClosed()) throw error(409, "Die Sammelbestellung ist geschlossen.");
             throw error(403, "Du kannst dieser Sammelbestellung keine Artikel hinzufügen.");
         }
         if (req == null || req.items == null || req.items.isEmpty()) throw error(400, "Bitte mindestens einen Artikel angeben.");
         List<OrderItem> items = order.getItems();
-        if (items.size() + req.items.size() > MAX_ITEMS) {
-            throw error(400, "Eine Sammelbestellung darf höchstens " + MAX_ITEMS + " Artikel haben.");
+        if (items.size() + req.items.size() > ForumOrderValidation.MAX_ITEMS) {
+            throw error(400, "Eine Sammelbestellung darf höchstens " + ForumOrderValidation.MAX_ITEMS + " Artikel haben.");
         }
-        String validationError = validateItems(req.items);
+        String validationError = ForumOrderValidation.validateItems(req.items);
         if (validationError != null) throw error(400, validationError);
         Set<String> names = new HashSet<>();
         for (OrderItem item : items) names.add(item.getName().toLowerCase(java.util.Locale.ROOT));
@@ -668,10 +552,7 @@ public class ForumOrderOrm {
     @WithSpan
     public OrderView removeItem(Long orderId, Long itemId, User user) {
         Telemetry.attrs("forum.order.id", orderId, "user.id", user.getId());
-        CollectiveOrder order = orderId == null ? null : em.find(CollectiveOrder.class, orderId, LockModeType.PESSIMISTIC_WRITE);
-        if (order == null || !canView(order.getPost(), user.getRole())) {
-            throw error(404, "Sammelbestellung nicht gefunden");
-        }
+        CollectiveOrder order = lockVisible(orderId, user);
         OrderItem item = itemId == null ? null : em.find(OrderItem.class, itemId);
         if (item == null || !item.getCollectiveOrder().getId().equals(order.getId())) {
             throw error(400, "Ungültiger Artikel");
@@ -696,13 +577,22 @@ public class ForumOrderOrm {
 
     // ── Helpers ────────────────────────────────────────────────────────────
 
-    /** Loads and row-locks an order the user may manage: 404 when hidden, 403 when not the organizer. */
-    private CollectiveOrder lockManaged(Long orderId, User user) {
-        Telemetry.attrs("forum.order.id", orderId, "user.id", user.getId());
+    /**
+     * Loads and row-locks an order of a post the user can read, else 404. The lock makes changes
+     * to one order run one after the other (unique item + member entry).
+     */
+    private CollectiveOrder lockVisible(Long orderId, User user) {
         CollectiveOrder order = orderId == null ? null : em.find(CollectiveOrder.class, orderId, LockModeType.PESSIMISTIC_WRITE);
         if (order == null || !canView(order.getPost(), user.getRole())) {
             throw error(404, "Sammelbestellung nicht gefunden");
         }
+        return order;
+    }
+
+    /** Loads and row-locks an order the user may manage: 404 when hidden, 403 when not the organizer. */
+    private CollectiveOrder lockManaged(Long orderId, User user) {
+        Telemetry.attrs("forum.order.id", orderId, "user.id", user.getId());
+        CollectiveOrder order = lockVisible(orderId, user);
         if (!canManage(order, user)) {
             throw error(403, "Nur der Organisator kann die Sammelbestellung verwalten.");
         }
@@ -798,76 +688,10 @@ public class ForumOrderOrm {
         return creator != null && creator.getId().equals(userId);
     }
 
-    /** Same rule as post reads: the category's visibility, Besucher when unset. */
+    /** Same rule as post reads: the category's visibility. */
     private static boolean canView(ForumPost post, String role) {
-        if (post == null || post.getTopic() == null || post.getTopic().getCategory() == null) return false;
-        String visibility = post.getTopic().getCategory().getVisibility();
-        if (visibility == null || visibility.isBlank()) visibility = Roles.VSISITOR;
-        return Roles.hasRequiredRole(role, visibility);
-    }
-
-    /**
-     * Checks and normalises a create or update request in place: trimmed texts, blank optional
-     * texts become null, prices get two decimals.
-     *
-     * @return an error message for the client, or null if the request is valid
-     */
-    static String validate(OrderRequest req) {
-        if (req == null) return "Keine Daten übermittelt.";
-        req.title = clean(req.title);
-        if (req.title == null) return "Bitte einen Titel angeben.";
-        if (req.title.length() > TITLE_MAX) return "Der Titel darf höchstens " + TITLE_MAX + " Zeichen lang sein.";
-        req.description = clean(req.description);
-        if (req.description != null && req.description.length() > DESCRIPTION_MAX) {
-            return "Die Beschreibung darf höchstens " + DESCRIPTION_MAX + " Zeichen lang sein.";
-        }
-        req.link = req.link == null || req.link.isBlank() ? null : req.link.trim();
-        if (req.link != null) {
-            String linkError = ForumPollOrm.linkError(req.link);
-            if (linkError != null) return linkError;
-        }
-        if (req.items == null || req.items.isEmpty()) return "Bitte mindestens einen Artikel angeben.";
-        if (req.items.size() > MAX_ITEMS) return "Eine Sammelbestellung darf höchstens " + MAX_ITEMS + " Artikel haben.";
-        return validateItems(req.items);
-    }
-
-    /** Checks and normalises items in place (see {@link #validate}); null if they are valid. */
-    static String validateItems(List<ItemRequest> items) {
-        Set<Long> ids = new HashSet<>();
-        for (ItemRequest item : items) {
-            if (item == null) return "Ungültiger Artikel";
-            if (item.id != null && !ids.add(item.id)) return "Ungültiger Artikel";
-            item.name = clean(item.name);
-            if (item.name == null) return "Jeder Artikel braucht einen Namen.";
-            if (item.name.length() > ITEM_NAME_MAX) {
-                return "Ein Artikelname darf höchstens " + ITEM_NAME_MAX + " Zeichen lang sein.";
-            }
-            if (item.price != null) {
-                if (item.price.signum() < 0 || item.price.compareTo(PRICE_MAX) > 0) {
-                    return "Der Preis muss zwischen 0 und " + PRICE_MAX.toPlainString() + " € liegen.";
-                }
-                if (item.price.stripTrailingZeros().scale() > 2) return "Preise haben höchstens zwei Nachkommastellen.";
-                item.price = item.price.setScale(2, RoundingMode.UNNECESSARY);
-            }
-            item.link = item.link == null || item.link.isBlank() ? null : item.link.trim();
-            if (item.link != null) {
-                String linkError = ForumPollOrm.linkError(item.link);
-                if (linkError != null) return linkError;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Plain text like every other non-HTML field (see {@link tools.HtmlSanitizer#plainText}): tags
-     * stripped, control characters removed (line breaks stay), trimmed; null when blank.
-     */
-    private static String clean(String text) {
-        if (text == null) return null;
-        String cleaned = tools.HtmlSanitizer.plainText(text.replaceAll("[\\p{Cntrl}&&[^\\r\\n\\t]]", ""));
-        if (cleaned == null) return null;
-        cleaned = cleaned.strip();
-        return cleaned.isEmpty() ? null : cleaned;
+        return post != null && post.getTopic() != null && post.getTopic().getCategory() != null
+                && post.getTopic().getCategory().isVisibleTo(role);
     }
 
     private static WebApplicationException error(int status, String message) {

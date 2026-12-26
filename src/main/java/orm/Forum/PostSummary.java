@@ -16,7 +16,7 @@ public record PostSummary(Long id, String title, String creator, String creatorP
         return new PostSummary((Long) row[0], (String) row[1], row[2] != null ? (String) row[2] : "deleted",
                 (String) row[3], (Long) row[4], (Long) row[5], (Long) row[6], (Long) row[7], (Long) row[8],
                 (Long) row[9], (Long) row[10], (String) row[11], (Long) row[12], (String) row[13],
-                row[14] != null ? (Long) row[14] : (Long) row[4], Boolean.TRUE.equals(row[15]),
+                (Long) row[14], Boolean.TRUE.equals(row[15]),
                 Boolean.TRUE.equals(row[16]), null, null, false);
     }
 

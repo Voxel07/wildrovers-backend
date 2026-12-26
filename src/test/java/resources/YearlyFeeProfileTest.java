@@ -20,8 +20,8 @@ class YearlyFeeProfileTest {
     @Transactional
     void setup() {
         if (em.find(model.User.class, 960L) == null) {
-            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
-                    + "VALUES (960,'fee-paid@test.local','feePaidUser','test1234','Fee','Paid','Mitglied',true,0,false,false)")
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
+                    + "VALUES (960,'fee-paid@test.local','feePaidUser','Fee','Paid','Mitglied',true,0,false,false)")
                     .execute();
         }
         em.createNativeStatement("DELETE FROM YEARLY_FEE WHERE user_id = 960").execute();

@@ -39,6 +39,9 @@ public class ForumImageResource {
     ForumImageStore imageStore;
 
     @Inject
+    tools.ForumImageUrls imageUrls;
+
+    @Inject
     EntityManager em;
 
     @Inject
@@ -62,7 +65,7 @@ public class ForumImageResource {
             return Response.status(400).entity("Ungültiger Pfad").build();
         }
 
-        boolean signed = imageStore.verify(postId, variant, filename, exp, sig);
+        boolean signed = imageUrls.verify(postId, variant, filename, exp, sig);
         String cacheControl;
         Long tmpOwner = ForumImageStore.tmpOwner(postId);
         if (tmpOwner != null) {
@@ -86,8 +89,7 @@ public class ForumImageResource {
                 // Unknown or deleted post: never serve its files.
                 return Response.status(404).entity("Bild nicht gefunden").build();
             }
-            String required = visibility.getFirst() == null || visibility.getFirst().isBlank()
-                    ? Roles.VSISITOR : visibility.getFirst();
+            String required = visibility.getFirst();
             if (Roles.VSISITOR.equals(required)) {
                 cacheControl = "public, max-age=86400";
             } else {

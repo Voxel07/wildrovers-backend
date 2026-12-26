@@ -33,9 +33,7 @@ public class ForumImageAccess {
                     "SELECT p.id, c.visibility FROM ForumPost p JOIN p.topic t JOIN t.category c WHERE p.id IN :ids",
                     Object[].class).setParameter("ids", missing).getResultList();
             for (Object[] row : rows) {
-                String required = (String) row[1];
-                if (required == null || required.isBlank()) required = Roles.VSISITOR;
-                readable.put((Long) row[0], Roles.hasRequiredRole(role, required));
+                readable.put((Long) row[0], Roles.hasRequiredRole(role, (String) row[1]));
             }
         }
         Set<Long> result = new HashSet<>();

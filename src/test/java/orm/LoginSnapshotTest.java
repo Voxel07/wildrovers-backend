@@ -19,7 +19,7 @@ class LoginSnapshotTest {
             QuarkusTransaction.requiringNew().run(() -> {
                 User user = new User();
                 user.setUserName("snapshot-race"); user.setEmail("snapshot-race@example.test");
-                user.setPassword("verified-hash"); user.setFirstName("F"); user.setLastName("L");
+                user.setFirstName("F"); user.setLastName("L");
                 user.setRole("Besucher"); user.setIsActive(true); user.setIsBlocked(false);
                 em.persist(user);
                 Secret secret = new Secret(); secret.setUser(user); secret.setPassword("verified-hash");

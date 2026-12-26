@@ -231,7 +231,8 @@ public class TreasuryOrm {
     @CacheInvalidateAll(cacheName = "team-members")
     @WithSpan
     public boolean delete(Long id) {
-        TreasuryEntry entry = em.find(TreasuryEntry.class, id);
+        // Locked like in update, so the fee mark released here is the one the booking has now.
+        TreasuryEntry entry = em.find(TreasuryEntry.class, id, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         if (entry == null) return false;
         if (entry.isFeeMarked() && isMemberFee(entry)) {
             releaseFeeMark(entry);

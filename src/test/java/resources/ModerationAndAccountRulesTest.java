@@ -70,8 +70,8 @@ class ModerationAndAccountRulesTest {
     }
 
     private static String user(long id, String name, String role) {
-        return "INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
-                + id + ",'" + name + "@t.l','" + name + "','test1234','Rules','Test','" + role + "',true,0,true,false)";
+        return "INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
+                + id + ",'" + name + "@t.l','" + name + "','Rules','Test','" + role + "',true,0,true,false)";
     }
 
     private static String category(long id, String name, String visibility) {
@@ -219,7 +219,7 @@ class ModerationAndAccountRulesTest {
         event("RulesRunning", noon.minusDays(2), noon.plusDays(1));
         event("RulesToday", Time.today().atStartOfDay(), null);
         event("RulesOver", noon.minusDays(3), noon.minusDays(1));
-        List<String> titles = events.getUpcomingEvents(1000, false).stream().map(Event::getTitle).toList();
+        List<String> titles = events.upcomingEvents(1000).stream().map(EventOrm.EventRow::title).toList();
         assertTrue(titles.contains("RulesRunning") && titles.contains("RulesToday"), titles::toString);
         assertFalse(titles.contains("RulesOver"));
     }

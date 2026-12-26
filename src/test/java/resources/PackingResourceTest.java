@@ -1,7 +1,6 @@
 package resources;
 
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.security.TestSecurity;
 import io.restassured.http.ContentType;
 import jakarta.inject.Inject;
@@ -9,6 +8,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 import model.Event;
 import model.User;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import orm.PackingOrm;
@@ -29,7 +29,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.hamcrest.Matchers.nullValue;
 
 @QuarkusTest
-@TestProfile(EventResourceTest.Profile.class)
 class PackingResourceTest {
     private static final long OWNER = 620;
     private static final long TEAMMATE = 621;
@@ -38,6 +37,13 @@ class PackingResourceTest {
 
     @Inject EntityManager em;
     @Inject PackingOrm packing;
+
+    /** Events keep their creators from being deleted by other test classes of the same application. */
+    @AfterEach @Transactional
+    void removeEvents() {
+        em.createNativeStatement("DELETE FROM \"EVENT_ATTENDANCES\"").execute();
+        em.createNativeStatement("DELETE FROM \"EVENT\"").execute();
+    }
 
     @BeforeEach
     @Transactional
@@ -63,8 +69,8 @@ class PackingResourceTest {
     private void addUser(long id, String name, String role) {
         em.createNativeStatement("""
                 INSERT INTO "USER"
-                (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
-                VALUES (:id,:email,:name,'test1234','Packing','Test',:role,true,0,false,false)
+                (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
+                VALUES (:id,:email,:name,'Packing','Test',:role,true,0,false,false)
                 """).setParameter("id", id).setParameter("email", name + "@t.l")
                 .setParameter("name", name).setParameter("role", role).execute();
     }

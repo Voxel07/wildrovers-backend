@@ -66,6 +66,34 @@ public class GalleryResource {
         }
     }
 
+    /**
+     * Sanitises the user-editable fields in place and validates them.
+     *
+     * @return an error message for the client, or null if the input is valid
+     */
+    private String cleanAndValidate(Gallery gallery) {
+        gallery.setTitle(htmlSanitizer.sanitizeTitle(gallery.getTitle()));
+        gallery.setLocation(htmlSanitizer.sanitizeTitle(gallery.getLocation()));
+        gallery.setUrl(gallery.getUrl() == null ? null : gallery.getUrl().trim());
+        if (!validAlbumUrl(gallery.getUrl())) {
+            return "Eine gültige HTTPS-URL des Fotoalbums ist erforderlich.";
+        }
+        if (gallery.getTitle().isBlank() || gallery.getLocation().isBlank() || gallery.getDate() == null) {
+            return "Alle Felder müssen ausgefüllt sein.";
+        }
+        return null;
+    }
+
+    /** The change is committed: a failed notification must not report it as failed. */
+    private void notifyGallery(String action, Gallery album, Long actorId) {
+        try {
+            notificationService.record("GALLERY", action, album.getId(), album.getTitle(),
+                    frontendUrl + "/galerie", null, false, actorId);
+        } catch (Exception e) {
+            Telemetry.warn("Recording a gallery notification failed", e, "gallery.id", album.getId());
+        }
+    }
+
     @GET
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
@@ -126,23 +154,14 @@ public class GalleryResource {
         AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "Gallery",
                 gallery.getTitle());
 
-        // Sanitize user inputs
-        gallery.setTitle(htmlSanitizer.sanitizeTitle(gallery.getTitle()));
-        gallery.setLocation(htmlSanitizer.sanitizeTitle(gallery.getLocation()));
-        gallery.setUrl(gallery.getUrl() == null ? null : gallery.getUrl().trim());
-        if (!validAlbumUrl(gallery.getUrl())) {
-            return Response.status(400).entity("Eine gültige HTTPS-URL des Fotoalbums ist erforderlich.").build();
-        }
-
-        // Basic validation
-        if (gallery.getTitle().isBlank() || gallery.getUrl().isBlank() || gallery.getLocation().isBlank() || gallery.getDate() == null) {
-            return Response.status(400).entity("Alle Felder müssen ausgefüllt sein.").build();
+        String error = cleanAndValidate(gallery);
+        if (error != null) {
+            return Response.status(400).entity(error).build();
         }
 
         try {
             Gallery created = galleryOrm.addGallery(gallery, user.getId());
-            notificationService.record("GALLERY", "CREATED", created.getId(), created.getTitle(),
-                    frontendUrl + "/galerie", null, false, user.getId());
+            notifyGallery("CREATED", created, user.getId());
             return Response.status(201).entity(created).build();
         } catch (Exception e) {
             Telemetry.error("Creating gallery failed", e);
@@ -175,20 +194,19 @@ public class GalleryResource {
                     .build();
         }
 
-        String albumUrl = gallery.getUrl() == null ? null : gallery.getUrl().trim();
-        if (!validAlbumUrl(albumUrl)) {
-            return Response.status(400).entity("Eine gültige HTTPS-URL des Fotoalbums ist erforderlich.").build();
-        }
         // Validate before changing the managed entity.
-        existing.setTitle(htmlSanitizer.sanitizeTitle(gallery.getTitle()));
-        existing.setLocation(htmlSanitizer.sanitizeTitle(gallery.getLocation()));
-        existing.setUrl(albumUrl);
+        String error = cleanAndValidate(gallery);
+        if (error != null) {
+            return Response.status(400).entity(error).build();
+        }
+        existing.setTitle(gallery.getTitle());
+        existing.setLocation(gallery.getLocation());
+        existing.setUrl(gallery.getUrl());
         existing.setDate(gallery.getDate());
 
         try {
             Gallery updated = galleryOrm.updateGallery(existing);
-            notificationService.record("GALLERY", "UPDATED", updated.getId(), updated.getTitle(),
-                    frontendUrl + "/galerie", null, false, user.getId());
+            notifyGallery("UPDATED", updated, user.getId());
             return Response.ok(updated).build();
         } catch (Exception e) {
             Telemetry.error("Updating gallery failed", e);
@@ -222,8 +240,7 @@ public class GalleryResource {
 
         try {
             galleryOrm.deleteGallery(id);
-            notificationService.record("GALLERY", "DELETED", id, existing.getTitle(),
-                    frontendUrl + "/galerie", null, false, user.getId());
+            notifyGallery("DELETED", existing, user.getId());
             return Response.ok().entity("Galerie gelöscht").build();
         } catch (Exception e) {
             Telemetry.error("Deleting gallery failed", e);

@@ -74,6 +74,10 @@ public class Polls {
     @jakarta.persistence.Transient
     private boolean closingDateProvided;
 
+    /** Whether the request named the options: an update without them must not delete them all. */
+    @jakarta.persistence.Transient
+    private boolean optionsProvided;
+
     public Long getCreatorId() {
         return creatorId;
     }
@@ -176,6 +180,11 @@ public class Polls {
 
     public void setOptions(List<PollOptions> options) {
         this.options = options;
+        this.optionsProvided = true;
+    }
+
+    public boolean optionsProvided() {
+        return optionsProvided;
     }
 
     public List<User> getVotedUsers() {

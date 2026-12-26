@@ -2,7 +2,7 @@ package resources;
 
 import io.quarkus.cache.Cache;
 import io.quarkus.cache.CacheName;
-import io.quarkus.elytron.security.common.BcryptUtil;
+import tools.TestPasswords;
 import io.quarkus.mailer.Mail;
 import io.quarkus.mailer.MockMailbox;
 import io.quarkus.test.junit.QuarkusTest;
@@ -14,6 +14,7 @@ import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 import orm.Secrets.SecretOrm;
+import orm.OidcAccounts;
 import orm.UserOrm;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,11 +32,11 @@ import java.util.regex.Pattern;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.CoreMatchers.containsString;
-import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -52,6 +53,7 @@ class AuditFixesTest {
     @Inject MockMailbox mailbox;
     @Inject SecretOrm secretOrm;
     @Inject UserOrm userOrm;
+    @Inject OidcAccounts oidcAccounts;
     @Inject EmailQuotaService quota;
     @Inject AccountSnapshotCache accountSnapshots;
     @Inject @CacheName("team-members") Cache teamMembers;
@@ -61,30 +63,31 @@ class AuditFixesTest {
     void setup() {
         mailbox.clear();
         clear();
-        String hash12 = BcryptUtil.bcryptHash("test1234", 12);
-        String hash10 = BcryptUtil.bcryptHash("test1234", 10);
-        String user = "INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ";
+        String hash12 = TestPasswords.hash("test1234", 12);
+        String hash10 = TestPasswords.hash("test1234", 10);
+        String user = "INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ";
         em.createNativeStatement(user
-                + "(9400,'audit-admin@test.local','auditAdmin','test1234','Audit','Admin','Admin',true,0,true,false),"
-                + "(9401,'audit-creator@test.local','auditCreator','test1234','Audit','Creator','Mitglied',true,0,false,false),"
-                + "(9402,'audit-visitor@test.local','auditVisitor','test1234','Audit','Visitor','Besucher',true,0,false,false),"
-                + "(9403,'audit-board@test.local','auditBoard','test1234','Audit','Board','Vorstand',true,0,true,false),"
-                + "(9404,'audit-blocked@test.local','auditBlocked','test1234','Audit','Blocked','Mitglied',true,0,false,true),"
-                + "(9405,'audit-hash@test.local','auditHash','test1234','Audit','Hash','Besucher',true,0,false,false),"
-                + "(9406,'audit-legacy@test.local','auditLegacy','test1234','Audit','Legacy','Besucher',true,0,false,false),"
-                + "(9407,'audit-email@test.local','auditEmail','test1234','Audit','Email','Besucher',true,0,false,false),"
-                + "(9408,'x@audit.test','plainname','test1234','Audit','Plain','Besucher',true,0,false,false),"
-                + "(9409,'audit-decoy@test.local','x@audit.test','test1234','Audit','Decoy','Besucher',true,0,false,false),"
-                + "(9410,'audit-team@test.local','auditTeam','test1234','Audit','Team','Frischling',true,0,false,false)").execute();
+                + "(9400,'audit-admin@test.local','auditAdmin','Audit','Admin','Admin',true,0,true,false),"
+                + "(9401,'audit-creator@test.local','auditCreator','Audit','Creator','Mitglied',true,0,false,false),"
+                + "(9402,'audit-visitor@test.local','auditVisitor','Audit','Visitor','Besucher',true,0,false,false),"
+                + "(9403,'audit-board@test.local','auditBoard','Audit','Board','Vorstand',true,0,true,false),"
+                + "(9404,'audit-blocked@test.local','auditBlocked','Audit','Blocked','Mitglied',true,0,false,true),"
+                + "(9405,'audit-hash@test.local','auditHash','Audit','Hash','Besucher',true,0,false,false),"
+                + "(9406,'audit-legacy@test.local','auditLegacy','Audit','Legacy','Besucher',true,0,false,false),"
+                + "(9407,'audit-email@test.local','auditEmail','Audit','Email','Besucher',true,0,false,false),"
+                + "(9408,'x@audit.test','plainname','Audit','Plain','Besucher',true,0,false,false),"
+                + "(9409,'audit-decoy@test.local','x@audit.test','Audit','Decoy','Besucher',true,0,false,false),"
+                + "(9410,'audit-team@test.local','auditTeam','Audit','Team','Frischling',true,0,false,false)").execute();
         em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES "
                 + "(9400,'x',true,'a0',0,9400),(9401,'x',true,'a1',0,9401),(9402,'x',true,'a2',0,9402),(9403,'x',true,'a3',0,9403),"
                 + "(9404,'x',true,'a4',0,9404),(9405,:h10,true,'a5',0,9405),(9407,'x',true,'a7',0,9407),"
                 + "(9408,:h12,true,'a8',0,9408),(9409,:hDecoy,true,'a9',0,9409),(9410,'x',true,'aa',0,9410)")
                 .setParameter("h10", hash10).setParameter("h12", hash12)
-                .setParameter("hDecoy", BcryptUtil.bcryptHash("decoy-pass", 12)).execute();
-        // A verification code issued before codes were hashed: plain six digits, still pending.
-        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES (9406,:p,false,'123456',:now,9406)")
-                .setParameter("p", hash12).setParameter("now", System.currentTimeMillis()).execute();
+                .setParameter("hDecoy", TestPasswords.hash("decoy-pass", 12)).execute();
+        // A pending verification code.
+        em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES (9406,:p,false,:code,:now,9406)")
+                .setParameter("p", hash12).setParameter("code", SecretOrm.hashVerificationCode("123456"))
+                .setParameter("now", System.currentTimeMillis()).execute();
 
         em.createNativeStatement("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES "
                 + "(9400,'AuditPublic',0,2,9400,'Besucher',9401),(9401,'AuditMembers',0,1,9401,'Mitglied',9400),(9402,'AuditEmptyCat',0,0,9402,'Besucher',9401)").execute();
@@ -446,13 +449,13 @@ class AuditFixesTest {
 
     @Test
     void byDefaultAFirstOidcLoginLinksTheLocalAccountWithTheSameEmail() {
-        UserOrm.OidcResolution resolution = userOrm.resolveOidcUser(new UserOrm.OidcProfile("https://idp.test/", "sub-9407",
+        OidcAccounts.OidcResolution resolution = oidcAccounts.resolveOidcUser(new OidcAccounts.OidcProfile("https://idp.test/", "sub-9407",
                 "auditEmail", "audit-email@test.local", true, "A", "B"), "Besucher");
         assertNotNull(resolution.user());
         assertEquals(9407L, resolution.user().getId());
     }
 
-    // ── A12: hashed verification codes, legacy plain codes, attempts under parallel guesses ──
+    // ── A12: hashed verification codes, attempts under parallel guesses ──
 
     @Test
     void aMailedCodeVerifiesAgainstItsHash() {
@@ -469,7 +472,8 @@ class AuditFixesTest {
     }
 
     @Test
-    void aPlainSixDigitCodeFromBeforeTheUpgradeStillWorks() {
+    void onlyTheRightCodeVerifiesAndAStoredPlainCodeDoesNot() {
+        assertFalse(SecretOrm.codeMatches("123456", "123456"));
         given().contentType(ContentType.JSON).body(Map.of("email", "audit-legacy@test.local", "code", "654321"))
                 .post("/secrets/verify").then().statusCode(400);
         given().contentType(ContentType.JSON).body(Map.of("email", "audit-legacy@test.local", "code", "123456"))

@@ -29,7 +29,7 @@ public class NotificationPurge {
 
     /** 04:30 Europe/Berlin by default (see NOTIFICATION_PURGE_CRON). */
     @Scheduled(cron = "${notification.purge.cron:0 30 4 * * ?}",
-            timeZone = "${notification.time-zone:Europe/Berlin}",
+            timeZone = "Europe/Berlin",
             concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void scheduledPurge() {
         try {

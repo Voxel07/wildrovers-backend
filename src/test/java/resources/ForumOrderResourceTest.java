@@ -1,7 +1,7 @@
 package resources;
 
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.elytron.security.common.BcryptUtil;
+import tools.TestPasswords;
 import io.restassured.http.ContentType;
 import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
@@ -48,10 +48,10 @@ class ForumOrderResourceTest {
     }
 
     private void insertUser(long id, String name, String role) {
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
-                + id + ",'" + name + "@t.l','" + name + "','test1234','Order','Test','" + role + "',true,0,false,false)").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
+                + id + ",'" + name + "@t.l','" + name + "','Order','Test','" + role + "',true,0,false,false)").execute();
         em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES ("
-                + id + ",:pw,true,'v-" + name + "'," + id + ")").setParameter("pw", BcryptUtil.bcryptHash("test1234")).execute();
+                + id + ",:pw,true,'v-" + name + "'," + id + ")").setParameter("pw", TestPasswords.hash("test1234")).execute();
     }
 
     private static final String HOODIE_ORDER = "{\"title\":\"Hoodies\",\"description\":\"Bis Freitag\",\"items\":["

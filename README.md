@@ -1,16 +1,24 @@
 # WildRovers Backend
 
-This project uses Quarkus, the Supersonic Subatomic Java Framework.
+The REST API behind the homepage of the Wild Rovers team (wild-rovers.de): accounts and roles, forum
+with polls and collective orders, events and packing lists, gallery links, Teamkasse and fees, team
+rules and notifications. It is a Quarkus application on MariaDB; access is limited by role.
 
-If you want to learn more about Quarkus, please visit its website: https://quarkus.io/ .
+Code in `src/main/java`:
+
+| Package | Content |
+| --- | --- |
+| `resources` | REST endpoints |
+| `orm` | database access and the rules that go with it |
+| `model` | JPA entities and request or response objects |
+| `helper` | authentication, request filters and response handling |
+| `tools` | services used across the areas: mail, notifications, images, calendar sync, rate limits, telemetry |
 
 ## Build requirements
 
 Use JDK 25 and the checked-in Maven wrapper (`./mvnw` or `mvnw.cmd` on Windows).
-The wrapper pins Maven 3.9.16, whose bundled libraries avoid the deprecated
-`sun.misc.Unsafe` calls made by Maven 3.9.9 on this JDK. `.mvn/jvm.config`
-enables native access for Maven's Jansi console library, including when Quarkus
-launches the wrapper as a subprocess in dev mode.
+`.mvn/jvm.config` enables native access for Maven's Jansi console library,
+including when Quarkus launches the wrapper as a subprocess in dev mode.
 
 ## Running the application in dev mode
 
@@ -49,7 +57,7 @@ Or, if you don't have GraalVM installed, you can run the native executable build
 ./mvnw package -Pnative -Dquarkus.native.container-build=true
 ```
 
-You can then execute your native executable with: `./target/getting-started-1.0.0-SNAPSHOT-runner`
+You can then execute your native executable with: `./target/wildrovers-backend-1.0.0-SNAPSHOT-runner`
 
 If you want to learn more about building native executables, please consult https://quarkus.io/guides/maven-tooling.html.
 
@@ -122,18 +130,15 @@ described in [migrations/README.md](migrations/README.md).
 
 ## DIY Calendar
 
-Apply `migrations/2026-12-02_diy_calendar.sql` followed by
-`migrations/2026-12-02_diy_calendar_target.sql` before deploying the backend.
 Set `DIY_CALENDAR_URL` to the DIY Calendar origin reachable from the backend.
 In DIY Calendar, open **Calendars**, choose **API token** on the target
 calendar, and copy its ID into `DIY_CALENDAR_ID` and its token into
 `DIY_CALENDAR_TOKEN`. The instance's admin token also works. The default ID is `shared`.
 Leave the URL and token empty to run without calendar sync.
 
-The first sync also publishes upcoming Wild Rovers events. Changing the
-target applies to new calendar links. Already linked events still use their
-original calendar and require a credential with access to it. An admin token
-can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
+Changing the target applies to new calendar links.
+Already linked events still use their original calendar and require a credential
+with access to it. An admin token can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
 
 ## Security configuration
 
@@ -160,16 +165,12 @@ can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
   50 per account across all addresses, per 15 minutes). One address gets at most 2 mails of one type
   (password reset, verification, "account exists", e-mail change) per hour.
 * **Passwords.** New password hashes use bcrypt cost 12; older hashes are upgraded at the next successful
-  password login. Signup verification codes are stored as a SHA-256 hash (plain six-digit values from before
-  the upgrade are still accepted until they expire).
+  password login. Signup verification codes are stored as a SHA-256 hash.
 * **Logout.** Access tokens carry the id of their login session (`sid`); logging out revokes that id in
-  memory for the lifetime of an access token. Another instance honours the logout when the token expires.
+  memory for the lifetime of an access token.
 
 ## Performance configuration
 
-* **Migration.** Apply `migrations/2026-12-14_audit_fixes.sql` before deploying: it adds the indexes the
-  notification jobs, the forum feed, the yearly fees and the packing-list match use, and trims
-  `PACKING_LIST.name` and `EVENT.title` (packing lists are matched to events by plain equality now).
 * **Database pool.** `DB_POOL_MAX` (default 16) is the largest number of database connections; the pool keeps
   at least 2. bcrypt, image decoding, webhook DNS checks and calendar calls never hold a connection.
 * **Tracing.** `OTEL_SAMPLE_RATIO` (default `0.1`) is the share of requests whose traces are exported. A trace
@@ -178,7 +179,7 @@ can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
   background jobs (`scheduled_methods*`) and the caches (`cache_*`).
 * **Notification purge.** Every night at 04:30 (Europe/Berlin; `NOTIFICATION_PURGE_CRON`, Quartz syntax)
   notifications older than `NOTIFICATION_RETENTION_DAYS` (default 180) are deleted in batches of 1000.
-  Webhook delivery now runs every 15 s by default (`NOTIFICATION_WEBHOOK_DELIVERY_INTERVAL`, was 5 s).
+  Webhooks are delivered every 15 s by default (`NOTIFICATION_WEBHOOK_DELIVERY_INTERVAL`).
 * **Calendar sync.** Saving an event only queues the calendar update; one background worker sends it. The
   scheduler still retries changes that failed.
 * **Memory.** The native image runs with `-Xmx640m` inside the 1 GB container limit (`BACKEND_MAX_HEAP` and
@@ -188,37 +189,15 @@ can access both calendars. Edits flow from Wild Rovers to DIY Calendar.
   total kept in memory (re-read from disk by the nightly image cleanup), so run a single backend instance per
   upload volume.
 
-# About this Project
-This is the backend for the www.wild-rovers.de homepage. It provides bunch of Rest endpoinst witch are secured by a role based system.
-
-## Functinality
-### User Management
-### Forum
-
-## Model Structure
-The models serve multiple purposes thats why they are structured the following way
-```
-    @NotBlank(message = "The Password must not be blank or empty") //Hybernate validator
-    @Length(min = 3, max=5)
-
-    @Password //Quarkus Security
-
-    @Column(name = "password") //SQL ORM Mapping
-    private String password;
-```
-
 # Upload storage
 
-See [upload limits, backups and recovery](docs/uploads-backup.md). Apply
-`migrations/2026-10-22_review_small_fixes.sql` after the medium-fixes migration and
-before deploying this backend: answer `editDate` is now epoch milliseconds and
-the unused `FORUM_PICTURE` table is archived and retired. Set
+See [upload limits, backups and recovery](docs/uploads-backup.md). Set
 `IMMICH_ALLOWED_HOST` to restrict album links to the exact Immich hostname.
 
 
 ### Single backend instance
 
-Run exactly one backend instance (Java OR Rust, never both and never two replicas)
+Run exactly one backend instance (never two replicas)
 against a given database and uploads directory at a time. Rate limits, the account
 snapshot cache, the revoked-session cache and forum image quota totals are
 per-process and are not coordinated between instances.

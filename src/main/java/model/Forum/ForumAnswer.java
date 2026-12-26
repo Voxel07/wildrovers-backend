@@ -71,18 +71,6 @@ public class ForumAnswer {
     private User editor;
 
 
-    /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
-    @com.fasterxml.jackson.annotation.JsonCreator
-    public ForumAnswer(){}
-
-    public ForumAnswer(String content, Long creationDate, Long editDate, Long likes, Long dislikes) {
-        this.content = content;
-        this.creationDate = creationDate;
-        this.editDate = editDate;
-        this.likes = likes;
-        this.dislikes = dislikes;
-    }
-
     public Long getId() {
         return id;
     }

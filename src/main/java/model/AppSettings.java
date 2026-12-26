@@ -7,7 +7,7 @@ import jakarta.persistence.Table;
 
 /**
  * Single-row settings table (id = 1 always).
- * Hibernate auto-creates/updates the table via schema-management.strategy=update.
+ * Production only validates the schema, so changes to this table need a migration.
  */
 @Entity
 @Table(name = "APP_SETTINGS")

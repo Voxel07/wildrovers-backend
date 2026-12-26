@@ -170,8 +170,8 @@ class NotificationSchedulerTest {
 
     private void insertUserIfMissing(Long id, String username, String email) {
         if (em.find(User.class, id) == null) {
-            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
-                    + "VALUES (:id,:email,:username,'test1234','Mail','Test','Mitglied',true,0,false,false)")
+            em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
+                    + "VALUES (:id,:email,:username,'Mail','Test','Mitglied',true,0,false,false)")
                     .setParameter("id", id)
                     .setParameter("email", email)
                     .setParameter("username", username)

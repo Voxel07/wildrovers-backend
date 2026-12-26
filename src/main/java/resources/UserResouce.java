@@ -24,9 +24,14 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.annotation.security.PermitAll;
 import jakarta.annotation.security.RolesAllowed;
+import helper.AccountSnapshotCache;
 import model.User;
+import model.Users.Credentials;
+import orm.AccountDeletion;
 import orm.UserOrm;
-import orm.Forum.ForumPostOrm;
+import orm.UserStatistics;
+import tools.ProfileImageStore;
+import tools.ProfileImageStore.Kind;
 import tools.SignupSettings;
 import tools.AuditLogger;
 import model.Users.Roles;
@@ -36,15 +41,10 @@ import jakarta.ws.rs.DefaultValue;
 //Sicherheits Zeug
 // Validator
 import jakarta.validation.Valid;
-import jakarta.validation.Validator;
 import jakarta.ws.rs.PathParam;
-import org.eclipse.microprofile.config.inject.ConfigProperty;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.image.BufferedImage;
 import java.io.File;
-import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.util.Locale;
+import java.util.function.BiConsumer;
 import tools.Telemetry;
 
 @Path("/user")
@@ -55,7 +55,16 @@ public class UserResouce {
     UserOrm userOrm;
 
     @Inject
-    ForumPostOrm forumPostOrm;
+    UserStatistics statistics;
+
+    @Inject
+    AccountDeletion accountDeletion;
+
+    @Inject
+    ProfileImageStore profileImages;
+
+    @Inject
+    AccountSnapshotCache accountSnapshots;
 
     @Inject
     SignupSettings signupSettings;
@@ -72,19 +81,9 @@ public class UserResouce {
     @Inject
     tools.ImageDecodeGate imageDecodeGate;
 
-    @ConfigProperty(name = "user.photos.upload-dir", defaultValue = "${user.home}/wildrovers-uploads/user-photos")
-    String uploadDir;
-
-    @ConfigProperty(name = "user.backgrounds.upload-dir", defaultValue = "${user.home}/wildrovers-uploads/profile-backgrounds")
-    String backgroundUploadDir;
-
-
-
-    @Inject
-    Validator validator;
 
     /**
-     * The current account. Activity counters cost five queries, so they are only
+     * The current account. Activity counters cost several queries, so they are only
      * computed with {@code ?stats=true} (the profile page).
      */
     @GET
@@ -98,35 +97,14 @@ public class UserResouce {
         }
         user.setPendingEmail(userOrm.findPendingEmail(user.getId()));
         // The account comes from findById, which does not compute the yearly-fee fields.
-        userOrm.populateYearlyFees(user);
+        statistics.populateYearlyFees(user);
         if (!stats) {
             return Response.ok(user).build();
         }
-        user.setEventsAttended(userOrm.getEventsAttendedCount(user.getId()));
-        user.setEventsAttendedByYear(userOrm.getEventsAttendedByYear(user.getId()));
-        user.setAttendedEvents(userOrm.getAttendedEvents(user.getId()));
-        user.setForumPostCount(userOrm.getForumPostCount(user.getId()));
-        user.setForumAnswerCount(userOrm.getForumAnswerCount(user.getId()));
-        user.setForumTopicCount(userOrm.getForumTopicCount(user.getId()));
-        user.setForumCategoryCount(userOrm.getForumCategoryCount(user.getId()));
+        statistics.populateActivity(user);
+        user.setEventsAttendedByYear(statistics.getEventsAttendedByYear(user.getId()));
+        user.setAttendedEvents(statistics.getAttendedEvents(user.getId()));
         return Response.ok(user).build();
-    }
-
-    @GET
-    @RolesAllowed({ "Admin", "Vorstand" })
-    @Produces(MediaType.APPLICATION_JSON)
-    @Consumes(MediaType.APPLICATION_JSON)
-    public List<User> getUser(@QueryParam("userId") Long userId, @QueryParam("username") String userName) {
-        if (userId != null) {
-            Telemetry.attrs("user.query", "id", "user.id", userId);
-            return userOrm.getUserById(userId);
-        } else if (userName != null) {
-            Telemetry.attrs("user.query", "username", "user.name", userName);
-            return userOrm.getUserByUsername(userName);
-        } else {
-            Telemetry.attr("user.query", "all");
-            return userOrm.getUsers();
-        }
     }
 
     @GET
@@ -144,7 +122,7 @@ public class UserResouce {
         if (query != null && query.length() > 100) {
             return Response.status(400).entity("Der Suchbegriff darf höchstens 100 Zeichen lang sein.").build();
         }
-        return Response.ok(userOrm.getAdminUserPage(page, size, eventYear, query))
+        return Response.ok(statistics.getAdminUserPage(page, size, eventYear, query))
                 .header("Cache-Control", "private, no-store").build();
     }
 
@@ -153,7 +131,7 @@ public class UserResouce {
     @RolesAllowed({ Roles.ADMIN, Roles.ALDERMEN })
     @Produces(MediaType.APPLICATION_JSON)
     public Response getAdminForumActivity() {
-        return Response.ok(userOrm.getAdminForumActivity()).header("Cache-Control", "private, no-store").build();
+        return Response.ok(statistics.getAdminForumActivity()).header("Cache-Control", "private, no-store").build();
     }
 
     @POST
@@ -169,11 +147,11 @@ public class UserResouce {
                 admin != null ? admin.getId() : null,
                 "UPDATE", "User", user.id, changedFields(user));
         if (admin != null && Roles.ALDERMEN.equals(admin.getRole())) {
-            List<User> targets = userOrm.getUserById(user.id);
-            if (targets.isEmpty()) {
+            User target = userOrm.findById(user.id);
+            if (target == null) {
                 return Response.status(404).entity("Benutzer nicht gefunden.").build();
             }
-            if (Roles.ADMIN.equals(targets.getFirst().getRole()) || Roles.ADMIN.equals(user.role)) {
+            if (Roles.ADMIN.equals(target.getRole()) || Roles.ADMIN.equals(user.role)) {
                 Telemetry.warn("Vorstand attempted a forbidden Admin account change", "user.id", user.id, "security.event", "forbidden_admin_change");
                 return Response.status(403).entity("Vorstand darf Admin-Benutzer weder bearbeiten noch ernennen.").build();
             }
@@ -189,7 +167,7 @@ public class UserResouce {
         };
         add.accept("userName", u.userName);
         add.accept("role", u.role);
-        add.accept("active", u.isActive != null ? u.isActive : u.active);
+        add.accept("active", u.isActive);
         add.accept("blocked", u.isBlocked);
         add.accept("paid", u.hasPaidCurrentYear);
         add.accept("canCreateCategory", u.canCreateCategory);
@@ -202,7 +180,7 @@ public class UserResouce {
     @PermitAll
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
-    public Response resendVerification(User credentials) {
+    public Response resendVerification(Credentials credentials) {
         return userOrm.resendVerification(credentials);
     }
 
@@ -221,26 +199,6 @@ public class UserResouce {
         }
         AuditLogger.crud(signup.userName, null, "REGISTER", "User", signup.userName);
         return userOrm.addUser(signup);
-    }
-
-    /**
-     * Admin-only: delete all forum posts created by a specific user.
-     * This is a separate step from deleting the user account itself,
-     * so admins can clean up spam posts before or during account removal.
-     */
-    @DELETE
-    @Path("/{userId}/posts")
-    @RolesAllowed({ "Admin", "Vorstand" })
-    @Produces(MediaType.APPLICATION_JSON)
-    public Response deleteAllUserPosts(@PathParam("userId") Long userId) {
-        Telemetry.attr("user.id", userId);
-        try {
-            String result = forumPostOrm.deleteAllPostsFromUser(userId);
-            return Response.ok(result).build();
-        } catch (Exception e) {
-            Telemetry.error("Deleting posts of user failed", e, "user.id", userId);
-            return Response.status(500).entity("Fehler beim Löschen der Forumsbeiträge.").build();
-        }
     }
 
     /**
@@ -296,12 +254,12 @@ public class UserResouce {
                 "hardDelete=" + hardDelete + " events=" + deleteEvents + " posts=" + deletePosts + " gallery=" + deleteGallery);
         // Block Vorstand from deleting Admin users
         if (admin != null && "Vorstand".equals(admin.getRole())) {
-            List<User> targetUsers = userOrm.getUserById(userId);
-            if (!targetUsers.isEmpty() && "Admin".equals(targetUsers.getFirst().getRole())) {
+            User target = userOrm.findById(userId);
+            if (target != null && "Admin".equals(target.getRole())) {
                 return Response.status(403).entity("Vorstand darf keine Admin-Benutzer löschen.").build();
             }
         }
-        return userOrm.deleteUserWithOptions(userId, deleteAccount, deleteEvents, deletePosts, deleteGallery, hardDelete,
+        return accountDeletion.deleteUserWithOptions(userId, deleteAccount, deleteEvents, deletePosts, deleteGallery, hardDelete,
                 admin != null ? admin.getId() : null);
     }
 
@@ -330,7 +288,9 @@ public class UserResouce {
                 asyncMail.emailChange(update.pendingEmail(), update.code());
             }
             userOrm.detach(user);
-            User updated = userOrm.getUserById(user.getId()).getFirst();
+            User updated = userOrm.findById(user.getId());
+            statistics.populateActivity(updated);
+            statistics.populateYearlyFees(updated);
             updated.setPendingEmail(userOrm.findPendingEmail(user.getId()));
             return Response.ok(updated).build();
         } catch (IllegalArgumentException e) {
@@ -383,50 +343,8 @@ public class UserResouce {
     @Consumes(MediaType.MULTIPART_FORM_DATA)
     @Produces(MediaType.APPLICATION_JSON)
     public Response uploadPhoto(@jakarta.ws.rs.BeanParam PhotoUploadForm form) {
-        User user = userPrincipalResolver.resolveUser();
-        if (user == null) {
-            return Response.status(401).entity("Nicht eingeloggt").build();
-        }
-        if (form == null || form.file == null) {
-            return Response.status(400).entity("Keine Datei übermittelt").build();
-        }
-        if (form.file.size() > 2 * 1024 * 1024) {
-            return Response.status(400).entity("Datei ist zu groß (max. 2MB)").build();
-        }
-
-        try {
-            return imageDecodeGate.run(() -> storePhoto(user, form));
-        } catch (Exception e) {
-            Telemetry.error("Failed to upload photo", e);
-            return Response.status(500).entity("Fehler beim Verarbeiten des Fotos").build();
-        }
-    }
-
-    private Response storePhoto(User user, PhotoUploadForm form) throws Exception {
-        {
-            File uploadedFile = form.file.uploadedFile().toFile();
-            BufferedImage original = tools.SafeImageReader.readOriented(uploadedFile, 25_000_000L);
-            if (original == null) {
-                return Response.status(400).entity("Ungültiges Bildformat").build();
-            }
-
-            BufferedImage scaled = scaleImage(original, 400);
-
-            String base = uploadDir.replace("${user.home}", System.getProperty("user.home"));
-            java.nio.file.Path dir = Paths.get(base);
-            Files.createDirectories(dir);
-            java.nio.file.Path destPath = dir.resolve(user.getId() + ".jpg");
-
-            // Converts alpha to a white background and fails loudly if nothing was written.
-            tools.SafeImageReader.write(scaled, "jpg", destPath);
-
-            String photoUrl = "/user/photo/" + user.getId() + "?v=" + System.currentTimeMillis();
-            userOrm.updateUserPhotoUrl(user.getId(), photoUrl);
-
-            ObjectNode result = JsonNodeFactory.instance.objectNode()
-                    .put("photoUrl", photoUrl);
-            return Response.ok(result).build();
-        }
+        return upload(Kind.PHOTO, form, 2, "photoUrl", "Fehler beim Verarbeiten des Fotos",
+                userOrm::updateUserPhotoUrl);
     }
 
     @POST
@@ -435,6 +353,12 @@ public class UserResouce {
     @Consumes(MediaType.MULTIPART_FORM_DATA)
     @Produces(MediaType.APPLICATION_JSON)
     public Response uploadBackground(@jakarta.ws.rs.BeanParam PhotoUploadForm form) {
+        return upload(Kind.BACKGROUND, form, 5, "backgroundUrl", "Fehler beim Verarbeiten des Hintergrundbildes",
+                userOrm::updateUserBackgroundUrl);
+    }
+
+    private Response upload(Kind kind, PhotoUploadForm form, int maxMegabytes, String urlField, String failure,
+            BiConsumer<Long, String> storeUrl) {
         User user = userPrincipalResolver.resolveUser();
         if (user == null) {
             return Response.status(401).entity("Nicht eingeloggt").build();
@@ -442,42 +366,23 @@ public class UserResouce {
         if (form == null || form.file == null) {
             return Response.status(400).entity("Keine Datei übermittelt").build();
         }
-        if (form.file.size() > 5 * 1024 * 1024) {
-            return Response.status(400).entity("Datei ist zu groß (max. 5MB)").build();
+        if (form.file.size() > maxMegabytes * 1024L * 1024L) {
+            return Response.status(400).entity("Datei ist zu groß (max. " + maxMegabytes + "MB)").build();
         }
 
         try {
-            return imageDecodeGate.run(() -> storeBackground(user, form));
+            return imageDecodeGate.run(() -> {
+                if (!profileImages.save(kind, user.getId(), form.file.uploadedFile())) {
+                    return Response.status(400).entity("Ungültiges Bildformat").build();
+                }
+                String url = "/user/" + kind.name().toLowerCase(Locale.ROOT) + "/" + user.getId()
+                        + "?v=" + System.currentTimeMillis();
+                storeUrl.accept(user.getId(), url);
+                return Response.ok(JsonNodeFactory.instance.objectNode().put(urlField, url)).build();
+            });
         } catch (Exception e) {
-            Telemetry.error("Failed to upload background", e);
-            return Response.status(500).entity("Fehler beim Verarbeiten des Hintergrundbildes").build();
-        }
-    }
-
-    private Response storeBackground(User user, PhotoUploadForm form) throws Exception {
-        {
-            File uploadedFile = form.file.uploadedFile().toFile();
-            BufferedImage original = tools.SafeImageReader.readOriented(uploadedFile, 25_000_000L);
-            if (original == null) {
-                return Response.status(400).entity("Ungültiges Bildformat").build();
-            }
-
-            BufferedImage scaled = scaleImage(original, 1200);
-
-            String base = backgroundUploadDir.replace("${user.home}", System.getProperty("user.home"));
-            java.nio.file.Path dir = Paths.get(base);
-            Files.createDirectories(dir);
-            java.nio.file.Path destPath = dir.resolve(user.getId() + "_background.jpg");
-
-            // Converts alpha to a white background and fails loudly if nothing was written.
-            tools.SafeImageReader.write(scaled, "jpg", destPath);
-
-            String backgroundUrl = "/user/background/" + user.getId() + "?v=" + System.currentTimeMillis();
-            userOrm.updateUserBackgroundUrl(user.getId(), backgroundUrl);
-
-            ObjectNode result = JsonNodeFactory.instance.objectNode()
-                    .put("backgroundUrl", backgroundUrl);
-            return Response.ok(result).build();
+            Telemetry.error("Failed to upload profile image", e, "image.kind", kind.name());
+            return Response.status(500).entity(failure).build();
         }
     }
 
@@ -486,26 +391,8 @@ public class UserResouce {
     @RolesAllowed({ "Besucher", "Frischling", "Mitglied", "Vorstand", "Admin" })
     @Produces(MediaType.APPLICATION_JSON)
     public Response deleteBackground() {
-        User user = userPrincipalResolver.resolveUser();
-        if (user == null) {
-            return Response.status(401).entity("Nicht eingeloggt").build();
-        }
-
-        try {
-            String base = backgroundUploadDir.replace("${user.home}", System.getProperty("user.home"));
-            java.nio.file.Path filePath = Paths.get(base, user.getId() + "_background.jpg");
-            File file = filePath.toFile();
-            if (file.exists() && file.isFile()) {
-                Files.deleteIfExists(filePath);
-            }
-            userOrm.updateUserBackgroundUrl(user.getId(), null);
-
-            return Response.ok(JsonNodeFactory.instance.objectNode()
-                    .put("message", "Hintergrundbild gelöscht")).build();
-        } catch (Exception e) {
-            Telemetry.error("Failed to delete background", e);
-            return Response.status(500).entity("Fehler beim Löschen des Hintergrundbildes").build();
-        }
+        return deleteImage(Kind.BACKGROUND, "Hintergrundbild gelöscht", "Fehler beim Löschen des Hintergrundbildes",
+                userOrm::updateUserBackgroundUrl);
     }
 
     @DELETE
@@ -513,25 +400,23 @@ public class UserResouce {
     @RolesAllowed({ "Besucher", "Frischling", "Mitglied", "Vorstand", "Admin" })
     @Produces(MediaType.APPLICATION_JSON)
     public Response deletePhoto() {
+        return deleteImage(Kind.PHOTO, "Profilbild gelöscht", "Fehler beim Löschen des Profilbildes",
+                userOrm::updateUserPhotoUrl);
+    }
+
+    private Response deleteImage(Kind kind, String done, String failure, BiConsumer<Long, String> storeUrl) {
         User user = userPrincipalResolver.resolveUser();
         if (user == null) {
             return Response.status(401).entity("Nicht eingeloggt").build();
         }
 
         try {
-            String base = uploadDir.replace("${user.home}", System.getProperty("user.home"));
-            java.nio.file.Path filePath = Paths.get(base, user.getId() + ".jpg");
-            File file = filePath.toFile();
-            if (file.exists() && file.isFile()) {
-                Files.deleteIfExists(filePath);
-            }
-            userOrm.updateUserPhotoUrl(user.getId(), null);
-
-            return Response.ok(JsonNodeFactory.instance.objectNode()
-                    .put("message", "Profilbild gelöscht")).build();
+            profileImages.delete(kind, user.getId());
+            storeUrl.accept(user.getId(), null);
+            return Response.ok(JsonNodeFactory.instance.objectNode().put("message", done)).build();
         } catch (Exception e) {
-            Telemetry.error("Failed to delete photo", e);
-            return Response.status(500).entity("Fehler beim Löschen des Profilbildes").build();
+            Telemetry.error("Failed to delete profile image", e, "image.kind", kind.name());
+            return Response.status(500).entity(failure).build();
         }
     }
 
@@ -542,16 +427,7 @@ public class UserResouce {
     public Response getPhoto(@PathParam("userId") Long userId,
             @jakarta.ws.rs.HeaderParam("If-None-Match") String ifNoneMatch,
             @jakarta.ws.rs.HeaderParam("If-Modified-Since") String ifModifiedSince) {
-        Telemetry.attr("user.id", userId);
-        if (!userOrm.isListed(userId)) {
-            return Response.status(404).entity("Photo nicht gefunden").build();
-        }
-        String base = uploadDir.replace("${user.home}", System.getProperty("user.home"));
-        File file = Paths.get(base, userId + ".jpg").toFile();
-        if (!file.exists() || !file.isFile()) {
-            return Response.status(404).entity("Photo nicht gefunden").build();
-        }
-        return helper.ConditionalFile.respond(file, "image/jpeg", "public, max-age=86400", ifNoneMatch, ifModifiedSince);
+        return serve(Kind.PHOTO, userId, "Photo nicht gefunden", ifNoneMatch, ifModifiedSince);
     }
 
     @GET
@@ -561,14 +437,16 @@ public class UserResouce {
     public Response getBackground(@PathParam("userId") Long userId,
             @jakarta.ws.rs.HeaderParam("If-None-Match") String ifNoneMatch,
             @jakarta.ws.rs.HeaderParam("If-Modified-Since") String ifModifiedSince) {
+        return serve(Kind.BACKGROUND, userId, "Hintergrund nicht gefunden", ifNoneMatch, ifModifiedSince);
+    }
+
+    /** Profile images are shown only for accounts that are neither blocked nor deactivated. */
+    private Response serve(Kind kind, Long userId, String notFound, String ifNoneMatch, String ifModifiedSince) {
         Telemetry.attr("user.id", userId);
-        if (!userOrm.isListed(userId)) {
-            return Response.status(404).entity("Hintergrund nicht gefunden").build();
-        }
-        String base = backgroundUploadDir.replace("${user.home}", System.getProperty("user.home"));
-        File file = Paths.get(base, userId + "_background.jpg").toFile();
-        if (!file.exists() || !file.isFile()) {
-            return Response.status(404).entity("Hintergrund nicht gefunden").build();
+        AccountSnapshotCache.Snapshot account = accountSnapshots.get(userId);
+        File file = profileImages.file(kind, userId).toFile();
+        if (account == null || !account.usable() || !file.isFile()) {
+            return Response.status(404).entity(notFound).build();
         }
         return helper.ConditionalFile.respond(file, "image/jpeg", "public, max-age=86400", ifNoneMatch, ifModifiedSince);
     }
@@ -610,33 +488,13 @@ public class UserResouce {
     public record TeamMember(Long id, String userName, String role, String firstName, String lastName,
             String photoUrl, String backgroundUrl, String phrase, String ribbon, String ribbonColor,
             java.time.LocalDate birthday,
-            Long regDate, java.time.LocalDate joinedOn, Integer visitedOps) {
+            Long regDate, java.time.LocalDate joinedOn) {
         static TeamMember of(User u) {
             return new TeamMember(u.getId(), u.getUserName(), u.getRole(), u.getFirstName(), u.getLastName(),
                     u.getPhotoUrl(), u.getBackgroundUrl(), u.getPhrase(), u.getRibbon(), u.getRibbonColor(),
                     u.getBirthday(),
-                    u.getRegDate(), u.getJoinedOn(), u.getVisitedOps());
+                    u.getRegDate(), u.getJoinedOn());
         }
-    }
-
-    private BufferedImage scaleImage(BufferedImage src, int maxDim) {
-        int w = src.getWidth();
-        int h = src.getHeight();
-        if (w <= maxDim && h <= maxDim)
-            return src;
-        double ratio = (double) maxDim / Math.max(w, h);
-        int newW = (int) Math.round(w * ratio);
-        int newH = (int) Math.round(h * ratio);
-        BufferedImage scaled = new BufferedImage(newW, newH, BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = scaled.createGraphics();
-        // JPEG has no alpha: paint transparent areas white instead of black.
-        g.setColor(java.awt.Color.WHITE);
-        g.fillRect(0, 0, newW, newH);
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-        g.drawImage(src, 0, 0, newW, newH, null);
-        g.dispose();
-        return scaled;
     }
 
     public static class PhotoUploadForm {

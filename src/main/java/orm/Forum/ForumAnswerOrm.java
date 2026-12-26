@@ -35,19 +35,10 @@ public class ForumAnswerOrm {
     @Inject
     ForumPostOrm forumPostOrm;
 
-    /**
-     * Paged answer list for one reader, oldest first. Only one filter is applied, in the order
-     * answer, post, user, editor.
-     */
+    /** Paged answer list for one reader, of one post or of all, oldest first. */
     @WithSpan
-    public ForumPage<ForumAnswer> findAnswers(Long answerId, Long postId, Long userId, Long editorId,
-            List<String> visibleRoles, Integer page, Integer size) {
-        String filter = "";
-        Object value = null;
-        if (answerId != null) { filter = " AND fa.id = :val"; value = answerId; }
-        else if (postId != null) { filter = " AND p.id = :val"; value = postId; }
-        else if (userId != null) { filter = " AND fa.creator.id = :val"; value = userId; }
-        else if (editorId != null) { filter = " AND fa.editor.id = :val"; value = editorId; }
+    public ForumPage<ForumAnswer> findAnswers(Long postId, List<String> visibleRoles, Integer page, Integer size) {
+        String filter = postId != null ? " AND p.id = :val" : "";
         String from = " FROM ForumAnswer fa LEFT JOIN fa.post p LEFT JOIN p.topic t LEFT JOIN t.category c";
         String where = " WHERE " + ForumPage.visibilityClause("c", visibleRoles) + filter;
 
@@ -57,9 +48,9 @@ public class ForumAnswerOrm {
         TypedQuery<Long> count = em.createQuery("SELECT COUNT(fa)" + from + where, Long.class);
         ForumPage.bindVisibility(query, visibleRoles);
         ForumPage.bindVisibility(count, visibleRoles);
-        if (value != null) {
-            query.setParameter("val", value);
-            count.setParameter("val", value);
+        if (postId != null) {
+            query.setParameter("val", postId);
+            count.setParameter("val", postId);
         }
         query.setFirstResult(ForumPage.firstResult(page, size));
         query.setMaxResults(ForumPage.pageSize(size));
@@ -189,12 +180,7 @@ public class ForumAnswerOrm {
         forumAnswer.setEditor(null);
         forumAnswer.setDislikes(0L);
         forumAnswer.setLikes(0L);
-        try {
-            em.persist(forumAnswer);
-        } catch (Exception e) {
-            Telemetry.error("Adding answer failed", e, "forum.post.id", postId, "user.id", userId);
-            return Response.status(500).entity("Fehler beim erstellen der Antwort").build();
-        }
+        em.persist(forumAnswer);
         ForumCounters.adjust(em, "ForumPost", "answerCount", forumPost.getId(), 1);
         em.createStatement("UPDATE ForumPost p SET p.lastActivityAt = :now WHERE p.id = :id "
                 + "AND (p.lastActivityAt IS NULL OR p.lastActivityAt < :now)")
@@ -227,10 +213,8 @@ public class ForumAnswerOrm {
         ForumAnswer forumAnswerAusDB = em.find(ForumAnswer.class, forumAnswer.getId());
         if(forumAnswerAusDB == null || (forumAnswerAusDB.getPost() != null && !ForumPostOrm.isVisibleTo(forumAnswerAusDB.getPost(), user.getRole()))) return Response.status(404).entity("Antwort nicht in der DB gefunden").build();
 
-        User creator = forumAnswerAusDB.getCreatorObj();
-        if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
-
-        if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
+        Response denied = ForumPostOrm.requireOwnerOrModerator(forumAnswerAusDB.getCreatorObj(), user);
+        if (denied != null) return denied;
 
         // Sanitize content and attach the editor's uploads to the parent post
         if (prepared != null) {
@@ -240,12 +224,6 @@ public class ForumAnswerOrm {
         forumAnswerAusDB.setEditDate(Time.currentTimeInMillis());
         forumAnswerAusDB.setEditor(user);
 
-        try{
-            em.merge(forumAnswerAusDB);
-        }catch(Exception e){
-            Telemetry.error("Updating answer failed", e, "forum.answer.id", forumAnswer.getId(), "user.id", userId);
-            return Response.status(500).entity("Fehler beim updaten der Antwort").build();
-        }
         return Response.status(200).entity("Antwort erfolgreich aktualisert").build();
 
     }
@@ -259,25 +237,18 @@ public class ForumAnswerOrm {
         ForumAnswer forumAnswerAusDB = em.find(ForumAnswer.class, forumAnswer.getId());
         if(forumAnswerAusDB == null || (forumAnswerAusDB.getPost() != null && !ForumPostOrm.isVisibleTo(forumAnswerAusDB.getPost(), user.getRole()))) return Response.status(404).entity("Antwort nicht in der DB gefunden").build();
 
-        User creator = forumAnswerAusDB.getCreatorObj();
-        if (creator == null && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur Moderatoren dürfen verwaiste Einträge bearbeiten").build();
+        Response denied = ForumPostOrm.requireOwnerOrModerator(forumAnswerAusDB.getCreatorObj(), user);
+        if (denied != null) return denied;
 
-        if (creator != null && !creator.getId().equals(userId) && !model.Users.Roles.isModerator(user.getRole())) return Response.status(403).entity("Nur der Ersteller oder Mods dürfen das").build();
-
-        try {
-            // Votes go with the answer in the database (ON DELETE CASCADE); a bulk delete keeps
-            // Hibernate from trying to cascade through entities it does not know.
-            em.createStatement("DELETE FROM ForumAnswerVote v WHERE v.answer.id = :id")
-                    .setParameter("id", forumAnswerAusDB.getId()).execute();
-            em.remove(forumAnswerAusDB);
-            em.flush();
-            if (forumAnswerAusDB.getPost() != null) {
-                ForumCounters.adjust(em, "ForumPost", "answerCount", forumAnswerAusDB.getPost().getId(), -1);
-                resetLastActivity(em, List.of(forumAnswerAusDB.getPost().getId()));
-            }
-        } catch (Exception e) {
-            Telemetry.error("Deleting answer failed", e, "forum.answer.id", forumAnswer.getId(), "user.id", userId);
-            return Response.status(500).entity("Fehler beim Löschen der Antwort").build();
+        // Votes go with the answer in the database (ON DELETE CASCADE); a bulk delete keeps
+        // Hibernate from trying to cascade through entities it does not know.
+        em.createStatement("DELETE FROM ForumAnswerVote v WHERE v.answer.id = :id")
+                .setParameter("id", forumAnswerAusDB.getId()).execute();
+        em.remove(forumAnswerAusDB);
+        em.flush();
+        if (forumAnswerAusDB.getPost() != null) {
+            ForumCounters.adjust(em, "ForumPost", "answerCount", forumAnswerAusDB.getPost().getId(), -1);
+            resetLastActivity(em, List.of(forumAnswerAusDB.getPost().getId()));
         }
 
         return Response.status(200).entity("Antwort erfolgreich gelöscht").build();
@@ -308,45 +279,26 @@ public class ForumAnswerOrm {
         User user = em.find(User.class, userId);
         if (user == null) return Response.status(401).entity("Nutzer nicht gefunden").build();
 
-        long likes = answer.getLikes() == null ? 0 : answer.getLikes();
-        long dislikes = answer.getDislikes() == null ? 0 : answer.getDislikes();
         List<ForumAnswerVote> votes = em.createQuery(
                 "SELECT v FROM ForumAnswerVote v WHERE v.user.id = :userId AND v.answer.id = :answerId",
                 ForumAnswerVote.class)
                 .setParameter("userId", userId).setParameter("answerId", answerId).getResultList();
-        String myVote = targetType;
-        if (votes.isEmpty()) {
+        ForumAnswerVote existing = votes.isEmpty() ? null : votes.getFirst();
+        ForumVotes.Change change = ForumVotes.change(existing == null ? null : existing.getVoteType(), targetType);
+        if (existing == null) {
             ForumAnswerVote vote = new ForumAnswerVote();
             vote.setUser(user);
             vote.setAnswer(answer);
             vote.setVoteType(targetType);
             em.persist(vote);
-            if ("LIKE".equals(targetType)) likes++; else dislikes++;
+        } else if (change.myVote() == null) {
+            em.remove(existing);
         } else {
-            ForumAnswerVote existing = votes.getFirst();
-            if (existing.getVoteType().equals(targetType)) {
-                em.remove(existing);
-                myVote = null;
-                if ("LIKE".equals(targetType)) likes = Math.max(0, likes - 1); else dislikes = Math.max(0, dislikes - 1);
-            } else {
-                existing.setVoteType(targetType);
-                if ("LIKE".equals(targetType)) {
-                    likes++;
-                    dislikes = Math.max(0, dislikes - 1);
-                } else {
-                    dislikes++;
-                    likes = Math.max(0, likes - 1);
-                }
-            }
+            existing.setVoteType(targetType);
         }
-        answer.setLikes(likes);
-        answer.setDislikes(dislikes);
+        answer.setLikes(Math.max(0, answer.getLikes() + change.likes()));
+        answer.setDislikes(Math.max(0, answer.getDislikes() + change.dislikes()));
 
-        ObjectNode result = JsonNodeFactory.instance.objectNode()
-                .put("likes", likes)
-                .put("dislikes", dislikes);
-        if (myVote != null) result.put("myVote", myVote);
-        else result.putNull("myVote");
-        return Response.ok(result).build();
+        return Response.ok(ForumVotes.result(answer.getLikes(), answer.getDislikes(), change.myVote())).build();
     }
 }

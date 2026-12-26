@@ -39,10 +39,6 @@ public class PackingOrm {
 
     @Inject EntityManager em;
 
-    /** Event dates are local wall-clock times of the team (as in EventOrm). */
-    @org.eclipse.microprofile.config.inject.ConfigProperty(name = "notification.time-zone", defaultValue = "Europe/Berlin")
-    java.time.ZoneId timeZone;
-
     public record InventoryData(Long id, String name, int quantity, String storageLocation, LocalDate purchaseDate,
                                 String purchaseLocation, BigDecimal purchasePrice, String category,
                                 BigDecimal unitPrice, BigDecimal totalPrice) {}
@@ -190,7 +186,8 @@ public class PackingOrm {
                 }
             }
         }
-        return requiredListName(input.name(), nameField);
+        // Plain text and trimmed: list names are joined with event titles by equality.
+        return requiredText(input.name(), 150, nameField);
     }
 
     private InventoryItem inventoryOf(EntryData item) {
@@ -350,7 +347,7 @@ public class PackingOrm {
         if (!existing.isEmpty()) {
             // A template serves every event of its name. Events that are over must not block changes.
             java.time.LocalDateTime since = list.event != null ? java.time.LocalDateTime.of(1, 1, 1, 0, 0)
-                    : LocalDate.now(timeZone).atStartOfDay();
+                    : LocalDate.now(tools.Time.ZONE).atStartOfDay();
             for (Object[] row : em.createQuery("SELECT c.entry.id, SUM(c.quantity) FROM PackingCheck c"
                             + " WHERE c.entry.list.id = :list AND COALESCE(c.event.eventEndDate, c.event.eventDate) >= :since"
                             + " GROUP BY c.entry.id, c.event.id", Object[].class)
@@ -625,17 +622,6 @@ public class PackingOrm {
             throw error(400, "Ungültiger Preis.");
         }
         return price;
-    }
-
-    /** Plain-text list names are trimmed before the equality join with event titles. */
-    private static String requiredListName(String value, int limit, String field) {
-        String text = optionalText(value, limit, field);
-        if (text == null) throw error(400, field + " fehlt.");
-        return text;
-    }
-
-    private static String requiredListName(String value, String field) {
-        return requiredListName(value, 150, field);
     }
 
     /** A required text field (names and locations): HTML is stripped as in post titles before the checks. */

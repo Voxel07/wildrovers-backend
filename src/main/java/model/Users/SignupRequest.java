@@ -14,7 +14,7 @@ public class SignupRequest {
 
     @NotBlank(message = "Die E-Mail muss gesetzt sein.")
     @Email(message = "Die E-Mail ist ungültig.")
-    @Size(max = 254)
+    @Size(max = 254, message = "Die E-Mail darf höchstens 254 Zeichen lang sein.")
     public String email;
 
     // Length and characters are checked (with the one message for all of them) when the account is created.

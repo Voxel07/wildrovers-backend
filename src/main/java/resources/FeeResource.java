@@ -18,6 +18,7 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
+import model.FeeClaim;
 import model.FeeRound;
 import model.TreasuryEntry;
 import model.User;
@@ -167,7 +168,7 @@ public class FeeResource {
         }
         FeeRound round = feeOrm.updateAmount(id, req.amount);
         AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "FeeRound", id, "Betrag " + req.amount);
-        feeListChanged(round, user);
+        specialTopics.feeListChanged(round.getFeeYear(), user);
         return Response.ok(feeOrm.view(round, user)).build();
     }
 
@@ -196,7 +197,7 @@ public class FeeResource {
         feeOrm.claim(id, user, req.account, req.paidOn, note.isEmpty() ? null : note);
         AuditLogger.crud(user.getUserName(), user.getId(), "CLAIM", "YearlyFee", user.getId(),
                 "Jahr " + round.getFeeYear() + " " + req.account + " " + req.paidOn);
-        feeListChanged(round, user);
+        specialTopics.feeListChanged(round.getFeeYear(), user);
         return Response.ok(feeOrm.view(feeOrm.findRound(id), user)).build();
     }
 
@@ -208,7 +209,7 @@ public class FeeResource {
         User user = currentUser();
         feeOrm.withdraw(id, user);
         FeeRound round = feeOrm.findRound(id);
-        feeListChanged(round, user);
+        specialTopics.feeListChanged(round.getFeeYear(), user);
         return Response.ok(feeOrm.view(round, user)).build();
     }
 
@@ -233,27 +234,22 @@ public class FeeResource {
             return Response.status(400).entity(amountError).build();
         }
         // Default: what the member reported, else the bank account and today.
-        FeeOrm.MemberFee reported = feeOrm.view(round, user).members().stream()
-                .filter(m -> m.userId().equals(userId)).findFirst().orElse(null);
+        FeeClaim reported = feeOrm.claimOf(round.getFeeYear(), userId);
         String account = body.account != null ? body.account
-                : reported != null && reported.account() != null ? reported.account() : TreasuryEntry.BANK;
+                : reported != null ? reported.getAccount() : TreasuryEntry.BANK;
         if (!TreasuryResource.ACCOUNTS.contains(account)) {
             return Response.status(400).entity("Bitte das Konto wählen (Bankkonto oder PayPal).").build();
         }
         LocalDate date = body.date != null ? body.date
-                : reported != null && reported.paidOn() != null ? reported.paidOn() : tools.Time.today();
+                : reported != null ? reported.getPaidOn() : tools.Time.today();
         if (date.getYear() < 2000 || date.isAfter(tools.Time.today().plusYears(1))) {
             return Response.status(400).entity("Bitte ein gültiges Datum angeben.").build();
         }
         TreasuryEntry entry = feeOrm.approve(id, userId, user, amount, account, date);
         AuditLogger.crud(user.getUserName(), user.getId(), "APPROVE", "YearlyFee", userId,
                 "Jahr " + round.getFeeYear() + ", Buchung " + entry.getId() + " " + entry.getAmount() + " " + account);
-        try {
-            specialTopics.treasuryChanged(user, "CREATED", entry);
-        } catch (Exception e) {
-            Telemetry.warn("Recording a Teamkasse change failed", e);
-        }
-        feeListChanged(round, user);
+        specialTopics.treasuryChanged(user, "CREATED", entry);
+        specialTopics.feeListChanged(round.getFeeYear(), user);
         return Response.ok(feeOrm.view(feeOrm.findRound(id), user)).build();
     }
 
@@ -271,18 +267,8 @@ public class FeeResource {
         feeOrm.reject(id, userId, user, reason);
         AuditLogger.crud(user.getUserName(), user.getId(), "REJECT", "YearlyFee", userId, "Runde " + id + ": " + reason);
         FeeRound round = feeOrm.findRound(id);
-        feeListChanged(round, user);
+        specialTopics.feeListChanged(round.getFeeYear(), user);
         return Response.ok(feeOrm.view(round, user)).build();
-    }
-
-    /** The year's list changed: its post is unread again for everyone but {@code user}. */
-    private void feeListChanged(FeeRound round, User user) {
-        if (round == null) return;
-        try {
-            specialTopics.feeListChanged(round.getFeeYear(), user);
-        } catch (Exception e) {
-            Telemetry.warn("Recording a fee list change failed", e);
-        }
     }
 
     static String checkAmount(BigDecimal amount) {

@@ -7,7 +7,6 @@ import jakarta.transaction.Transactional;
 import jakarta.inject.Inject;
 
 import model.User;
-import orm.UserOrm;
 //Logging
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -22,33 +21,17 @@ public class SecretOrm {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     @Inject
-    UserOrm userOrm;
-
-    @Inject
     EntityManager em;
 
+    /** For a user persisted in the running transaction. */
     @WithSpan
-    public String addSecret(Long userId, Boolean isVerifyed, String verificationId, String password){
-        User user = em.find(User.class, userId);
-
-        if(user == null){
-            Telemetry.warn("User not found", "user.id", userId);
-            return "User nicht gefunden";
-        }
-
+    public void addSecret(User user, boolean isVerifyed, String verificationId, String password) {
         // The code is mailed in plain text but stored hashed, like reset tokens and pending e-mail codes.
         Secret secret = new Secret(isVerifyed, verificationId == null ? null : hashResetToken(verificationId));
         secret.setPassword(password);
         secret.setUser(user);
         secret.setVerificationTimestamp(tools.Time.currentTimeInMillis());
-
-        try {
-            em.persist(secret);
-        } catch (Exception e) {
-            Telemetry.error("Storing secret failed", e, "user.id", userId);
-            return "Fehler beim erstellen des Eintrags";
-        }
-        return "Secreat erfolgreich erstellt";
+        em.persist(secret);
     }
 
     @WithSpan
@@ -70,18 +53,11 @@ public class SecretOrm {
         return hashResetToken(code);
     }
 
-    private static final java.util.regex.Pattern LEGACY_PLAIN_CODE = java.util.regex.Pattern.compile("^[0-9]{6}$");
-
-    /**
-     * Compares a submitted code with the stored value in constant time. Codes are stored hashed;
-     * a plain six-digit stored value is a code issued before hashing was introduced and is still
-     * accepted, so pending verifications survive the upgrade.
-     */
+    /** Compares a submitted code with the stored hash in constant time. */
     public static boolean codeMatches(String stored, String submitted) {
         if (stored == null || submitted == null) return false;
-        String candidate = submitted.trim();
-        String expected = LEGACY_PLAIN_CODE.matcher(stored).matches() ? candidate : hashResetToken(candidate);
-        return MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8));
+        return MessageDigest.isEqual(stored.getBytes(StandardCharsets.UTF_8),
+                hashResetToken(submitted.trim()).getBytes(StandardCharsets.UTF_8));
     }
 
     @Transactional
@@ -161,7 +137,7 @@ public class SecretOrm {
             return em.createQuery("SELECT s FROM Secret s WHERE s.resetToken = :val", Secret.class)
                     .setParameter("val", hashResetToken(token))
                     .getSingleResult();
-        } catch (Exception _) {
+        } catch (jakarta.persistence.NoResultException _) {
             Telemetry.event("password_reset.token_not_found");
             return null;
         }

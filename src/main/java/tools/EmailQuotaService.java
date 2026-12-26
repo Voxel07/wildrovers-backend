@@ -1,5 +1,6 @@
 package tools;
 
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -40,8 +41,16 @@ public class EmailQuotaService {
     @ConfigProperty(name = "notification.mail.max-per-recipient-type-hour", defaultValue = "2") int maxPerRecipientTypeHour;
     @ConfigProperty(name = "notification.mail.log-retention", defaultValue = "2d") java.time.Duration logRetention;
 
-    @Transactional(Transactional.TxType.REQUIRES_NEW)
+    /**
+     * Counts and reserves one mail; null when a limit is reached. The transaction runs inside the lock:
+     * with {@code @Transactional} it would commit after the lock is released, and a parallel request
+     * would not see this reservation yet.
+     */
     public synchronized Long reserve(String recipient, String mailType) {
+        return QuarkusTransaction.requiringNew().call(() -> countAndReserve(recipient, mailType));
+    }
+
+    private Long countAndReserve(String recipient, String mailType) {
         long now = System.currentTimeMillis();
         String normalizedRecipient = recipient.trim().toLowerCase(Locale.ROOT);
         List<String> group = typeGroup(mailType);

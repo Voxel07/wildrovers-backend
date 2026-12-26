@@ -37,8 +37,8 @@ class TreasuryEditTest {
     private void addUser(long id, String name, String role) {
         em.createNativeStatement("""
                 INSERT INTO "USER"
-                (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
-                VALUES (:id,:email,:name,'test1234','Edit','Test',:role,true,0,false,false)
+                (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked)
+                VALUES (:id,:email,:name,'Edit','Test',:role,true,0,false,false)
                 """).setParameter("id", id).setParameter("email", name + "@t.l")
                 .setParameter("name", name).setParameter("role", role).execute();
     }

@@ -9,8 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ForumImageStoreSigningKeyTest {
 
-    private static ForumImageStore store(boolean required, String key) {
-        ForumImageStore store = new ForumImageStore();
+    private static ForumImageUrls store(boolean required, String key) {
+        ForumImageUrls store = new ForumImageUrls();
         store.requireSigningKey = required;
         store.configuredSigningKey = Optional.ofNullable(key);
         store.publicApiUrl = "http://localhost:8080";
@@ -21,7 +21,7 @@ class ForumImageStoreSigningKeyTest {
     void prodRefusesMissingOrShortKey() {
         assertThrows(IllegalStateException.class, () -> store(true, null).init());
         assertThrows(IllegalStateException.class, () -> store(true, "too-short").init());
-        assertDoesNotThrow(() -> store(true, "x".repeat(ForumImageStore.MIN_SIGNING_KEY_LENGTH)).init());
+        assertDoesNotThrow(() -> store(true, "x".repeat(ForumImageUrls.MIN_SIGNING_KEY_LENGTH)).init());
     }
 
     @Test

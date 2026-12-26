@@ -5,6 +5,42 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+- **Migration:** back up the database, stop the backend, apply `migrations/2026-12-26_unused_account_data.sql`,
+  then start the new version. The file deletes columns and tables for good, and version 0.5.2 does not start
+  without them. It removes `USER.password` (an outdated second copy of the password hashes; logins use
+  `SECRET.password`), `USER.mentor_id`, `USER.visitedOps` and the tables `PHONE` and `Address`.
+- Deploy together with the frontend of the same release.
+- `NOTIFICATION_TIME_ZONE` is gone: all times are in Europe/Berlin. The misspelled `SQL_PASSOWRD` is no longer read; the
+  password must be in `SQL_PASSWORD`.
+- Verification codes requested before the upgrade to hashed codes no longer work. A code is valid for five minutes.
+
+### Changed
+- `GET /event` needs `year` and lists events without the names of the participants.
+- A request body with an invalid field answers with the same JSON as all other errors (`status`, `code`, `message`)
+  and a German message.
+- Clear 400 answers instead of an error 500 or silence: forum entries without an id, polls without options, topic names
+  outside of 3 to 35 characters when renaming, gallery entries with empty fields.
+- `GET /forum/poll/myVotes` answers 401 without a login.
+- An event, fee or booking that was saved is no longer answered with an error when only its notification failed.
+- When a picture of a post cannot be stored, the post is not saved either, instead of being saved with a broken picture.
+- Database errors while reading accounts answer 500 instead of counting as "wrong password", "unpaid" or zero.
+- A new Authentik account whose preferred name is an e-mail address gets the part before the `@` as its user name.
+- Code: `UserOrm`, the collective orders and the forum images are split into smaller classes, and rules that
+  existed several times (votes, permissions, visibility, profile pictures) only once.
+
+### Removed
+- Endpoints without a caller: `POST /secrets/auto-verify`, `GET /user`, `DELETE /user/{userId}/posts`, `GET /event/by-post`, and the filters by user, editor
+  and title of the forum lists.
+- `active` and `yearlyFeePaid` in the account JSON (use `isActive` and `hasPaidCurrentYear`), and `visitedOps`.
+- Unused settings, dependencies (commons-io, failsafe, quarkus-security-jpa), entity collections, the old database diagram and the
+  second dependency bot configuration in `.github`.
+
+### Fixed
+- Two requests at the same moment could send one mail more than the limit allows.
+- A new password starting with `$2` set by the board was ignored although the answer was a success.
+- An e-mail address changed by the board is checked and trimmed.
+
 ## [0.5.2] 26.12.2026
 
 ### Upgrade notes

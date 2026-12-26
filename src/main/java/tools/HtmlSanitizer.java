@@ -20,7 +20,7 @@ public class HtmlSanitizer {
     /**
      * Images may only point at uploaded forum files. A remote image would let its author collect
      * the IP address and visit time of every reader. An origin in front of the path is allowed
-     * because {@link ForumImageStore#canonicalize} strips it afterwards; data: URIs are extracted
+     * because {@link ForumImageUrls#canonicalize} strips it afterwards; data: URIs are extracted
      * into files before sanitising.
      */
     static final java.util.regex.Pattern FORUM_IMAGE_SRC = java.util.regex.Pattern.compile(

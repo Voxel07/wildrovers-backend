@@ -1,7 +1,6 @@
 package resources;
 
 import io.quarkus.test.junit.QuarkusTest;
-import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.security.TestSecurity;
 import io.restassured.http.ContentType;
 import jakarta.inject.Inject;
@@ -10,6 +9,7 @@ import jakarta.transaction.Transactional;
 import model.Forum.ForumPost;
 import model.Forum.Polls.PollOptions;
 import model.Forum.Polls.Polls;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -27,13 +27,18 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** Date options of polls and events created from a poll option. */
 @QuarkusTest
-// Same profile as EventResourceTest: events topic 250, no restart.
-@TestProfile(EventResourceTest.Profile.class)
 class PollDateEventTest {
 
     private static final long POST_ID = 600;
 
     @Inject EntityManager em;
+
+    /** Events keep their creators from being deleted by other test classes of the same application. */
+    @AfterEach @Transactional
+    void removeEvents() {
+        em.createNativeStatement("DELETE FROM \"EVENT_ATTENDANCES\"").execute();
+        em.createNativeStatement("DELETE FROM \"EVENT\"").execute();
+    }
 
     @BeforeEach @Transactional
     void setup() {
@@ -47,17 +52,17 @@ class PollDateEventTest {
             em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (600,'PollDateTopic',0,1,0,600,600)").execute();
             em.createNativeStatement("INSERT INTO \"FORUM_POSTS\" (id,title,content,creationDate,likes,dislikes,answerCount,user_id,topic_id) VALUES (600,'Welches Wochenende?','<p>C</p>',0,0,0,0,600,600)").execute();
         }
-        // Topic for the event discussion posts (app.events.forum-topic-id=250 in the profile).
-        Number eventTopic = (Number) em.createNativeQuery("SELECT COUNT(*) FROM \"FORUM_TOPIC\" WHERE id = 250").getSingleResult();
+        // Topic for the event discussion posts (app.events.forum-topic-id of the test properties).
+        Number eventTopic = (Number) em.createNativeQuery("SELECT COUNT(*) FROM \"FORUM_TOPIC\" WHERE id = 990001").getSingleResult();
         if (eventTopic.intValue() == 0) {
             em.createNativeStatement("INSERT INTO \"FORUM_CATEGORY\" (id,category,creationDate,topicCount,position,visibility,user_id) VALUES (250,'EventCat',0,1,50,'Besucher',NULL)").execute();
-            em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (250,'Events',0,0,0,NULL,250)").execute();
+            em.createNativeStatement("INSERT INTO \"FORUM_TOPIC\" (id,topic,creationDate,postCount,views,user_id,category_id) VALUES (990001,'Events',0,0,0,NULL,250)").execute();
         }
     }
 
     private void insertUser(long id, String name, String role) {
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
-                + id + ",'" + name + "@t.l','" + name + "','test1234','Poll','Test','" + role + "',true,0,false,false)").execute();
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ("
+                + id + ",'" + name + "@t.l','" + name + "','Poll','Test','" + role + "',true,0,false,false)").execute();
         em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES ("
                 + id + ",'test1234',true,'v-" + name + "'," + id + ")").execute();
     }

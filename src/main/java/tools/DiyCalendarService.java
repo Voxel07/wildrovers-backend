@@ -17,7 +17,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
@@ -34,9 +33,6 @@ public class DiyCalendarService {
     @ConfigProperty(name = "events.calendar.id", defaultValue = "shared")
     String calendarId;
 
-    @ConfigProperty(name = "notification.time-zone", defaultValue = "Europe/Berlin")
-    ZoneId timeZone;
-
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
             .build();
@@ -51,10 +47,10 @@ public class DiyCalendarService {
     }
 
     String payload(Event event) {
-        var start = event.getEventDate().atZone(timeZone).toOffsetDateTime().truncatedTo(ChronoUnit.SECONDS);
+        var start = event.getEventDate().atZone(Time.ZONE).toOffsetDateTime().truncatedTo(ChronoUnit.SECONDS);
         var end = event.getEventEndDate() == null
-                ? event.getEventDate().plusHours(2).atZone(timeZone).toOffsetDateTime()
-                : event.getEventEndDate().atZone(timeZone).toOffsetDateTime();
+                ? event.getEventDate().plusHours(2).atZone(Time.ZONE).toOffsetDateTime()
+                : event.getEventEndDate().atZone(Time.ZONE).toOffsetDateTime();
         end = end.truncatedTo(ChronoUnit.SECONDS);
         if (!end.isAfter(start)) {
             end = start.plusSeconds(1);

@@ -38,7 +38,6 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Performance and reconciliation fixes (B1-B10, R1-R3). Fixture ids are 9500-9599. */
@@ -82,12 +81,12 @@ class PerformanceFixesTest {
     @Transactional
     void setup() {
         clear();
-        String user = "INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ";
+        String user = "INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) VALUES ";
         em.createNativeStatement(user
-                + "(9500,'perf-poster@test.local','perfPoster','x','Perf','Poster','Mitglied',true,0,false,false),"
-                + "(9501,'perf-voter1@test.local','perfVoter1','x','Perf','Voter1','Mitglied',true,0,false,false),"
-                + "(9502,'perf-voter2@test.local','perfVoter2','x','Perf','Voter2','Mitglied',true,0,false,false),"
-                + "(9503,'perf-board@test.local','perfBoard','x','Perf','Board','Vorstand',true,0,true,false)").execute();
+                + "(9500,'perf-poster@test.local','perfPoster','Perf','Poster','Mitglied',true,0,false,false),"
+                + "(9501,'perf-voter1@test.local','perfVoter1','Perf','Voter1','Mitglied',true,0,false,false),"
+                + "(9502,'perf-voter2@test.local','perfVoter2','Perf','Voter2','Mitglied',true,0,false,false),"
+                + "(9503,'perf-board@test.local','perfBoard','Perf','Board','Vorstand',true,0,true,false)").execute();
         em.createNativeStatement("INSERT INTO FORUM_CATEGORY (id,category,creationDate,topicCount,position,visibility,user_id) VALUES "
                 + "(9500,'PerfPublic',0,1,9500,'Besucher',9500)").execute();
         em.createNativeStatement("INSERT INTO FORUM_TOPIC (id,topic,creationDate,postCount,views,user_id,category_id,special_type) VALUES "

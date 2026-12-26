@@ -116,16 +116,7 @@ public class RateLimiter {
     }
 
     /**
-     * Try to consume one token for the given (ip, path, method).
-     *
-     * @return true if allowed, false if rate-limited
-     */
-    public boolean tryConsume(String ip, String path, String method) {
-        return consume(ip, path, method) == 0;
-    }
-
-    /**
-     * Like {@link #tryConsume} but tells a rejected caller how long to wait.
+     * Tries to consume one token for the given (ip, path, method).
      *
      * @return 0 if allowed, otherwise the seconds until a token is available (at least 1)
      */

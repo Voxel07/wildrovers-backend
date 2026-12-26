@@ -18,7 +18,7 @@ import static io.quarkus.scheduler.Scheduled.ConcurrentExecution.SKIP;
 @ApplicationScoped
 public class EventCalendarSync {
 
-    /** The request thread syncs right after the commit; the retry leaves those alone for a while. */
+    /** Requests queue their sync right after the commit; the retry leaves those alone for a while. */
     private static final long RETRY_GRACE_MILLIS = 2 * 60 * 1000L;
 
     @Inject

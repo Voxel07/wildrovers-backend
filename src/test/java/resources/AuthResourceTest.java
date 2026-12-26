@@ -1,7 +1,7 @@
 package resources;
 
 import helper.AccountSnapshotCache;
-import io.quarkus.elytron.security.common.BcryptUtil;
+import tools.TestPasswords;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
 import io.restassured.http.Cookie;
@@ -41,15 +41,15 @@ class AuthResourceTest {
         em.createNativeStatement("DELETE FROM AUTH_SESSION").execute();
         em.createNativeStatement("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 960 AND 969").execute();
         em.createNativeStatement("DELETE FROM \"USER\" WHERE id BETWEEN 960 AND 969").execute();
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,lastLoginIp,lastLoginCountry) VALUES "
-                + "(960,'auth-member@test.local','authMember','test1234','Auth','Member','Frischling',true,0,false,false,'203.0.113.7','Germany'),"
-                + "(961,'auth-admin@test.local','authAdmin','test1234','Auth','Admin','Admin',true,0,true,false,null,null),"
-                + "(962,'auth-other@test.local','authOther','test1234','Auth','Other','Besucher',true,0,false,false,null,null)")
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,lastLoginIp,lastLoginCountry) VALUES "
+                + "(960,'auth-member@test.local','authMember','Auth','Member','Frischling',true,0,false,false,'203.0.113.7','Germany'),"
+                + "(961,'auth-admin@test.local','authAdmin','Auth','Admin','Admin',true,0,true,false,null,null),"
+                + "(962,'auth-other@test.local','authOther','Auth','Other','Besucher',true,0,false,false,null,null)")
                 .execute();
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,oidcIssuer,oidcSubject) VALUES "
-                + "(963,'auth-oidc@test.local','authOidc','test1234','Auth','Oidc','Mitglied',true,0,false,false,'https://idp.test/','sub-963')")
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,oidcIssuer,oidcSubject) VALUES "
+                + "(963,'auth-oidc@test.local','authOidc','Auth','Oidc','Mitglied',true,0,false,false,'https://idp.test/','sub-963')")
                 .execute();
-        String hash = BcryptUtil.bcryptHash("test1234");
+        String hash = TestPasswords.hash("test1234");
         em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES "
                 + "(960,:p,true,'a1',960),(961,:p,true,'a2',961),(962,:p,true,'a3',962),(963,:p,true,'a4',963)")
                 .setParameter("p", hash)
@@ -205,7 +205,7 @@ class AuthResourceTest {
 
     @Transactional
     String expiredAccessToken(long userId) {
-        return JWT.generator(em.find(model.User.class, userId), java.time.Duration.ofMinutes(-5));
+        return JWT.generator(em.find(model.User.class, userId), java.time.Duration.ofMinutes(-5), null);
     }
 
     @Transactional

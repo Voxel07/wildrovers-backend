@@ -1,6 +1,6 @@
 package helper;
 
-import io.quarkus.elytron.security.common.BcryptUtil;
+import tools.TestPasswords;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
 import jakarta.inject.Inject;
@@ -21,11 +21,11 @@ class LocalJwtAuthMechanismTest {
     void setup() {
         em.createStatement("DELETE FROM Secret s WHERE s.user.id = 980").execute();
         em.createStatement("DELETE FROM User u WHERE u.id = 980").execute();
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
-                + "VALUES (980,'local-login@test.local','localLoginUser','OIDC_DUMMY','Local','Login','Besucher',true,0,false,false)")
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
+                + "VALUES (980,'local-login@test.local','localLoginUser','Local','Login','Besucher',true,0,false,false)")
                 .execute();
         em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,user_id) VALUES (980,:password,true,'verified',980)")
-                .setParameter("password", BcryptUtil.bcryptHash("test1234"))
+                .setParameter("password", TestPasswords.hash("test1234"))
                 .execute();
     }
 

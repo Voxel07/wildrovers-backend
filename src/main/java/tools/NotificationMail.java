@@ -1,7 +1,6 @@
 package tools;
 
 import java.time.Instant;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -15,7 +14,6 @@ import java.util.Map;
  * {@code <style>} blocks; colours follow the other Wild Rovers mails.
  */
 final class NotificationMail {
-    private static final ZoneId ZONE = ZoneId.of("Europe/Berlin");
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("dd.MM., HH:mm 'Uhr'", Locale.GERMAN);
     private static final DateTimeFormatter EVENT_DAY = DateTimeFormatter.ofPattern("EEEE, dd.MM.yyyy", Locale.GERMAN);
     private static final DateTimeFormatter EVENT_TIME = DateTimeFormatter.ofPattern("HH:mm 'Uhr'", Locale.GERMAN);
@@ -35,7 +33,6 @@ final class NotificationMail {
     /** Section order and headings of the digest. */
     private static final Map<String, String> SECTIONS = new LinkedHashMap<>();
     static {
-        SECTIONS.put("EVENT", "Events");
         SECTIONS.put("FORUM_REPLY", "Antworten & Erwähnungen");
         SECTIONS.put("FORUM", "Forum");
         SECTIONS.put("GALLERY", "Galerie");
@@ -62,7 +59,7 @@ final class NotificationMail {
         StringBuilder body = new StringBuilder();
         StringBuilder text = new StringBuilder();
         // The digest holds only news not yet seen on the site, so it speaks of the last visit.
-        body.append(paragraph("Hallo <strong style=\"color:" + TEXT + ";\">" + escape(batch.username())
+        body.append(paragraph("Hallo <strong style=\"color:" + TEXT + ";\">" + HtmlSanitizer.escapeText(batch.username())
                 + "</strong>,<br>seit deinem letzten Besuch auf der Seite ist Folgendes passiert:"));
         text.append("Hallo ").append(nullToEmpty(batch.username()))
                 .append(",\n\nseit deinem letzten Besuch auf der Seite ist Folgendes passiert:\n");
@@ -96,7 +93,7 @@ final class NotificationMail {
 
         StringBuilder body = new StringBuilder();
         StringBuilder text = new StringBuilder();
-        body.append(paragraph("Hallo <strong style=\"color:" + TEXT + ";\">" + escape(batch.username()) + "</strong>,"));
+        body.append(paragraph("Hallo <strong style=\"color:" + TEXT + ";\">" + HtmlSanitizer.escapeText(batch.username()) + "</strong>,"));
         text.append("Hallo ").append(nullToEmpty(batch.username())).append(",\n\n");
 
         // Event card
@@ -105,14 +102,14 @@ final class NotificationMail {
                 + (deleted ? "#e57373" : ACCENT) + ";border-radius:10px;margin:8px 0 24px;\"><tr><td style=\"padding:20px 22px;\">");
         body.append(tag(label, deleted ? "#e57373" : ACCENT));
         body.append("<div style=\"font-family:" + FONT + ";font-size:22px;line-height:1.3;font-weight:700;color:" + TEXT
-                + ";margin:10px 0 6px;" + (deleted ? "text-decoration:line-through;" : "") + "\">" + escape(item.title()) + "</div>");
+                + ";margin:10px 0 6px;" + (deleted ? "text-decoration:line-through;" : "") + "\">" + HtmlSanitizer.escapeText(item.title()) + "</div>");
         text.append(label).append(": ").append(nullToEmpty(item.title())).append("\n");
         if (item.eventStartAt() != null) {
-            var start = Instant.ofEpochMilli(item.eventStartAt()).atZone(ZONE);
+            var start = Instant.ofEpochMilli(item.eventStartAt()).atZone(Time.ZONE);
             String day = EVENT_DAY.format(start);
             String time = EVENT_TIME.format(start);
             body.append("<div style=\"font-family:" + FONT + ";font-size:15px;color:" + MUTED + ";\">&#128197;&nbsp; "
-                    + escape(day) + " &middot; " + escape(time) + "</div>");
+                    + HtmlSanitizer.escapeText(day) + " &middot; " + HtmlSanitizer.escapeText(time) + "</div>");
             text.append(day).append(", ").append(time).append("\n");
         }
         body.append("</td></tr></table>");
@@ -128,7 +125,7 @@ final class NotificationMail {
             message = "Am Event hat sich etwas geändert. Bitte prüfe, ob deine Antwort noch passt.";
         else
             message = "Alle Details findest du auf der Website.";
-        body.append(paragraph(escape(message)));
+        body.append(paragraph(HtmlSanitizer.escapeText(message)));
         text.append("\n").append(message).append("\n");
 
         if (!deleted && item.url() != null) {
@@ -142,11 +139,11 @@ final class NotificationMail {
     // --- building blocks -------------------------------------------------------------------
 
     private static String page(String title, String preheader, String kicker, String content, String frontendUrl) {
-        String today = DateTimeFormatter.ofPattern("dd.MM.yyyy").format(Instant.now().atZone(ZONE));
+        String today = DateTimeFormatter.ofPattern("dd.MM.yyyy").format(Instant.now().atZone(Time.ZONE));
         return "<!DOCTYPE html><html lang=\"de\"><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
                 + "<meta name=\"color-scheme\" content=\"dark\"><meta name=\"supported-color-schemes\" content=\"dark\">"
-                + "<title>" + escape(title) + "</title>"
+                + "<title>" + HtmlSanitizer.escapeText(title) + "</title>"
                 // Mail clients give links their own colours (blue, or pink when visited); the colour
                 // also sits on a span inside every link (see link()), these rules cover the rest.
                 + "<style>a{color:inherit;}"
@@ -155,7 +152,7 @@ final class NotificationMail {
                 + "<body id=\"body\" style=\"margin:0;padding:0;background:" + PAGE + ";\">"
                 // Hidden preview text shown next to the subject in the inbox.
                 + "<div style=\"display:none;max-height:0;overflow:hidden;opacity:0;color:" + PAGE + ";\">"
-                + escape(preheader) + "&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>"
+                + HtmlSanitizer.escapeText(preheader) + "&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>"
                 + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" bgcolor=\"" + PAGE
                 + "\" style=\"background:" + PAGE + ";\"><tr><td align=\"center\" style=\"padding:32px 12px;\">"
                 + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" "
@@ -166,7 +163,7 @@ final class NotificationMail {
                 + "<td style=\"font-family:" + FONT + ";font-size:24px;font-weight:800;letter-spacing:1px;color:" + ACCENT
                 + ";\">WILD ROVERS</td>"
                 + "<td align=\"right\" style=\"font-family:" + FONT + ";font-size:12px;color:" + MUTED
-                + ";text-transform:uppercase;letter-spacing:1px;\">" + escape(kicker) + "<br>" + today + "</td>"
+                + ";text-transform:uppercase;letter-spacing:1px;\">" + HtmlSanitizer.escapeText(kicker) + "<br>" + today + "</td>"
                 + "</tr></table></td></tr>"
                 // Content
                 + "<tr><td style=\"padding:28px 32px 8px;\">" + content + "</td></tr>"
@@ -186,7 +183,7 @@ final class NotificationMail {
     private static String sectionHeading(String heading, int count) {
         return "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"margin:22px 0 8px;\"><tr>"
                 + "<td style=\"font-family:" + FONT + ";font-size:13px;font-weight:700;letter-spacing:1.2px;"
-                + "text-transform:uppercase;color:" + MUTED + ";\">" + escape(heading)
+                + "text-transform:uppercase;color:" + MUTED + ";\">" + HtmlSanitizer.escapeText(heading)
                 + "&nbsp;&nbsp;<span style=\"display:inline-block;min-width:18px;padding:1px 7px;border-radius:10px;background:"
                 + BORDER + ";color:" + TEXT + ";font-size:11px;text-align:center;\">" + count + "</span></td></tr></table>";
     }
@@ -202,9 +199,9 @@ final class NotificationMail {
                 .append(tag(actionLabel(item), color))
                 .append("<div style=\"font-family:").append(FONT).append(";font-size:15px;font-weight:600;line-height:1.4;color:")
                 .append(TEXT).append(";margin-top:6px;").append(deleted ? "text-decoration:line-through;" : "").append("\">")
-                .append(escape(displayTitle(item))).append("</div>")
+                .append(HtmlSanitizer.escapeText(displayTitle(item))).append("</div>")
                 .append("<div style=\"font-family:").append(FONT).append(";font-size:12px;color:#6b747b;margin-top:3px;\">")
-                .append(escape(WHEN.format(Instant.ofEpochMilli(item.occurredAt()).atZone(ZONE)))).append("</div></td>");
+                .append(HtmlSanitizer.escapeText(WHEN.format(Instant.ofEpochMilli(item.occurredAt()).atZone(Time.ZONE)))).append("</div></td>");
         if (linkable(item)) {
             row.append("<td align=\"right\" valign=\"middle\" style=\"padding:12px 14px 12px 0;white-space:nowrap;\">")
                     .append(link(item.url(), "Ansehen&nbsp;&rsaquo;", ACCENT,
@@ -216,13 +213,13 @@ final class NotificationMail {
 
     private static String tag(String label, String color) {
         return "<span style=\"display:inline-block;font-family:" + FONT + ";font-size:11px;font-weight:700;letter-spacing:.6px;"
-                + "text-transform:uppercase;color:" + color + ";\">" + escape(label) + "</span>";
+                + "text-transform:uppercase;color:" + color + ";\">" + HtmlSanitizer.escapeText(label) + "</span>";
     }
 
     private static String button(String label, String url) {
         return "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" align=\"center\" style=\"margin:26px auto 22px;\">"
                 + "<tr><td align=\"center\" bgcolor=\"" + ACCENT + "\" style=\"border-radius:8px;background:" + ACCENT + ";\">"
-                + link(url, escape(label), BUTTON_TEXT, "display:inline-block;padding:13px 28px;font-family:" + FONT
+                + link(url, HtmlSanitizer.escapeText(label), BUTTON_TEXT, "display:inline-block;padding:13px 28px;font-family:" + FONT
                         + ";font-size:16px;font-weight:700;text-decoration:none;border-radius:8px;")
                 + "</td></tr></table>";
     }
@@ -233,7 +230,7 @@ final class NotificationMail {
      * {@code labelHtml} must already be escaped.
      */
     private static String link(String url, String labelHtml, String color, String style) {
-        return "<a href=\"" + escape(url) + "\" style=\"" + style + "color:" + color + ";\">"
+        return "<a href=\"" + HtmlSanitizer.escapeText(url) + "\" style=\"" + style + "color:" + color + ";\">"
                 + "<span style=\"color:" + color + ";\">" + labelHtml + "</span></a>";
     }
 
@@ -292,7 +289,7 @@ final class NotificationMail {
         };
     }
 
-    /** The section heading already says "Teamkasse"/"Registrierung", so the title drops that prefix. */
+    /** The label or section heading already says "Teamkasse"/"Registrierung", so the title drops that prefix. */
     private static String displayTitle(NotificationService.DeliveryItem item) {
         String title = nullToEmpty(item.title());
         for (String prefix : new String[] { "Neue Registrierung: ", "Teamkasse: " }) {
@@ -308,10 +305,5 @@ final class NotificationMail {
 
     private static String nullToEmpty(String value) {
         return value == null ? "" : value;
-    }
-
-    static String escape(String value) {
-        return value == null ? "" : value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                .replace("\"", "&quot;").replace("'", "&#39;");
     }
 }

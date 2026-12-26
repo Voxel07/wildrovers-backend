@@ -42,6 +42,9 @@ public class ForumImageUploadResource {
     ForumImageStore imageStore;
 
     @Inject
+    tools.ForumImageUrls imageUrls;
+
+    @Inject
     helper.UserPrincipalResolver userPrincipalResolver;
 
     @Inject
@@ -92,8 +95,8 @@ public class ForumImageUploadResource {
             }
 
             ObjectNode result = JsonNodeFactory.instance.objectNode()
-                .put("url", imageStore.signedUrl(tempId, "thumb", filename))
-                .put("fullUrl", imageStore.signedUrl(tempId, "full", filename))
+                .put("url", imageUrls.signedUrl(tempId, "thumb", filename))
+                .put("fullUrl", imageUrls.signedUrl(tempId, "full", filename))
                 .put("tempId", tempId);
 
             return Response.ok(result).build();

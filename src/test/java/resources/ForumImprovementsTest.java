@@ -71,8 +71,8 @@ class ForumImprovementsTest {
     }
 
     private void user(long id, String name, String role) {
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
-                + "VALUES (:id,:email,:name,'test1234','F','I',:role,true,0,false,false)")
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked) "
+                + "VALUES (:id,:email,:name,'F','I',:role,true,0,false,false)")
                 .setParameter("id", id).setParameter("email", name + "@t.l").setParameter("name", name)
                 .setParameter("role", role).execute();
     }
@@ -453,5 +453,47 @@ class ForumImprovementsTest {
     @Test
     void mentionSuggestionsNeedASignIn() {
         given().queryParam("q", "fi").get("/forum/mentions").then().statusCode(401);
+    }
+
+    // ── Rejected requests ──
+
+    @Test @TestSecurity(user = "fiMod", roles = "Vorstand")
+    void writesWithoutAnIdAreRejectedWithAReason() {
+        given().contentType(ContentType.JSON).body("{\"title\":\"x\",\"content\":\"<p>x</p>\"}")
+                .post("/forum/post").then().statusCode(400).body("message", is("Es muss ein Post angegeben werden"));
+        given().contentType(ContentType.JSON).body("{}").delete("/forum/post").then().statusCode(400).body("message", is("Es muss ein Post angegeben werden"));
+        given().contentType(ContentType.JSON).body("{\"topic\":\"Neu\"}")
+                .post("/forum/topic").then().statusCode(400).body("message", is("Es muss ein Thema angegeben werden"));
+        given().contentType(ContentType.JSON).body("{}").delete("/forum/topic").then().statusCode(400).body("message", is("Es muss ein Thema angegeben werden"));
+        given().contentType(ContentType.JSON).body("{\"category\":\"Neu\",\"visibility\":\"Besucher\"}")
+                .post("/forum/category").then().statusCode(400).body("message", is("Es muss eine Kategorie angegeben werden"));
+        given().contentType(ContentType.JSON).body("{}").delete("/forum/category").then().statusCode(400).body("message", is("Es muss eine Kategorie angegeben werden"));
+    }
+
+    @Test @TestSecurity(user = "fiMod", roles = "Vorstand")
+    void aTopicCannotBeRenamedBeyondTheAllowedLength() {
+        given().contentType(ContentType.JSON)
+                .body("{\"id\":" + TOPIC + ",\"topic\":\"" + "x".repeat(36) + "\"}")
+                .post("/forum/topic").then().statusCode(400)
+                .body("message", is("Der Name des Themas muss 3 bis 35 Zeichen lang sein."));
+        org.junit.jupiter.api.Assertions.assertEquals("FiTopic",
+                scalar("SELECT topic FROM \"FORUM_TOPIC\" WHERE id = " + TOPIC));
+    }
+
+    @Test @TestSecurity(user = "fiAuthor", roles = "Mitglied")
+    void aPollWithoutOptionsIsRejectedAndKeepsItsOptions() {
+        given().contentType(ContentType.JSON).queryParam("post", OLD_POST)
+                .body("{\"question\":\"Welches Zelt?\",\"options\":null}")
+                .post("/forum/poll/create").then().statusCode(400).body("message", is("Die Optionen fehlen."));
+        int pollId = given().contentType(ContentType.JSON).queryParam("post", OLD_POST)
+                .body("{\"question\":\"Welches Zelt?\",\"options\":[{\"optionText\":\"Kuppel\"},{\"optionText\":\"Tunnel\"}]}")
+                .post("/forum/poll/create").then().statusCode(201).extract().path("id");
+        for (String body : new String[] { "{\"question\":\"Neu?\"}", "{\"question\":\"Neu?\",\"options\":null}" }) {
+            given().contentType(ContentType.JSON).queryParam("poll", pollId).body(body)
+                    .post("/forum/poll/update").then().statusCode(400).body("message", is("Die Optionen fehlen."));
+        }
+        given().queryParam("post", OLD_POST).get("/forum/post").then().statusCode(200)
+                .body("[0].polls[0].question", is("Welches Zelt?"))
+                .body("[0].polls[0].options.size()", is(2));
     }
 }

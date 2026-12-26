@@ -8,8 +8,9 @@ positive byte counts to adjust them. HTTP 507 means the forum store is full;
 HTTP 429 means the user's daily budget is exhausted. Both editor uploads and
 pasted base64 images count. The disk-backed `forum/upload-usage` counters survive
 restarts and moving uploads into posts. Failed writes may still consume daily
-budget. The storage check scans the forum directory, so large installations
-should monitor upload latency as well as disk space.
+budget. The total budget is a running total in memory, read from the forum
+directory at the first upload and again by the nightly cleanup, so monitor disk
+space as well.
 
 The nightly cleanup removes unused files after its grace period. It does not
 replace backups. User photos/backgrounds are one file per user and are outside

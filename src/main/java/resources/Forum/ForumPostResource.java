@@ -63,10 +63,7 @@ public class ForumPostResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response getPosts( @QueryParam("post") Long postId,
-                            @QueryParam("title") String title,
-                            @QueryParam("user")Long userId,
                             @QueryParam("topic")Long topicId,
-                            @QueryParam("editor")Long editorId,
                             @QueryParam("page") Integer page,
                             @QueryParam("size") Integer size)
     {
@@ -75,7 +72,7 @@ public class ForumPostResource {
         Long loggedInUserId = user != null ? user.getId() : null;
         if (postId == null) {
             // Lists only show titles and counters: skip the post bodies.
-            ForumPage<orm.Forum.PostSummary> summaries = forumPostOrm.findPostSummaries(topicId, userId, editorId, title,
+            ForumPage<orm.Forum.PostSummary> summaries = forumPostOrm.findPostSummaries(topicId,
                     Roles.visibleTo(userRole), page, size);
             List<orm.Forum.PostSummary> rows = summaries.items();
             if (loggedInUserId != null && !rows.isEmpty()) {
@@ -89,32 +86,18 @@ public class ForumPostResource {
             }
             return Response.ok(rows).header(ForumPage.TOTAL_HEADER, summaries.total()).build();
         }
-        ForumPage<ForumPost> result = forumPostOrm.findPosts(postId, topicId, userId, editorId, title,
-                Roles.visibleTo(userRole), page, size);
-        List<ForumPost> mutablePosts = new java.util.ArrayList<>(result.items());
-
-        if (loggedInUserId != null && !mutablePosts.isEmpty()) {
+        List<ForumPost> posts = forumPostOrm.findPost(postId, Roles.visibleTo(userRole));
+        if (loggedInUserId != null && !posts.isEmpty()) {
             try {
-                java.util.List<Long> postIds = new java.util.ArrayList<>();
-                for (ForumPost fp : mutablePosts) {
-                    if (fp.getId() != null) postIds.add(fp.getId());
-                }
-                java.util.Set<Long> viewedIds = forumPostOrm.getViewedPostIds(postIds, loggedInUserId);
-                for (ForumPost fp : mutablePosts) {
-                    if (viewedIds.contains(fp.getId())) {
-                        fp.setViewed(true);
-                    }
-                }
+                ForumPost post = posts.getFirst();
+                post.setViewed(forumPostOrm.getViewedPostIds(List.of(postId), loggedInUserId).contains(postId));
                 // The reader's own vote, so the page needs no extra request for it.
-                if (mutablePosts.size() == 1) {
-                    ForumPost fp = mutablePosts.get(0);
-                    fp.setMyVote(forumPostOrm.getMyVote(fp.getId(), loggedInUserId));
-                }
+                post.setMyVote(forumPostOrm.getMyVote(postId, loggedInUserId));
             } catch (Exception e) {
                 Telemetry.warn("Failed to set viewed state on posts", e);
             }
         }
-        return Response.ok(mutablePosts).header(ForumPage.TOTAL_HEADER, result.total()).build();
+        return Response.ok(posts).header(ForumPage.TOTAL_HEADER, posts.size()).build();
     }
 
     /**
@@ -128,8 +111,7 @@ public class ForumPostResource {
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     @Produces(MediaType.APPLICATION_JSON)
     public Response recordView(@QueryParam("post") Long postId) {
-        model.User user = userPrincipalResolver.resolveUser();
-        if (user == null) return Response.status(401).build();
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
         if (postId == null) return Response.status(400).entity("Es muss ein Post angegeben werden").build();
         if (!forumPostOrm.isVisible(postId, Roles.visibleTo(user.getRole()))) {
             return Response.status(404).entity("Post nicht gefunden").build();
@@ -137,9 +119,13 @@ public class ForumPostResource {
         Long previous = null;
         try {
             previous = forumPostOrm.recordPostView(postId, user.getId()).previousViewedAt();
-        } catch (Exception _) {
-            // A parallel request recorded the same view first (unique key); nothing to do.
-            Telemetry.event("forum.post.view_already_recorded", "forum.post.id", postId);
+        } catch (Exception e) {
+            if (isDuplicateReadMarker(e)) {
+                // A parallel request recorded the same view first; nothing to do.
+                Telemetry.event("forum.post.view_already_recorded", "forum.post.id", postId);
+            } else {
+                Telemetry.warn("Recording a post view failed", e, "forum.post.id", postId, "user.id", user.getId());
+            }
         }
         countView(postId);
         ObjectNode result = JsonNodeFactory.instance.objectNode();
@@ -165,6 +151,19 @@ public class ForumPostResource {
         return Response.noContent().build();
     }
 
+    /** Whether the failure is the unique (user, post) key of the read markers. */
+    static boolean isDuplicateReadMarker(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof org.hibernate.exception.ConstraintViolationException violation
+                    && violation.getConstraintName() != null
+                    && violation.getConstraintName().toUpperCase(java.util.Locale.ROOT)
+                            .contains("UK_FORUM_POST_VIEWS_USER_POST")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** In its own transaction after the read marker, so neither can undo the other. */
     private void countView(Long postId) {
         try {
@@ -187,81 +186,58 @@ public class ForumPostResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response addPost(ForumPost forumPost,@QueryParam("topic")Long topicId){
-        Long userId = userPrincipalResolver.resolveUserId();
-
-        if (userId == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
         if (forumPost == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        else
-        {
-            model.User user = userPrincipalResolver.resolveUser();
-            AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
-                    "CREATE", "Post", forumPost.getTitle());
-            Response response = forumPostOrm.addPost(forumPost, topicId, userId);
-            if (response.getStatus() == 201 && response.getEntity() instanceof Long postId) {
-                notifyForum("CREATED", postId, forumPostOrm.notificationInfo(postId),
-                        frontendUrl + "/Forum/Post/" + postId, userId);
-                forumNotifier.postWritten(postId, userId);
-            }
-            return response;
+        AuditLogger.crud(user.getUserName(), user.getId(), "CREATE", "Post", forumPost.getTitle());
+        Response response = forumPostOrm.addPost(forumPost, topicId, user.getId());
+        if (response.getStatus() == 201 && response.getEntity() instanceof Long postId) {
+            notifyForum("CREATED", postId, forumPostOrm.notificationInfo(postId),
+                    frontendUrl + "/Forum/Post/" + postId, user.getId());
+            forumNotifier.postWritten(postId, user.getId());
         }
+        return response;
     }
     @POST
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response updatePost(ForumPost forumPost){
-        Long userId = userPrincipalResolver.resolveUserId();
-
-        if (userId == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
         if (forumPost == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
-        } else {
-            model.User user = userPrincipalResolver.resolveUser();
-            AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
-                    "UPDATE", "Post", forumPost.getId());
-            Response result = forumPostOrm.updatePost(forumPost, userId);
-            if (result.getStatus() == 200) {
-                // Several quick edits (typo fixes right after posting) are one piece of news.
-                long since = System.currentTimeMillis() - EDIT_NOTIFICATION_QUIET_MS;
-                if (!notificationService.recordedSince("FORUM", forumPost.getId(), since)) {
-                    notifyForum("UPDATED", forumPost.getId(), forumPostOrm.notificationInfo(forumPost.getId()),
-                            frontendUrl + "/Forum/Post/" + forumPost.getId(), userId);
-                }
-                forumNotifier.postWritten(forumPost.getId(), userId);
-            }
-            return result;
         }
+        AuditLogger.crud(user.getUserName(), user.getId(), "UPDATE", "Post", forumPost.getId());
+        Response result = forumPostOrm.updatePost(forumPost, user.getId());
+        if (result.getStatus() == 200) {
+            // Several quick edits (typo fixes right after posting) are one piece of news.
+            long since = System.currentTimeMillis() - EDIT_NOTIFICATION_QUIET_MS;
+            if (!notificationService.recordedSince("FORUM", forumPost.getId(), since)) {
+                notifyForum("UPDATED", forumPost.getId(), forumPostOrm.notificationInfo(forumPost.getId()),
+                        frontendUrl + "/Forum/Post/" + forumPost.getId(), user.getId());
+            }
+            forumNotifier.postWritten(forumPost.getId(), user.getId());
+        }
+        return result;
     }
     @DELETE
     @RolesAllowed({ Roles.VSISITOR, Roles.FRESHMAN, Roles.MEMBER, Roles.ALDERMEN, Roles.ADMIN })
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response deletePost(ForumPost forumPost){
-        Long userId = userPrincipalResolver.resolveUserId();
-
-        if (userId == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
         if (forumPost == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
-        } else {
-            model.User user = userPrincipalResolver.resolveUser();
-            AuditLogger.crud(user != null ? user.getUserName() : "unknown", userId,
-                    "DELETE", "Post", forumPost.getId());
-            // Title and audience must come from the stored post, before it is deleted.
-            ForumPostOrm.NotificationInfo info = forumPostOrm.notificationInfo(forumPost.getId());
-            Response result = forumPostOrm.deletePost(forumPost, userId);
-            if (result.getStatus() == 200) {
-                notifyForum("DELETED", forumPost.getId(), info, frontendUrl + "/Forum", userId);
-            }
-            return result;
         }
+        AuditLogger.crud(user.getUserName(), user.getId(), "DELETE", "Post", forumPost.getId());
+        // Title and audience must come from the stored post, before it is deleted.
+        ForumPostOrm.NotificationInfo info = forumPostOrm.notificationInfo(forumPost.getId());
+        Response result = forumPostOrm.deletePost(forumPost, user.getId());
+        if (result.getStatus() == 200) {
+            notifyForum("DELETED", forumPost.getId(), info, frontendUrl + "/Forum", user.getId());
+        }
+        return result;
     }
 
     @POST
@@ -270,22 +246,17 @@ public class ForumPostResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Consumes(MediaType.APPLICATION_JSON)
     public Response votePost(@QueryParam("post") Long postId, @QueryParam("type") String type) {
-        Long userId = userPrincipalResolver.resolveUserId();
-
-        if (userId == null) {
-            return Response.status(401).entity("Nicht angemeldet").build();
-        }
+        model.User user = ForumAccess.requireUser(userPrincipalResolver);
         if (postId == null || type == null) {
             return Response.status(400).entity("Fehlender oder falscher Parameter").build();
         }
-        model.User user = userPrincipalResolver.resolveUser();
         // Votes need the same visibility as reading the post; a hidden post looks like a missing one.
-        if (user == null || !forumPostOrm.isVisible(postId, Roles.visibleTo(user.getRole()))) {
+        if (!forumPostOrm.isVisible(postId, Roles.visibleTo(user.getRole()))) {
             return Response.status(404).entity("Post nicht gefunden").build();
         }
-        AuditLogger.crud(user.getUserName(), userId,
+        AuditLogger.crud(user.getUserName(), user.getId(),
                 "VOTE", "Post", postId, "type=" + type);
-        return forumPostOrm.votePost(postId, type, userId);
+        return forumPostOrm.votePost(postId, type, user.getId());
     }
 
     // ── Moderation (Vorstand, Admin) ──

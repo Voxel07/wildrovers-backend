@@ -3,7 +3,7 @@ package resources;
 import helper.AccountSnapshotCache;
 import io.quarkus.cache.Cache;
 import io.quarkus.cache.CacheName;
-import io.quarkus.elytron.security.common.BcryptUtil;
+import tools.TestPasswords;
 import io.quarkus.mailer.Mail;
 import io.quarkus.mailer.MockMailbox;
 import io.quarkus.test.junit.QuarkusTest;
@@ -14,6 +14,8 @@ import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 import model.User;
 import orm.Secrets.SecretOrm;
+import orm.OidcAccounts;
+import orm.AccountDeletion;
 import orm.UserOrm;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.AfterEach;
@@ -47,6 +49,8 @@ class PerfSecurityReviewTest {
     @Inject EntityManager em;
     @Inject MockMailbox mailbox;
     @Inject UserOrm userOrm;
+    @Inject AccountDeletion accountDeletion;
+    @Inject OidcAccounts oidcAccounts;
     @Inject SecretOrm secretOrm;
     @Inject EmailQuotaService quota;
     @Inject HtmlSanitizer sanitizer;
@@ -61,21 +65,21 @@ class PerfSecurityReviewTest {
     void setup() {
         mailbox.clear();
         clear();
-        String hash = BcryptUtil.bcryptHash("test1234");
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,birthday,lastLoginIp,lastLoginCountry) VALUES "
-                + "(980,'review-local@test.local','reviewLocal','test1234','Review','Local','Besucher',true,0,false,false,'1990-01-01','203.0.113.9','Germany'),"
-                + "(981,'review-board@test.local','reviewBoard','test1234','Review','Board','Besucher',true,0,false,false,null,null,null),"
-                + "(982,'review-unverified@test.local','reviewUnverified','test1234','Review','Unverified','Besucher',true,0,false,false,null,null,null)")
+        String hash = TestPasswords.hash("test1234");
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,birthday,lastLoginIp,lastLoginCountry) VALUES "
+                + "(980,'review-local@test.local','reviewLocal','Review','Local','Besucher',true,0,false,false,'1990-01-01','203.0.113.9','Germany'),"
+                + "(981,'review-board@test.local','reviewBoard','Review','Board','Besucher',true,0,false,false,null,null,null),"
+                + "(982,'review-unverified@test.local','reviewUnverified','Review','Unverified','Besucher',true,0,false,false,null,null,null)")
                 .execute();
-        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,password,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,oidcIssuer,oidcSubject) VALUES "
-                + "(983,'review-oidc@test.local','reviewOidc','test1234','Review','Oidc','Mitglied',true,0,false,false,'https://idp.test/','sub-983')")
+        em.createNativeStatement("INSERT INTO \"USER\" (id,email,userName,firstName,lastName,role,isActive,regestrationDate,canCreateCategory,isBlocked,oidcIssuer,oidcSubject) VALUES "
+                + "(983,'review-oidc@test.local','reviewOidc','Review','Oidc','Mitglied',true,0,false,false,'https://idp.test/','sub-983')")
                 .execute();
         em.createNativeStatement("INSERT INTO \"SECRET\" (id,password,isVerifyed,verificationId,verificationTimestamp,user_id) VALUES "
-                + "(980,:p,true,'111111',0,980),(981,:p,true,'222222',0,981),(982,:p,false,'123456',:now,982),(983,:p,true,'444444',0,983)")
+                + "(980,:p,true,'111111',0,980),(981,:p,true,'222222',0,981),(982,:p,false,:code,:now,982),(983,:p,true,'444444',0,983)")
+                .setParameter("code", SecretOrm.hashVerificationCode("123456"))
                 .setParameter("p", hash)
                 .setParameter("now", System.currentTimeMillis())
                 .execute();
-        em.createNativeStatement("INSERT INTO \"PHONE\" (id,number,type,user_id) VALUES (980,'+49 123 980','mobil',980)").execute();
         accountSnapshots.invalidateAll();
         teamMembers.invalidateAll().await().indefinitely();
     }
@@ -90,7 +94,6 @@ class PerfSecurityReviewTest {
 
     private void clear() {
         em.createNativeStatement("DELETE FROM AUTH_SESSION WHERE user_id BETWEEN 980 AND 989").execute();
-        em.createNativeStatement("DELETE FROM \"PHONE\" WHERE user_id BETWEEN 980 AND 989").execute();
         em.createNativeStatement("DELETE FROM \"SECRET\" WHERE user_id BETWEEN 980 AND 989").execute();
         em.createNativeStatement("DELETE FROM \"USER\" WHERE id BETWEEN 980 AND 989 OR userName = 'reviewNewName'").execute();
         em.createNativeStatement("DELETE FROM \"EMAIL_SEND_LOG\"").execute();
@@ -168,7 +171,7 @@ class PerfSecurityReviewTest {
         Response before = login("reviewBoard", "test1234").then().statusCode(200).extract().response();
         String refresh = before.getCookie("wr_rt");
 
-        UserOrm.OidcResolution resolution = userOrm.resolveOidcUser(new UserOrm.OidcProfile(
+        OidcAccounts.OidcResolution resolution = oidcAccounts.resolveOidcUser(new OidcAccounts.OidcProfile(
                 "https://idp.test/", "sub-981", "board", "review-board@test.local", true, "Board", "Member"), "Vorstand");
         assertNotNull(resolution.user());
         assertEquals(981L, resolution.user().getId());
@@ -229,7 +232,7 @@ class PerfSecurityReviewTest {
         Files.write(background, new byte[] { 1 });
         given().get("/user/photo/980").then().statusCode(200);
 
-        userOrm.deleteUserWithOptions(980L, true, true, false, true, false, null);
+        accountDeletion.deleteUserWithOptions(980L, true, true, false, true, false, null);
 
         assertFalse(Files.exists(photo));
         assertFalse(Files.exists(background));
@@ -240,14 +243,10 @@ class PerfSecurityReviewTest {
         assertTrue(deleted.getEmail().endsWith("@deleted.invalid"));
         assertNull(deleted.getBirthday());
         assertNull(deleted.getLastLoginIp());
-        assertEquals("geloescht-980", deleted.getPassword());
         assertNull(deleted.getRegDate());
         assertNull(deleted.getMemberSince());
         assertNull(deleted.getLastLogin());
         assertNull(deleted.getLastSeen());
-        assertNull(deleted.getVisitedOps());
-        assertEquals(0L, ((Number) em.createNativeQuery("SELECT COUNT(*) FROM \"PHONE\" WHERE user_id = 980")
-                .getSingleResult()).longValue());
     }
 
     // ── A-S4: mail types have separate hourly shares ────────────────────────────
@@ -261,13 +260,6 @@ class PerfSecurityReviewTest {
         assertTrue(reserved < 20, "sign-up share is capped");
         assertNotNull(quota.reserve("victim@test.local", EmailQuotaService.TYPE_PASSWORD_RESET));
         assertNotNull(quota.reserve("victim@test.local", EmailQuotaService.TYPE_NOTIFICATION));
-    }
-
-    // ── A-S11: auto-verify is a POST ────────────────────────────────────────────
-
-    @Test
-    void autoVerifyDoesNotAcceptGet() {
-        given().queryParam("username", "reviewUnverified").get("/secrets/auto-verify").then().statusCode(is(405));
     }
 
     // ── A-S12: posts only embed our own images ──────────────────────────────────

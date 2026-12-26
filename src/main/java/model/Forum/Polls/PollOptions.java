@@ -14,7 +14,6 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.FetchType;
-import jakarta.persistence.Transient;
 import java.time.LocalDate;
 
 @Entity
@@ -63,9 +62,6 @@ public class PollOptions {
     @com.fasterxml.jackson.annotation.JsonIgnore
     private List<User> votedUsers = new ArrayList<>();
 
-    @Transient
-    private List<String> voterNames;
-
     /** Jackson 3 would otherwise bind JSON through the convenience constructor. */
     @com.fasterxml.jackson.annotation.JsonCreator
     public PollOptions() {}
@@ -99,21 +95,10 @@ public class PollOptions {
     public void setPoll(Polls poll) { this.poll = poll; }
 
     public List<User> getVotedUsers() {
-        if (votedUsers == null) {
-            votedUsers = new ArrayList<>();
-        }
         return votedUsers;
     }
 
     public void setVotedUsers(List<User> votedUsers) {
         this.votedUsers = votedUsers;
-    }
-
-    public List<String> getVoterNames() {
-        return voterNames;
-    }
-
-    public void setVoterNames(List<String> voterNames) {
-        this.voterNames = voterNames;
     }
 }
