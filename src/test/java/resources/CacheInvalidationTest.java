@@ -1,5 +1,7 @@
 package resources;
 
+import helper.AccountSnapshotCache;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -19,6 +21,7 @@ import java.util.List;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.CoreMatchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Scalar caches remain invalidated on writes. Entity reads must be fresh on each request.
@@ -43,6 +46,9 @@ public class CacheInvalidationTest {
 
     @Inject
     TestDbHelper dbHelper;
+
+    @Inject
+    AccountSnapshotCache accountSnapshots;
 
     @org.junit.jupiter.api.AfterEach
     @Transactional
@@ -77,6 +83,25 @@ public class CacheInvalidationTest {
         em.createNativeStatement("INSERT INTO \"GALLERY\" (id,title,location,url,gallery_date,creator_id) VALUES (100,'TestGallery','Location','http://url.com','2026-06-20',104)").execute();
 
         em.flush();
+    }
+
+    // ── Account snapshots ──
+
+    /** A request between the role change and its commit still reads the old role; it must not stay cached. */
+    @Test
+    void testRoleReadBeforeCommitIsForgotten() {
+        accountSnapshots.invalidateAll();
+        QuarkusTransaction.requiringNew().run(() -> {
+            userOrm.updateUserRole(104L, "Besucher");
+            em.flush();
+            assertEquals("Admin", cachedRole(104L));
+        });
+        assertEquals("Besucher", cachedRole(104L));
+    }
+
+    /** Read in a transaction of its own, like another request. */
+    private String cachedRole(Long id) {
+        return QuarkusTransaction.requiringNew().call(() -> accountSnapshots.get(id).role());
     }
 
     // ── Team Members cache ──

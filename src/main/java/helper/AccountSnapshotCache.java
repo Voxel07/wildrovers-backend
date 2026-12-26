@@ -36,6 +36,9 @@ public class AccountSnapshotCache {
     @Inject
     UserOrm userOrm;
 
+    @Inject
+    jakarta.transaction.TransactionSynchronizationRegistry transactions;
+
     /** The cached snapshot, loading it if needed; {@code null} for unknown accounts. Needs an active request context. */
     public Snapshot get(Long userId) {
         if (userId == null) return null;
@@ -46,11 +49,28 @@ public class AccountSnapshotCache {
         return snapshot == MISSING ? null : snapshot;
     }
 
+    /**
+     * Forgets the account now and, inside a transaction, again once it has ended: a request that arrives
+     * before the commit still reads the old values and would keep them for the whole TTL.
+     */
     public void invalidate(Long userId) {
-        if (userId != null) {
-            cache.invalidate(userId);
-            UserOrm.forgetListed(userId);
-        }
+        if (userId == null) return;
+        forget(userId);
+        if (transactions.getTransactionKey() == null) return;
+        transactions.registerInterposedSynchronization(new jakarta.transaction.Synchronization() {
+            @Override
+            public void beforeCompletion() { }
+
+            @Override
+            public void afterCompletion(int status) {
+                forget(userId);
+            }
+        });
+    }
+
+    private void forget(Long userId) {
+        cache.invalidate(userId);
+        UserOrm.forgetListed(userId);
     }
 
     public void invalidateAll() {

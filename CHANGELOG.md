@@ -5,6 +5,24 @@ All notable changes to the Wild Rovers backend. The format follows
 
 ## [Unreleased]
 
+## [0.5.2] 26.12.2026
+
+### Upgrade notes
+- **Migration:** apply `migrations/2026-12-26_forum_performance.sql` before starting this version. It removes
+  unused indexes, widens the one for topic lists and takes news that was already delivered out of the queue.
+
+### Changed
+- Forum: a new answer notifies all participants with one check and one query for subscribers instead of separate
+  ones per person. Jumping to an answer and showing collective orders no longer load texts they do not need.
+- Notifications: delivered news is no longer read again by the delivery jobs. Event messages are, because the weekly
+  request to answer needs them.
+
+### Fixed
+- Refreshing a login no longer deadlocks with the notifications of a new answer. "Zuletzt online" is now written
+  with the next request instead.
+- A changed role, a block and "log out everywhere" apply at once. A request at the moment of the change could keep the
+  old role and status in use for up to 30 seconds.
+
 ## [0.5.1] 24.12.2026
 
 ### Added
